@@ -264,6 +264,12 @@
 			"pi-scriptc-extension-resolution": [
 				"./.stage/pi/packages/coding-agent/src/pi-scriptc/extension-resolution-sidecar.ts"
 			],
+			"pi-scriptc-builtin-apis": [
+				"./.stage/pi/packages/ai/src/pi-scriptc/builtin-apis-native.ts"
+			],
+			"@earendil-works/pi-ai/providers/all": [
+				"./.stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts"
+			],
 			"openai": [
 				"./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"
 			],

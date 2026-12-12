@@ -1,0 +1,271 @@
+// Conformance harness: run the Node worker (out/node/pi-worker.mjs) and the native worker (out/native/pi-native)
+// on the same scenario against the local OpenAI-compatible fixture server, then compare what matters: the event
+// stream, the requests the provider received, the files left in the working directory and the session file.
+//
+// Everything the harness needs is in this file and plain Node (>= 22): it runs the same on Linux and Windows.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const isWindows = process.platform === "win32";
+export const binaries = {
+	node: path.join(root, "out", "node", "pi-worker.mjs"),
+	native: path.join(root, "out", "native", isWindows ? "pi-native.exe" : "pi-native"),
+	extHost: path.join(root, "out", "native", "pi-ext-host.mjs"),
+};
+
+export function sha256File(file) {
+	return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+/** Start the fixture server on an ephemeral port with the given scripted turns. */
+export async function startServer(turns, work) {
+	const scriptFile = path.join(work, "turns.json");
+	fs.writeFileSync(scriptFile, JSON.stringify(turns));
+	const child = spawn(process.execPath, [path.join(root, "test", "fixtures", "openai-server.mjs"), "--script", scriptFile], {
+		stdio: ["ignore", "pipe", "inherit"],
+	});
+	const port = await new Promise((resolve, reject) => {
+		let buffered = "";
+		child.stdout.on("data", (chunk) => {
+			buffered += chunk;
+			const match = /"port":(\d+)/.exec(buffered);
+			if (match) resolve(Number(match[1]));
+		});
+		child.on("exit", (code) => reject(new Error(`fixture server exited with ${code}`)));
+	});
+	return {
+		port,
+		baseUrl: `http://127.0.0.1:${port}/v1`,
+		async requests() {
+			const response = await fetch(`http://127.0.0.1:${port}/__requests`);
+			return response.json();
+		},
+		stop() {
+			child.kill();
+		},
+	};
+}
+
+function writeAgentDir(agentDir, baseUrl, settings) {
+	fs.mkdirSync(agentDir, { recursive: true });
+	if (settings) fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify(settings));
+	fs.writeFileSync(
+		path.join(agentDir, "models.json"),
+		JSON.stringify({
+			providers: {
+				fixture: {
+					baseUrl,
+					api: "openai-completions",
+					apiKey: "fixture-key",
+					models: [{ id: "fixture-model", contextWindow: 32000, maxTokens: 1024 }],
+				},
+			},
+		}),
+	);
+}
+
+/** Split stdout into JSONL records on LF only (RPC framing rule: U+2028/U+2029 are not separators). */
+function parseRecords(text) {
+	const records = [];
+	for (const line of text.split("\n")) {
+		const trimmed = line.endsWith("\r") ? line.slice(0, -1) : line;
+		if (trimmed.length === 0) continue;
+		try {
+			records.push(JSON.parse(trimmed));
+		} catch {
+			records.push({ unparsedLine: trimmed });
+		}
+	}
+	return records;
+}
+
+function listFiles(dir, base = dir) {
+	const out = {};
+	if (!fs.existsSync(dir)) return out;
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+		const full = path.join(dir, entry.name);
+		const rel = path.relative(base, full).split(path.sep).join("/");
+		if (entry.isDirectory()) Object.assign(out, listFiles(full, base));
+		else out[rel] = fs.readFileSync(full, "utf8");
+	}
+	return out;
+}
+
+/**
+ * Run one worker build on a scenario.
+ * scenario: { name, turns, args, files?, settings?, rpc?: [{ send, until? }], timeoutMs?, steps?: [{ args, rpc? }] }
+ * An rpc `send` may be a function of the records seen so far (to answer an extension_ui_request by id).
+ */
+export async function runScenario(runtime, scenario, workRoot) {
+	const work = path.join(workRoot, scenario.name, runtime);
+	fs.rmSync(work, { recursive: true, force: true });
+	const cwd = path.join(work, "cwd");
+	const agentDir = path.join(work, "agent");
+	const sessionDir = path.join(work, "sessions");
+	fs.mkdirSync(cwd, { recursive: true });
+	for (const [file, content] of Object.entries(scenario.files ?? {})) {
+		fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+		fs.writeFileSync(path.join(cwd, file), content);
+	}
+	const server = await startServer(scenario.turns, work);
+	writeAgentDir(agentDir, server.baseUrl, scenario.settings);
+	const runs = [];
+	let requests = null;
+	try {
+		for (const [index, step] of (scenario.steps ?? [{ args: scenario.args, rpc: scenario.rpc }]).entries()) {
+			const manifestFile = path.join(work, `run-manifest-${index}.json`);
+			const args = [
+				"--run-manifest",
+				manifestFile,
+				"--provider",
+				"fixture",
+				"--model",
+				"fixture-model",
+				...step.args.map((arg) => arg.replaceAll("{sessionDir}", sessionDir).replaceAll("{root}", root)),
+			];
+			const command = runtime === "native" ? binaries.native : process.execPath;
+			const commandArgs = runtime === "native" ? args : [binaries.node, ...args];
+			runs.push(await runProcess(command, commandArgs, { cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000 }));
+			runs[runs.length - 1].manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, "utf8")) : null;
+			fs.writeFileSync(path.join(work, `stdout-${index}.jsonl`), runs[runs.length - 1].stdout);
+			fs.writeFileSync(path.join(work, `stderr-${index}.txt`), runs[runs.length - 1].stderr);
+		}
+		requests = await server.requests();
+	} finally {
+		server.stop();
+	}
+	const sessions = listFiles(sessionDir);
+	return { work, cwd, agentDir, runs, requests, files: listFiles(cwd), sessions };
+}
+
+async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
+	const started = Date.now();
+	const child = spawn(command, args, {
+		cwd,
+		env: {
+			...process.env,
+			PI_CODING_AGENT_DIR: agentDir,
+			PI_SCRIPTC_EXT_HOST: binaries.extHost,
+			PI_SCRIPTC_NODE: process.execPath,
+			PI_OFFLINE: "1",
+			NO_COLOR: "1",
+		},
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	let stdout = "";
+	let stderr = "";
+	const waiters = [];
+	child.stdout.setEncoding("utf8");
+	child.stderr.setEncoding("utf8");
+	child.stdout.on("data", (chunk) => {
+		stdout += chunk;
+		for (const waiter of [...waiters]) waiter();
+	});
+	child.stderr.on("data", (chunk) => {
+		stderr += chunk;
+	});
+	const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
+	const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+
+	const waitFor = (predicate) =>
+		new Promise((resolve, reject) => {
+			const check = () => {
+				if (parseRecords(stdout).some(predicate)) {
+					waiters.splice(waiters.indexOf(check), 1);
+					resolve();
+				}
+			};
+			waiters.push(check);
+			exited.then(() => reject(new Error(`process exited while waiting; stderr:\n${stderr.slice(-2000)}`)));
+			check();
+		});
+
+	if (step.rpc) {
+		for (const command of step.rpc) {
+			const record = typeof command.send === "function" ? command.send(parseRecords(stdout)) : command.send;
+			child.stdin.write(`${JSON.stringify(record)}\n`);
+			if (command.until) await waitFor(command.until);
+		}
+	}
+	child.stdin.end();
+	const { code, signal } = await exited;
+	clearTimeout(timer);
+	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), wallMs: Date.now() - started };
+}
+
+// ---- normalization --------------------------------------------------------------------------------------------
+
+const HEX_ID = /^[0-9a-f]{8}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const VOLATILE_NUMBER_KEYS = new Set(["timestamp", "durationMs", "delayMs", "wallMs"]);
+
+/**
+ * Make two runs comparable: sorted keys (native JSON.stringify writes declared members first, see divergence D2),
+ * work-dir paths replaced, ids renumbered in order of appearance, timestamps and durations masked.
+ */
+export function createNormalizer(work) {
+	const ids = new Map();
+	const workForms = [work, work.split(path.sep).join("/"), fs.realpathSync(work)];
+	const normalizeString = (value) => {
+		if (UUID.test(value) || HEX_ID.test(value)) {
+			if (!ids.has(value)) ids.set(value, `<id${ids.size}>`);
+			return ids.get(value);
+		}
+		let out = value;
+		for (const form of workForms) out = out.split(form).join("<work>");
+		out = out.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<iso>");
+		out = out.replace(/<work>[^"\s]*\.jsonl/g, (match) => match.replace(/[^/\\]+\.jsonl$/, "<session>.jsonl"));
+		return out;
+	};
+	const normalize = (value, key) => {
+		if (Array.isArray(value)) return value.map((item) => normalize(item));
+		if (value !== null && typeof value === "object") {
+			const out = {};
+			for (const k of Object.keys(value).sort()) {
+				if (value[k] === undefined) continue;
+				out[k] = normalize(value[k], k);
+			}
+			return out;
+		}
+		if (key && VOLATILE_NUMBER_KEYS.has(key) && (typeof value === "number" || typeof value === "string")) return `<${key}>`;
+		if (typeof value === "string") return normalizeString(value);
+		return value;
+	};
+	return normalize;
+}
+
+/** The comparable view of a scenario result. */
+export function comparable(result, scenario) {
+	const normalize = createNormalizer(result.work);
+	const dropTypes = new Set(scenario.ignoreEventTypes ?? []);
+	return {
+		runs: result.runs.map((run) => ({
+			exitCode: run.exitCode,
+			records: normalize(run.records.filter((record) => !dropTypes.has(record.type))),
+		})),
+		requests: normalize(result.requests),
+		files: normalize(result.files),
+		sessions: normalize(Object.values(result.sessions).map((text) => parseRecords(text))),
+	};
+}
+
+/** First differing path between two comparable values, for readable failures. */
+export function firstDifference(a, b, at = "$") {
+	if (Object.is(a, b)) return null;
+	if (typeof a !== typeof b || a === null || b === null || typeof a !== "object") {
+		return { at, node: a, native: b };
+	}
+	if (Array.isArray(a) !== Array.isArray(b)) return { at, node: a, native: b };
+	const keys = Array.isArray(a)
+		? Array.from({ length: Math.max(a.length, b.length) }, (_, i) => i)
+		: [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+	for (const key of keys) {
+		const diff = firstDifference(a[key], b[key], `${at}${Array.isArray(a) ? `[${key}]` : `.${key}`}`);
+		if (diff) return diff;
+	}
+	return null;
+}

@@ -1,0 +1,5 @@
+{
+	"//": "Typecheck only: tsc --noEmit -p probes/tsconfig.typecheck.json. Not named tsconfig.json on purpose: scriptc would pick it up for probes/*.ts and, in 0.5.2, not resolve the inherited `paths` (C08's @earendil-works/pi-ai imports fail with SC1010). webassembly-globals.d.ts supplies the WebAssembly types C11b uses (lib ES2024 + @types/node have none).",
+	"extends": "../tsconfig.json",
+	"include": ["."]
+}

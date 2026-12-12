@@ -263,6 +263,12 @@
 			],
 			"pi-scriptc-extension-resolution": [
 				"./.stage/pi/packages/coding-agent/src/core/extensions/extension-module-resolution.ts"
+			],
+			"pi-scriptc-builtin-apis": [
+				"./.stage/pi/packages/ai/src/api/builtin-apis.ts"
+			],
+			"@earendil-works/pi-ai/providers/all": [
+				"./.stage/pi/packages/ai/src/providers/all.ts"
 			]
 		}
 	},

@@ -17,7 +17,7 @@
 // Uses esbuild from upstream/pi/node_modules; needs no npm install. Importing this module (the test does, for the
 // plugins) does not build anything.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -47,11 +47,10 @@ export const keepPiAiSideEffects = {
 };
 
 const upstreamExtensions = join(root, "upstream", "pi", "packages", "coding-agent", "src", "core", "extensions");
-const stagedExtensions = join(root, ".stage", "pi", "packages", "coding-agent", "src", "core", "extensions");
 /**
  * Resolve loader.ts's `./jiti-loader.ts` / `./jiti-static-loader.ts` to upstream's originals (real jiti), and its
- * `pi-scriptc-extension-resolution` import (patch 0014) to the staged extension-module-resolution.ts that holds Pi's
- * own resolution options, instead of the native profile's sidecar stub that tsconfig.json maps it to.
+ * profile substitutions (.stage/profile-substitutions.json, written by scripts/stage.mjs) to the real modules
+ * instead of the native profile's stand-ins that tsconfig.json maps them to.
  */
 export const realJitiLoaders = {
 	name: "real-jiti-loaders",
@@ -60,9 +59,12 @@ export const realJitiLoaders = {
 			if (!/[\\/]core[\\/]extensions[\\/]loader\.ts$/.test(args.importer)) return undefined;
 			return { path: join(upstreamExtensions, args.path.slice(2)) };
 		});
-		build.onResolve({ filter: /^pi-scriptc-extension-resolution$/ }, () => ({
-			path: join(stagedExtensions, "extension-module-resolution.ts"),
-		}));
+		// Profile substitutions (scripts/stage.mjs): the host behaves like Pi, so it gets the real modules.
+		const substitutions = JSON.parse(readFileSync(join(root, ".stage", "profile-substitutions.json"), "utf8"));
+		for (const substitution of substitutions) {
+			const filter = new RegExp(`^${substitution.specifier.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`);
+			build.onResolve({ filter }, () => ({ path: join(root, substitution.real) }));
+		}
 	},
 };
 

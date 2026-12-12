@@ -1,0 +1,99 @@
+diff -ruN a/packages/ai/src/api/builtin-apis.ts b/packages/ai/src/api/builtin-apis.ts
+--- a/packages/ai/src/api/builtin-apis.ts
++++ b/packages/ai/src/api/builtin-apis.ts
+@@ -0,0 +1,30 @@
++/**
++ * The API implementations registered by compat.ts's registerBuiltInApiProviders(). Moved out of compat.ts by
++ * pi-scriptc so a build profile can replace the list (see compat.ts).
++ */
++import type { Api, ProviderStreams } from "../types.ts";
++import { anthropicMessagesApi } from "./anthropic-messages.lazy.ts";
++import { azureOpenAIResponsesApi } from "./azure-openai-responses.lazy.ts";
++import { bedrockConverseStreamApi } from "./bedrock-converse-stream.lazy.ts";
++import { googleGenerativeAIApi } from "./google-generative-ai.lazy.ts";
++import { googleInteractionsApi } from "./google-interactions.lazy.ts";
++import { googleVertexApi } from "./google-vertex.lazy.ts";
++import { mistralConversationsApi } from "./mistral-conversations.lazy.ts";
++import { openAICodexResponsesApi } from "./openai-codex-responses.lazy.ts";
++import { openAICompletionsApi } from "./openai-completions.lazy.ts";
++import { openAIResponsesApi } from "./openai-responses.lazy.ts";
++import { piMessagesApi } from "./pi-messages.lazy.ts";
++
++export const BUILTIN_APIS: [Api, ProviderStreams][] = [
++	["anthropic-messages", anthropicMessagesApi()],
++	["openai-completions", openAICompletionsApi()],
++	["openai-responses", openAIResponsesApi()],
++	["openai-codex-responses", openAICodexResponsesApi()],
++	["azure-openai-responses", azureOpenAIResponsesApi()],
++	["google-generative-ai", googleGenerativeAIApi()],
++	["google-vertex", googleVertexApi()],
++	["google-interactions", googleInteractionsApi()],
++	["mistral-conversations", mistralConversationsApi()],
++	["bedrock-converse-stream", bedrockConverseStreamApi()],
++	["pi-messages", piMessagesApi()],
++];
+diff -ruN a/packages/ai/src/compat.ts b/packages/ai/src/compat.ts
+--- a/packages/ai/src/compat.ts
++++ b/packages/ai/src/compat.ts
+@@ -29,22 +29,20 @@
+ export * from "./legacy-api-aliases.ts";
+ export * from "./providers/images/register-builtins.ts";
+ 
+-import { anthropicMessagesApi } from "./api/anthropic-messages.lazy.ts";
+-import { azureOpenAIResponsesApi } from "./api/azure-openai-responses.lazy.ts";
+-import { bedrockConverseStreamApi } from "./api/bedrock-converse-stream.lazy.ts";
+-import { googleGenerativeAIApi } from "./api/google-generative-ai.lazy.ts";
+-import { googleInteractionsApi } from "./api/google-interactions.lazy.ts";
+-import { googleVertexApi } from "./api/google-vertex.lazy.ts";
+-import { mistralConversationsApi } from "./api/mistral-conversations.lazy.ts";
+-import { openAICodexResponsesApi } from "./api/openai-codex-responses.lazy.ts";
+-import { openAICompletionsApi } from "./api/openai-completions.lazy.ts";
+-import { openAIResponsesApi } from "./api/openai-responses.lazy.ts";
+-import { piMessagesApi } from "./api/pi-messages.lazy.ts";
++// pi-scriptc: the built-in API list lives in ./api/builtin-apis.ts, imported through a specifier a build profile can map
++// (the native profile registers only the APIs it compiles in).
++import { BUILTIN_APIS } from "pi-scriptc-builtin-apis";
+ import { getEnvApiKey } from "./env-api-keys.ts";
+ import type { ModelsApiStreamOptions } from "./models.ts";
+-import { builtinModels, getBuiltinModel, getBuiltinModels, getBuiltinProviders } from "./providers/all.ts";
++// pi-scriptc: through the package's own export path, which a build profile can map (see BUILTIN_APIS above).
++import {
++	builtinModels,
++	getBuiltinModel,
++	getBuiltinModels,
++	getBuiltinProviders,
++} from "@earendil-works/pi-ai/providers/all";
+ 
+-export type { BuiltinProvider } from "./providers/all.ts";
++export type { BuiltinProvider } from "@earendil-works/pi-ai/providers/all";
+ 
+ import { createFauxCore, type FauxProviderRegistration, type RegisterFauxProviderOptions } from "./providers/faux.ts";
+ import type {
+@@ -55,7 +53,6 @@
+ 	Context,
+ 	Model,
+ 	ProviderStreamOptions,
+-	ProviderStreams,
+ 	SimpleStreamOptions,
+ 	StreamFunction,
+ 	StreamOptions,
+@@ -179,19 +176,6 @@
+ 	};
+ }
+ 
+-const BUILTIN_APIS: [Api, ProviderStreams][] = [
+-	["anthropic-messages", anthropicMessagesApi()],
+-	["openai-completions", openAICompletionsApi()],
+-	["openai-responses", openAIResponsesApi()],
+-	["openai-codex-responses", openAICodexResponsesApi()],
+-	["azure-openai-responses", azureOpenAIResponsesApi()],
+-	["google-generative-ai", googleGenerativeAIApi()],
+-	["google-vertex", googleVertexApi()],
+-	["google-interactions", googleInteractionsApi()],
+-	["mistral-conversations", mistralConversationsApi()],
+-	["bedrock-converse-stream", bedrockConverseStreamApi()],
+-	["pi-messages", piMessagesApi()],
+-];
+ 
+ const builtinApiProviderInstances = new Map<Api, ReturnType<typeof getApiProvider>>();
+ 

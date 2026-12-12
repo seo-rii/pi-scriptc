@@ -12,6 +12,7 @@
 //   --static-extensions <a,b|all|none>  compiled-in extensions to load (default: none)
 //   --run-manifest <file>               write this run's manifest (build profile, pins, argv) as JSON
 import * as fs from "node:fs";
+import * as os from "node:os";
 import { applyAgentDirArg } from "pi-src/coding-agent/src/cli/agent-dir-arg.ts";
 import { type Args, normalizeSessionName, parseArgs } from "pi-src/coding-agent/src/cli/args.ts";
 import { processFileArguments } from "pi-src/coding-agent/src/cli/file-processor.ts";
@@ -166,17 +167,60 @@ function buildSessionOptions(
 	return { options, cliThinkingFromModel, diagnostics };
 }
 
-function writeRunManifest(file: string, argv: string[], mode: WorkerMode, staticExtensions: string[]): void {
+const SECRET_FLAGS = new Set(["--api-key"]);
+
+/** argv with the values of secret-bearing flags replaced, so the manifest never holds a key. */
+function redactArgs(argv: string[]): string[] {
+	const out: string[] = [];
+	for (let i = 0; i < argv.length; i++) {
+		const arg = argv[i];
+		const eq = arg.indexOf("=");
+		if (eq > 0 && SECRET_FLAGS.has(arg.slice(0, eq))) {
+			out.push(`${arg.slice(0, eq)}=<redacted>`);
+			continue;
+		}
+		out.push(arg);
+		if (SECRET_FLAGS.has(arg) && i + 1 < argv.length) {
+			out.push("<redacted>");
+			i++;
+		}
+	}
+	return out;
+}
+
+interface RunManifestInput {
+	argv: string[];
+	mode: WorkerMode;
+	staticExtensions: string[];
+	dynamicExtensions: string[];
+}
+
+/**
+ * The per-run record the plan asks for (section 3.1): build identity, runtime, platform, the extension set and the
+ * arguments, without secrets or session content. Hashes of the executable and fixtures are added by the harness
+ * that launches the worker (test/conformance), which can read the files without trusting the process under test.
+ */
+function writeRunManifest(file: string, input: RunManifestInput): void {
+	const native = process.env.PI_SCRIPTC_NATIVE === "1";
 	const manifest = {
 		schema: "pi-scriptc/run-manifest@1",
 		build: BUILD_INFO,
-		runtime: process.env.PI_SCRIPTC_NATIVE === "1" ? "native" : "node",
+		runtime: native ? "native" : "node",
+		nodeVersion: native ? null : process.version,
+		nodeIslands: native ? [] : null,
 		piVersion: VERSION,
-		mode,
-		argv,
-		staticExtensions,
+		mode: input.mode,
+		argv: redactArgs(input.argv),
+		extensions: {
+			static: input.staticExtensions,
+			dynamic: input.dynamicExtensions,
+			dynamicHost: input.dynamicExtensions.length > 0 ? "node-sidecar" : null,
+		},
 		platform: process.platform,
 		arch: process.arch,
+		osRelease: os.release(),
+		cpus: os.cpus().length,
+		totalMemoryBytes: os.totalmem(),
 		startedAt: new Date().toISOString(),
 	};
 	fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -214,17 +258,18 @@ export async function main(cliArgs: string[]): Promise<void> {
 	}
 	refuseUnsupported(parsed);
 	const mode = resolveWorkerMode(parsed);
+	const cwd = process.cwd();
+	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	if (worker.runManifest) {
-		writeRunManifest(
-			worker.runManifest,
-			cliArgs,
+		writeRunManifest(worker.runManifest, {
+			argv: cliArgs,
 			mode,
-			staticExtensions.map((extension) => extension.name),
-		);
+			staticExtensions: staticExtensions.map((extension) => extension.name),
+			dynamicExtensions: resolvedExtensionPaths ?? [],
+		});
 	}
 	takeOverStdout();
 
-	const cwd = process.cwd();
 	const agentDir = getAgentDir();
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	const startupSettingsDiagnostics = collectSettingsDiagnostics(startupSettingsManager);
@@ -240,7 +285,6 @@ export async function main(cliArgs: string[]): Promise<void> {
 		sessionManager.appendSessionInfo(name);
 	}
 
-	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
 		agentDir,

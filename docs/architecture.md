@@ -1,0 +1,77 @@
+# 구조
+
+pi-scriptc는 Pi의 원본 TypeScript를 그대로 두고, 고정한 upstream 위에 **작은 patch와 overlay**만 얹어 scriptc로 네이티브
+실행 파일을 만든다. 같은 staged 소스에서 Node 번들(esbuild)도 만들어, 두 실행 결과를 항상 나란히 비교한다.
+
+```
+upstream/pi (submodule, 06e5d1f8)          patches/pi/*.patch      overlays/pi/**
+              \______________________________|_______________________/
+                                             v
+                          node scripts/stage.mjs  ->  .stage/pi  (+ stage-manifest.json, src/generated/build-info.ts)
+                                             |
+            +--------------------------------+---------------------------------+
+            v                                                                  v
+  esbuild (tsconfig.json)                                           scriptc build (tsconfig.json)
+  out/node/pi-worker.mjs   <---- 같은 입력, 출력 비교 ---->            out/native/pi-native
+            \                                                                  /
+             +-------- out/native/pi-ext-host.mjs (동적 확장용 Node sidecar) ---+
+```
+
+## 고정 버전
+
+| 항목 | 값 | 위치 |
+| --- | --- | --- |
+| Pi | `06e5d1f818ccee0a4dbd10972918afecc68094eb` | `upstream/pi` submodule |
+| scriptc | 0.5.2 | `toolchain/package.json`, `toolchain/package-lock.json` |
+| scriptc 실행용 Node | 24.24.0 | `toolchain` (scriptc 0.5.2가 Node 24를 요구) |
+| Node 비교군·테스트 | 22 이상 | 시스템 Node |
+
+Pi의 최소 Node(22.19)와 scriptc 개발 도구가 요구하는 Node(24)를 섞지 않는다. 제품 실행에는 Node가 필요 없고, 동적 확장을
+쓸 때만 sidecar용 Node가 필요하다.
+
+## stage
+
+`scripts/stage.mjs`가 하는 일:
+
+1. `upstream/pi/packages/*`의 `src`, `examples`, `docs`, `package.json`을 `.stage/pi.next`로 복사한다.
+2. `patches/pi/*.patch`를 이름 순서대로 `git apply`로 적용한다. 적용되지 않거나 건너뛴 hunk가 있으면 stage 전체가 실패한다.
+3. `overlays/pi/**`를 덮어쓴다(원본 파일을 통째로 바꾸는 것과 새 파일을 추가하는 것을 manifest에서 구분한다).
+4. `tsconfig.json`(native profile: adapter 경로 포함)과 `tsconfig.upstream-sdk.json`(adapter 없음: 원래 의존성)을 만든다.
+5. `.stage/stage-manifest.json`(upstream sha, patch·overlay 해시)과 `src/generated/build-info.ts`를 쓴다.
+
+## native profile의 경계
+
+native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). island가 필요한 코드는 profile에서 빼거나 대체한다.
+
+| 영역 | 처리 | 근거 |
+| --- | --- | --- |
+| `openai` SDK | `openai-lite` adapter (chat completions 스트리밍만) | SDK 전체는 coverage 단계에서 메모리 부족, 타입 표현 불가 |
+| Responses API | 호출 시 명시적 오류 | profile 밖 |
+| `chalk` | `chalk-lite` (chalk 6의 색상 감지 이식) | chalk의 동적 객체 모델 |
+| `highlight.js` | `highlight-lite` (escape만, 강조 없음) | CJS island |
+| Photon(이미지) | `photon-lite` (호출 시 오류), `loadPhoton()`은 null | WASM/CJS. 이미지 처리는 profile 밖 |
+| `readline` | `line-reader.ts` | child process stdout에 대한 `createInterface` 미지원 |
+| 확장 import(jiti) | Node sidecar (`ext-sidecar.ts`) | jiti/Babel은 런타임 TS 컴파일러 |
+| 확장 모듈 해석 | `extension-resolution-sidecar.ts` (patch 0014) | `require.resolve`, 전체 패키지 가상 모듈 표 |
+
+각 patch가 무엇을 왜 바꾸는지는 patch 파일 이름과 본문, 그리고 [scriptc-findings.md](scriptc-findings.md)에 있다.
+
+## worker
+
+`src/worker/main.ts`는 Pi `main()`을 print·json·rpc 모드에 필요한 만큼 줄인 것이다. 세션 서비스, 모델 해석, 리소스 로더,
+확장 runner, 출력 모드는 모두 Pi 원본 코드를 호출한다. worker가 추가한 것은 두 개의 플래그뿐이다.
+
+- `--static-extensions all|none|a,b` : 빌드에 넣은 정적 확장 중 무엇을 켤지 (기본 `none`).
+- `--run-manifest <file>` : 실행 manifest(JSON) 기록. API 키 인자는 `<redacted>`로 바뀐다.
+
+interactive TUI, `--resume` 선택기, `--export`, `--fork`는 포함하지 않았고 요청하면 명시적으로 거부한다.
+
+## 확장
+
+[plugins.md](plugins.md)를 본다. 요약:
+
+- **정적(E1/E2)**: `extensions/static.json` → `scripts/gen-static-registry.mjs` → `extensions/registry.ts`.
+  factory가 실행 파일 안에 컴파일되고 Pi의 `loadExtensionFromFactory`로 적재된다. Node가 필요 없다.
+- **동적(E3, hybrid)**: `-e path.ts`, settings, 패키지로 지정한 확장. Pi 원본 loader가 그대로 돌고, 모듈 import만
+  Node sidecar(`pi-ext-host.mjs`, 실제 jiti)가 맡는다. sidecar에서 등록한 handler·tool·command는 native 쪽의 진짜
+  `pi.*` API로 다시 등록되므로 순서, 차단, 결과 수정, `/reload`는 Pi 원본 runner가 결정한다.

@@ -79,12 +79,14 @@ re-imports the path, so it gets a fresh host-side instance, as a second factory 
 The previous instance stays loaded in the host, like the previous closure stays in memory in-process. Its late
 registrations go to its stale `pi`, which throws, so they are logged and dropped.
 
-**Native build caveat.** `loadExtensionModule` computes jiti's `resolutionOptions` before calling `createJiti`. Without
-embedded modules (`PI_BUNDLED_NODE` / SEA / Bun) or a TypeScript-source runtime, it calls `getAliases()`, which uses
-`require.resolve("typebox")` and similar. With embedded modules, it imports `virtual-modules.ts`. The sidecar ignores
-both. The native build should make sure neither path fails or pulls in large module graphs, for example by having
-`usesEmbeddedModules` true with a light `getVirtualModules`, or with a follow-up patch that skips `resolutionOptions`
-for the sidecar.
+**Resolution options (patch 0014).** Upstream `loadExtensionModule` computes jiti's resolution options (aliases via
+`require.resolve`, or the `virtual-modules.ts` table) before calling `createJiti`. Patch 0014 moves that code
+unchanged into `core/extensions/extension-module-resolution.ts`, imported through the neutral specifier
+`pi-scriptc-extension-resolution`. `tsconfig.upstream-sdk.json` and the extension host build
+(`realJitiLoaders` in `scripts/build-ext-host.mjs`) resolve it to that file, so the host computes the options exactly
+as Pi does. The native profile (`tsconfig.json`) maps it to `pi-scriptc/extension-resolution-sidecar.ts`, which
+returns `{}`: the sidecar ignores them, and the CommonJS `require` and the whole-package virtual module table stay
+out of the binary.
 
 ### Bundle
 

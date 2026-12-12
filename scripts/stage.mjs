@@ -8,7 +8,7 @@
 //
 // The Node baseline and the native build read the same staged tree, so a trace difference is never a source
 // difference. `node scripts/stage.mjs --check` fails if an overlay names a file that upstream no longer has.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -22,6 +22,11 @@ const stage = `${finalStage}.next`;
 const patchesDir = path.join(root, "patches", "pi");
 const overlaysDir = path.join(root, "overlays", "pi");
 const checkOnly = process.argv.includes("--check");
+
+/** Directory link: a junction on Windows (no admin rights needed; absolute target), a symlink elsewhere. */
+function linkDir(target, link) {
+	fs.symlinkSync(path.resolve(target), link, process.platform === "win32" ? "junction" : "dir");
+}
 
 function sha256(file) {
 	return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -77,13 +82,18 @@ for (const pkg of fs.readdirSync(packagesDir)) {
 		});
 	}
 	const pkgModules = path.join(src, "node_modules");
-	if (fs.existsSync(pkgModules)) fs.symlinkSync(pkgModules, path.join(dst, "node_modules"));
+	if (fs.existsSync(pkgModules)) linkDir(pkgModules, path.join(dst, "node_modules"));
 }
-fs.symlinkSync(path.join(upstream, "node_modules"), path.join(stage, "node_modules"));
+linkDir(path.join(upstream, "node_modules"), path.join(stage, "node_modules"));
 // The repository's own sources (experiments, src, test fixtures such as extensions importing "typebox") resolve
 // bare dependencies from Pi's install too.
 const rootModules = path.join(root, "node_modules");
-if (!fs.existsSync(rootModules)) fs.symlinkSync(path.relative(root, path.join(upstream, "node_modules")), rootModules);
+let rootModulesExists = false;
+try {
+	fs.lstatSync(rootModules);
+	rootModulesExists = true;
+} catch {}
+if (!rootModulesExists) linkDir(path.join(upstream, "node_modules"), rootModules);
 
 const patches = fs.existsSync(patchesDir)
 	? fs
@@ -92,12 +102,19 @@ const patches = fs.existsSync(patchesDir)
 			.sort()
 	: [];
 for (const patch of patches) {
-	// `git apply` inside this repository's work tree would resolve paths against the repository root and skip
-	// them silently, so the staged tree gets an explicit, failing-on-mismatch `patch`.
-	execFileSync("patch", ["-p1", "--forward", "--batch", "--silent", "-i", path.join(patchesDir, patch)], {
-		cwd: stage,
-		stdio: "inherit",
-	});
+	// `git apply` (portable: Git for Windows has it, `patch` may be missing) run from the repository root with
+	// --directory, so paths resolve inside the staged tree; --verbose makes a skipped file visible, and a hunk that
+	// does not apply fails the whole stage.
+	const stageDir = path.relative(root, stage).split(path.sep).join("/");
+	const result = spawnSync(
+		"git",
+		["apply", "--verbose", "--whitespace=nowarn", "-p1", `--directory=${stageDir}`, path.join(patchesDir, patch)],
+		{ cwd: root, encoding: "utf8" },
+	);
+	const log = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+	if (result.status !== 0 || /^Skipped patch/m.test(log)) {
+		throw new Error(`patch ${patch} did not apply cleanly:\n${log}`);
+	}
 }
 
 for (const rel of overlayFiles) {
@@ -126,10 +143,31 @@ for (const pkg of fs.readdirSync(path.join(stage, "packages")).sort()) {
 paths["pi-src/*"] = ["./.stage/pi/packages/*"];
 // Without the adapter (tsconfig.upstream-sdk.json) the renamed highlight.js imports reach the real library.
 paths["pi-scriptc-highlight/*"] = ["./upstream/pi/node_modules/highlight.js/lib/*"];
-// patch 0014 imports jiti's resolution options through "pi-scriptc-extension-resolution".
-paths["pi-scriptc-extension-resolution"] = [
-	"./.stage/pi/packages/coding-agent/src/core/extensions/extension-module-resolution.ts",
+// Profile substitutions: module specifiers whose implementation the native profile replaces. `real` is what Pi
+// itself uses (tsconfig.upstream-sdk.json, and the extension host, which must behave like Pi: scripts/build-ext-host.mjs
+// reads .stage/profile-substitutions.json); `native` is the profile's stand-in (tsconfig.json: the native build and
+// the Node bundle it is compared against).
+const substitutions = [
+	{
+		// patch 0014: jiti's resolution options. The native process imports extensions through the Node sidecar.
+		specifier: "pi-scriptc-extension-resolution",
+		real: ".stage/pi/packages/coding-agent/src/core/extensions/extension-module-resolution.ts",
+		native: ".stage/pi/packages/coding-agent/src/pi-scriptc/extension-resolution-sidecar.ts",
+	},
+	{
+		// patch 0015: the registered API implementations. The profile compiles in openai-completions only.
+		specifier: "pi-scriptc-builtin-apis",
+		real: ".stage/pi/packages/ai/src/api/builtin-apis.ts",
+		native: ".stage/pi/packages/ai/src/pi-scriptc/builtin-apis-native.ts",
+	},
+	{
+		// The built-in provider catalog. The profile has none: models come from models.json and extensions.
+		specifier: "@earendil-works/pi-ai/providers/all",
+		real: ".stage/pi/packages/ai/src/providers/all.ts",
+		native: ".stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts",
+	},
 ];
+for (const substitution of substitutions) paths[substitution.specifier] = [`./${substitution.real}`];
 // Adapters that stand in for an npm package (see docs/architecture.md). tsconfig.upstream-sdk.json leaves them out,
 // so the Node baseline can also run against the real package.
 const adapters = {
@@ -141,8 +179,7 @@ const adapters = {
 	"pi-scriptc-highlight/core.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],
 	"pi-scriptc-highlight/index.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],
 	"pi-scriptc-highlight/languages/*": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite-language.ts"],
-	// The native build's extension importer is the Node sidecar, which resolves extension imports itself.
-	"pi-scriptc-extension-resolution": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/extension-resolution-sidecar.ts"],
+	...Object.fromEntries(substitutions.map((substitution) => [substitution.specifier, [`./${substitution.native}`]])),
 };
 const tsconfig = {
 	extends: "./upstream/pi/tsconfig.base.json",
@@ -175,6 +212,9 @@ fs.writeFileSync(
 	)}\n`,
 );
 fs.writeFileSync(path.join(root, "tsconfig.upstream-sdk.json"), `${JSON.stringify(tsconfig, null, "\t")}\n`);
+
+fs.mkdirSync(path.join(root, ".stage"), { recursive: true });
+fs.writeFileSync(path.join(root, ".stage", "profile-substitutions.json"), `${JSON.stringify(substitutions, null, 2)}\n`);
 
 const upstreamSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: upstream, encoding: "utf8" }).trim();
 const stageManifest = {
