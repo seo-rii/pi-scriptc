@@ -202,6 +202,10 @@ const adapters = {
 	chalk: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/chalk-lite.ts"],
 	"@silvia-odwyer/photon-node": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/photon-lite.ts"],
 	ignore: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/ignore-lite.ts"],
+	"proper-lockfile": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/proper-lockfile-lite.ts"],
+	"hosted-git-info": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/hosted-git-info-lite.ts"],
+	"cross-spawn": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/cross-spawn-lite.ts"],
+	diff: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/diff-lite.ts"],
 	// patch 0009 imports highlight.js through "pi-scriptc-highlight/*".
 	"pi-scriptc-highlight/core.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],
 	"pi-scriptc-highlight/index.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],

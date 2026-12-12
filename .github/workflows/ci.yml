@@ -61,6 +61,18 @@ jobs:
       - name: ignore-lite adapter (differential against the npm package; native vs Node)
         run: node --test test/ignore-lite.test.mjs
 
+      - name: diff-lite adapter and yaml/minimatch fence audit (differential against the npm packages; native vs Node)
+        run: node --test test/diff-lite.test.mjs test/yaml-minimatch-native.test.mjs
+
+      - name: cross-spawn-lite adapter (differential against the npm package under emulated win32; native vs Node)
+        run: node --test test/cross-spawn-lite.test.mjs
+
+      - name: proper-lockfile-lite adapter (differential against the npm package; native vs Node)
+        run: node --test test/proper-lockfile-lite.test.mjs
+
+      - name: hosted-git-info-lite adapter (differential against the npm package; native vs Node)
+        run: node --test test/hosted-git-info-lite.test.mjs
+
       - name: Build worker (Node bundle, extension host, native binary)
         run: |
           export PATH="$PWD/toolchain/node_modules/.bin:$PATH"

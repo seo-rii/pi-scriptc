@@ -37,6 +37,14 @@ Pi의 `Extension` interface 하나가 native 빌드 안에서 두 가지 layout�
 - 대응: patch 0017에서 `ToolRenderers`와 `ToolInfo`를 `Pick` 대신 필드를 직접 적은 타입으로 바꿈. 이후 해당 오류 31개가
   모두 사라졌다. 타입 검사(tsc) 결과는 그대로다.
 
+### 1.3b 중첩 loop 안에서 `return`하는 함수의 마지막 `return undefined`
+
+`string | undefined`를 반환하는 함수가 중첩 loop 안에서 값을 반환하면, 끝의 `return undefined`가 native에서
+`undefined is not representable in the target union`을 던진다. 전체 프로그램에서는 호출하는 쪽의 SC2003으로 나타났다.
+
+- 재현: `test/scriptc-repros/nested-loop-return-undefined.ts`
+- 대응: cross-spawn-lite의 `which`는 찾지 못하면 `""`를 반환한다.
+
 ### 1.4 EventEmitter 이벤트 시그니처는 프로그램 전체에서 이름당 하나
 
 scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체에서 요구한다. 서로 다른 EventEmitter 하위 클래스라도
@@ -58,6 +66,9 @@ scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체
 | D4 | 없는 명령의 `spawnSync`(ENOENT): Node는 `stdout`/`stderr`가 `null`, native는 `""` (`status`, `error.code`는 같음) | `null` 검사를 하는 호출자 | 기록만 함 |
 | D5 | `{ ...base, ...over } as U`(판별자 없는 record union)로 만든 값에서 다른 arm의 필드가 JSON에는 남지만 `"z" in v`는 native에서 `false` | `in` 검사 | 기록만 함. staged 소스에서 compat 객체에 `in`을 쓰는 곳은 찾지 못함(grep). 재현 `test/scriptc-repros/spread-union-in-operator.ts` |
 | D6 | `JSON.parse(text) as T`가 native에서는 **검사하는 변환**이다(모양이 다르면 실패) | 세션 파일의 오래된 줄 등 | probe C05, [probes.md](probes.md). 재현 `test/scriptc-repros/json-parse-as-checked-cast.ts` |
+| D8 | yaml: 명시적 `? key` 항목 뒤에 일반 `key:`가 오는 block map을 native는 `TypeError: expected boolean at $[1].explicitKey`로 거부 | skill/prompt frontmatter (드묾) | 기록만 함. `test/yaml-minimatch-native.test.mjs`가 알려진 차이로 고정 |
+| D9 | POSIX class glob(`[[:alpha:]]` 등): `@isaacs/nonrecursive-glob-match`의 한 원소 tuple 분해가 native에서 실패 | package 설정 패턴, `--models` glob (드묾) | 같음 |
+| D10 | proper-lockfile-lite: native에서 처리하지 않은 치명적 signal로 죽으면 lock 디렉터리가 남는다(scriptc에 `process.listeners`가 없어 signal-exit 규칙을 적용할 수 없음) | 다음 lock은 stale 시간 뒤에 가져감 (원본에서 SIGKILL 때와 같음) | adapter 머리말 |
 | D7 | spawn 실패 시 `close` 이벤트 시점, `process.argv`/`import.meta.url` 모양, `WebAssembly.Memory.grow` 없음 | 해당 API를 쓰는 코드 | probe C09, C10, C11b, [probes.md](probes.md) |
 
 ## 3. 지원하지 않는 언어·런타임 기능 (빌드 거부)
@@ -133,13 +144,13 @@ Pi worker에서 관찰한 것(coverage, reached 모드):
 
 | 패키지 | 종류 | 첫 이유 | Pi에서 실행되는가 | 대응 |
 | --- | --- | --- | --- | --- |
-| `retry`, `signal-exit` (proper-lockfile 의존) | object-model | sloppy-mode `this` | 예 (`lockSync`/`lock`) | proper-lockfile adapter |
-| `proper-lockfile` | gap | `fs`를 값으로 전달 (lock, unlock, check) | 예: `lockSync`도 `lock`을 거침 | adapter |
-| `hosted-git-info` (+ `lru-cache`) | gap | record에 동적 key로 쓰기 (`addHost`) | **module 초기화에서** | adapter |
-| `cross-spawn` (+ `which`, `isexe`) | gap | 비-literal spawnSync 옵션, `process.chdir` 값 | Windows에서만 | adapter |
-| `diff` | gap | `formatPatch`의 필드 복합 대입 | 길이 0 hunk일 때 | 조사 중 |
-| `yaml` | gap | `delete this.directives` | `setSchema(null)`일 때 | 조사 중 |
-| `minimatch` | gap | 계산식을 extends하는 class (`defaults`) | `minimatch.defaults` 호출 시 | 조사 중 |
+| `retry`, `signal-exit` (proper-lockfile 의존) | object-model → 해결 | sloppy-mode `this` | 예 (`lockSync`/`lock`) | proper-lockfile-lite adapter (retry 이식, signal-exit는 `exit` listener만) |
+| `proper-lockfile` | gap → 해결 | `fs`를 값으로 전달 (lock, unlock, check) | 예: `lockSync`도 `lock`을 거침 | proper-lockfile-lite adapter |
+| `hosted-git-info` (+ `lru-cache`) | gap → 해결 | record에 동적 key로 쓰기 (`addHost`) | **module 초기화에서** | hosted-git-info-lite adapter (`fromUrl`과 Pi가 읽는 필드) |
+| `cross-spawn` (+ `which`, `isexe`) | gap → 해결 | 비-literal spawnSync 옵션, `process.chdir` 값 | Windows에서만 | cross-spawn-lite adapter (Windows native 실행은 미검증) |
+| `diff` | gap → 해결 | `formatPatch`의 필드 복합 대입 | **예**: 파일 내용을 모두 지우는 edit (native에서 edit 실패) | diff-lite: 실제 패키지를 다시 내보내고 `formatPatch`만 이식 |
+| `yaml` | gap (남음) | `delete this.directives` | 아니오: Pi는 `parse(text)`만 쓰고 version은 1.1/1.2뿐 | 없음. `test/yaml-minimatch-native.test.mjs` |
+| `minimatch` | gap (남음) | 계산식을 extends하는 class (`defaults`) | 아니오: Pi와 의존 패키지 모두 `defaults`를 부르지 않음 | 없음. 같은 테스트 |
 | `ignore` | gap → 해결 | REPLACERS tuple 등 | 예 | ignore-lite adapter |
 
 native profile은 island를 하나도 쓰지 않는다. island가 필요한 코드는 위 표대로 profile에서 빼거나 대체했다.

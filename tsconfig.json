@@ -276,6 +276,9 @@
 			"@earendil-works/pi-ai/providers/all": [
 				"./.stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts"
 			],
+			"pi-scriptc-tui-terminal": [
+				"./.stage/pi/packages/tui/src/pi-scriptc/terminal-native.ts"
+			],
 			"openai": [
 				"./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"
 			],
@@ -291,6 +294,18 @@
 			"ignore": [
 				"./.stage/pi/packages/coding-agent/src/pi-scriptc/ignore-lite.ts"
 			],
+			"proper-lockfile": [
+				"./.stage/pi/packages/coding-agent/src/pi-scriptc/proper-lockfile-lite.ts"
+			],
+			"hosted-git-info": [
+				"./.stage/pi/packages/coding-agent/src/pi-scriptc/hosted-git-info-lite.ts"
+			],
+			"cross-spawn": [
+				"./.stage/pi/packages/coding-agent/src/pi-scriptc/cross-spawn-lite.ts"
+			],
+			"diff": [
+				"./.stage/pi/packages/coding-agent/src/pi-scriptc/diff-lite.ts"
+			],
 			"pi-scriptc-highlight/core.js": [
 				"./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"
 			],
@@ -299,9 +314,6 @@
 			],
 			"pi-scriptc-highlight/languages/*": [
 				"./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite-language.ts"
-			],
-			"pi-scriptc-tui-terminal": [
-				"./.stage/pi/packages/tui/src/pi-scriptc/terminal-native.ts"
 			]
 		}
 	},

@@ -54,6 +54,10 @@ native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). islan
 | Photon(이미지) | `photon-lite` (호출 시 오류), `loadPhoton()`은 null | WASM/CJS. 이미지 처리는 profile 밖 |
 | `readline` | `line-reader.ts` | child process stdout에 대한 `createInterface` 미지원 |
 | `ignore` (gitignore 규칙) | `ignore-lite` (ignore@7.0.8의 TS 이식, 쓰는 API만) | npm 패키지가 gap island(SC8005). Node에서 실제 패키지와, native에서 Node와 출력이 같은지 `test/ignore-lite.test.mjs`가 확인 |
+| `proper-lockfile` (auth, settings, trust, MCP OAuth, 업데이트 lock) | `proper-lockfile-lite` (proper-lockfile@4.1.2와 retry@0.12.0의 lock 경로 이식) | `fs`를 값으로 전달(gap fence), retry·signal-exit는 object-model island. signal 정리는 빠짐(scriptc에 `process.listeners`가 없음, adapter 머리말). `test/proper-lockfile-lite.test.mjs`가 확인 |
+| `hosted-git-info` (git 패키지 source 해석) | `hosted-git-info-lite` (`fromUrl`과 Pi가 읽는 필드) | 원본은 module 초기화 중에 native fence를 실행 |
+| `cross-spawn` (Windows의 `spawnProcessSync`) | `cross-spawn-lite` (sync·async, which/isexe 포함) | 비-literal 옵션, `process.chdir`. Windows native 실행은 아직 검증하지 못함 |
+| `diff` | `diff-lite` (실제 패키지 재수출 + `formatPatch` 이식) | 파일을 모두 지우는 edit에서 native fence |
 | 확장 import(jiti) | Node sidecar (`ext-sidecar.ts`) | jiti/Babel은 런타임 TS 컴파일러 |
 | 확장 모듈 해석 | `extension-resolution-sidecar.ts` (patch 0014) | `require.resolve`, 전체 패키지 가상 모듈 표 |
 | 등록된 API 구현 | `builtin-apis-native.ts` (patch 0015): `openai-completions` 하나 | 나머지 10개 API(Bedrock, Anthropic, Codex WebSocket 등)가 미지원 기능을 많이 씀 |
