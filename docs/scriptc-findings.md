@@ -72,6 +72,22 @@ extension과 sidecar extension 모두). `turn_end`/`agent_before_settle`의 `eve
 - 대응: patch 0022에서 runner가 제자리 수정을 event 객체(`event.messages`, `event.entries`)에서 읽는다. Node에서는 같은
   배열이라 동작이 같다.
 
+### 1.6 SC6001 전수 조사 (worker 진입점에서 도달하는 728곳)
+
+`scriptc coverage src/worker/cli.ts --coverage reached --print=diagnostics`로 SC6001 경고 728곳을 모두 뽑았다. 그중
+쓰기나 identity 비교가 복사본과 원본을 구별할 수 있는 곳을 조사했다. 판정마다 별도 검증자가 반박을 시도했다. 대부분은
+읽기만 하는 변환이라 무해했다. runner/SDK 98곳과 coding-agent 나머지 288곳 등은 결과가 같다. 결과가 달라지는 곳은 셋으로
+확인됐다.
+
+| 위치 | 무엇이 달라지나 | 처리 |
+| --- | --- | --- |
+| `agent-loop.ts` `streamAssistantResponse`: `Object.assign(await response.result(), { thinkingLevel })` | 교차 타입(`AssistantMessage & {...}`)은 자기 layout을 가진다. 그래서 loop context, `message_end` event, 반환값에 넣을 때마다 따로 복사됐다. native에서 `message_end` handler의 메시지 교체가 agent의 다음 요청 context와 `turn_end`에 닿지 않았다. `turn_end` boundary가 한 turn에 두 번 dispatch됐다(`_boundaryDispatchedMessages`는 identity 기반 `WeakSet`). 그래서 extension이 `turn_end`에 넣은 entry가 두 번 기록됐다 | patch 0024: 필드를 직접 대입해 평범한 `AssistantMessage`로 둔다(Node에서는 같은 객체에 같은 쓰기). 이 수정 전에는 patch 0023(entry ID를 내용으로 찾는 native 전용 fallback)으로 `turn_end` 해석만 우회했다 |
+| `openai-completions.ts` `addCacheControlToLastTextPart(content: ReadonlyArray<{ type: string }>)` | 역할별 content 배열이 helper 인자로 변환되며 복사됐다. 그래서 `cache_control` 표시가 복사본에만 쓰였다. compat `cacheControlFormat: "anthropic"`에서 이미 배열인 user/assistant/tool content의 마지막 text part에 표시가 빠진 채 요청이 나갔다(문자열 content와 tool 정의는 정상) | patch 0025: 표시한 part로 바꾼 새 배열을 content에 넣는다. 요청 body는 Node와 같다. conformance `provider-cache-control`이 고정 |
+| `agent-session.ts` `getSystemPromptOptions: () => this._currentBaseSystemPromptOptions()` | `NormalizedBuildSystemPromptOptions`를 `BuildSystemPromptOptions`로 돌려주며 얕게 복사한다. Node에서는 extension이 반환값의 최상위 필드를 바꾸면(`appendSystemPrompt = ...`) 살아 있는 기본 옵션이 바뀐다. native static extension에서는 그 쓰기가 사라진다(중첩 배열/객체 수정은 공유됨) | 기록만 함. 반환값 수정은 문서화된 API가 아니다. dynamic extension은 두 런타임 모두 snapshot을 받으므로 원래 닿지 않는다 |
+
+남은 위험: 경고 목록은 도달한 코드 기준이다. extension이 새 경로로 같은 패턴을 만들면 다시 생길 수 있다. 작은 재현에서는
+경고가 정확히 그 줄을 가리키므로, 의심되는 곳은 `zz-*.ts` 진입점으로 몇 초 안에 확인할 수 있다.
+
 ## 2. 관찰 가능한 런타임 차이 (문서화한 divergence)
 
 | ID | 내용 | 영향 | 처리 |

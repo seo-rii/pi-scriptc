@@ -262,3 +262,14 @@ JSON copy, so `===` and `WeakMap` keys do not survive a crossing). A `ctx.reload
 extension's command reloads extensions natively; the host keeps running, the reloaded factories re-import into new
 host-side instances, and the command that issued it completes on its old instance. The host's cwd is the native
 process's `process.cwd()`; the loader's cwd reaches extensions through `ctx.cwd` in the snapshot.
+
+### Static extensions: what differs natively
+
+Static extensions run as native code inside Pi's own runner, so the boundary table above does not apply to them.
+What differs is scriptc's object model ([scriptc-findings.md](scriptc-findings.md), sections 1.5 and 1.6). Storing a
+value into a member whose type has another layout copies it natively. Pi's code paths that depend on writes through
+such copies are patched (0022: in-place `context`/`turn_end` event edits, 0024: `message_end` replacements reaching
+the loop, 0025: provider `cache_control`). One known case is left as is: the object `ctx.getSystemPromptOptions()`
+returns is a shallow copy natively. A top-level write to it (`opts.appendSystemPrompt = ...`) does not change the
+live options the way it does in-process; writes to nested arrays and objects still do. That is not a documented way
+to change the prompt: `before_agent_start` results are, and they behave the same on both runtimes.

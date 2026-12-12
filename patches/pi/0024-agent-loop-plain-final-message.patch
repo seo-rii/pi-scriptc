@@ -1,0 +1,20 @@
+diff -u a/packages/agent/src/agent-loop.ts b/packages/agent/src/agent-loop.ts
+--- a/packages/agent/src/agent-loop.ts
++++ b/packages/agent/src/agent-loop.ts
+@@ -416,7 +416,15 @@
+ 		signal,
+ 	});
+ 	// Record the requested level, whichever stream function answered.
+-	const result = async () => Object.assign(await response.result(), { thinkingLevel: config.reasoning ?? "off" });
++	// pi-scriptc: set the field instead of Object.assign(message, { thinkingLevel }). Same object under Node, but the
++	// intersection type has its own native layout, so every store of it into an AgentMessage slot (loop context,
++	// message_end event, return value) built a separate copy (scriptc SC6001): message_end replacements and
++	// identity-keyed session bookkeeping (turn_end dispatch, entry IDs) then saw different objects.
++	const result = async (): Promise<AssistantMessage> => {
++		const message = await response.result();
++		message.thinkingLevel = config.reasoning ?? "off";
++		return message;
++	};
+ 
+ 	let partialMessage: AssistantMessage | null = null;
+ 	let addedPartial = false;

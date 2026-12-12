@@ -52,7 +52,7 @@ export async function startServer(turns, work) {
 	};
 }
 
-function writeAgentDir(agentDir, baseUrl, settings) {
+function writeAgentDir(agentDir, baseUrl, settings, modelCompat) {
 	fs.mkdirSync(agentDir, { recursive: true });
 	if (settings) fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify(settings));
 	fs.writeFileSync(
@@ -63,7 +63,14 @@ function writeAgentDir(agentDir, baseUrl, settings) {
 					baseUrl,
 					api: "openai-completions",
 					apiKey: "fixture-key",
-					models: [{ id: "fixture-model", contextWindow: 32000, maxTokens: 1024 }],
+					models: [
+						{
+							id: "fixture-model",
+							contextWindow: 32000,
+							maxTokens: 1024,
+							...(modelCompat ? { compat: modelCompat } : {}),
+						},
+					],
 				},
 			},
 		}),
@@ -114,7 +121,7 @@ export async function runScenario(runtime, scenario, workRoot) {
 		fs.writeFileSync(path.join(cwd, file), content);
 	}
 	const server = await startServer(scenario.turns, work);
-	writeAgentDir(agentDir, server.baseUrl, scenario.settings);
+	writeAgentDir(agentDir, server.baseUrl, scenario.settings, scenario.modelCompat);
 	const runs = [];
 	let requests = null;
 	try {

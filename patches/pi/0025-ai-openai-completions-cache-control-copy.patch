@@ -1,0 +1,110 @@
+diff -u a/packages/ai/src/api/openai-completions.ts b/packages/ai/src/api/openai-completions.ts
+--- a/packages/ai/src/api/openai-completions.ts
++++ b/packages/ai/src/api/openai-completions.ts
+@@ -1088,7 +1088,14 @@
+ 				message.content = [cacheControlledTextPart(content, cacheControl)];
+ 				return true;
+ 			}
+-			return addCacheControlToLastTextPart(content, cacheControl);
++			const index = lastTextPartIndex(content);
++			if (index < 0) return false;
++			const part = content[index];
++			if (part.type !== "text") return false;
++			const next = content.slice();
++			next[index] = cacheControlledCopy(part, cacheControl);
++			message.content = next;
++			return true;
+ 		}
+ 		case "assistant": {
+ 			const content = message.content;
+@@ -1098,7 +1105,14 @@
+ 				return true;
+ 			}
+ 			if (content === null || content === undefined) return false;
+-			return addCacheControlToLastTextPart(content, cacheControl);
++			const index = lastTextPartIndex(content);
++			if (index < 0) return false;
++			const part = content[index];
++			if (part.type !== "text") return false;
++			const next = content.slice();
++			next[index] = cacheControlledCopy(part, cacheControl);
++			message.content = next;
++			return true;
+ 		}
+ 		case "tool": {
+ 			const content = message.content;
+@@ -1107,7 +1121,12 @@
+ 				message.content = [cacheControlledTextPart(content, cacheControl)];
+ 				return true;
+ 			}
+-			return addCacheControlToLastTextPart(content, cacheControl);
++			const index = lastTextPartIndex(content);
++			if (index < 0) return false;
++			const next = content.slice();
++			next[index] = cacheControlledCopy(content[index], cacheControl);
++			message.content = next;
++			return true;
+ 		}
+ 		case "system": {
+ 			const content = message.content;
+@@ -1116,7 +1135,12 @@
+ 				message.content = [cacheControlledTextPart(content, cacheControl)];
+ 				return true;
+ 			}
+-			return addCacheControlToLastTextPart(content, cacheControl);
++			const index = lastTextPartIndex(content);
++			if (index < 0) return false;
++			const next = content.slice();
++			next[index] = cacheControlledCopy(content[index], cacheControl);
++			message.content = next;
++			return true;
+ 		}
+ 		case "developer": {
+ 			const content = message.content;
+@@ -1125,7 +1149,12 @@
+ 				message.content = [cacheControlledTextPart(content, cacheControl)];
+ 				return true;
+ 			}
+-			return addCacheControlToLastTextPart(content, cacheControl);
++			const index = lastTextPartIndex(content);
++			if (index < 0) return false;
++			const next = content.slice();
++			next[index] = cacheControlledCopy(content[index], cacheControl);
++			message.content = next;
++			return true;
+ 		}
+ 	}
+ 	return false;
+@@ -1138,19 +1167,22 @@
+ 	return { type: "text", text, cache_control: cacheControl };
+ }
+ 
+-function addCacheControlToLastTextPart(
+-	content: ReadonlyArray<{ type: string }>,
++function cacheControlledCopy(
++	part: ChatCompletionContentPartText,
+ 	cacheControl: OpenAICompatCacheControl,
+-): boolean {
++): ChatCompletionTextPartWithCacheControl {
++	return { ...part, cache_control: cacheControl };
++}
++
++// pi-scriptc: the marked part replaces the last text part in a new content array instead of being written into it.
++// Passing a role's content array to a helper typed ReadonlyArray<{ type: string }> converted it natively (another
++// layout, so a copy, scriptc SC6001) and the write reached only the copy: the request went out without the marker.
++// The request body is the same under Node.
++function lastTextPartIndex(content: ReadonlyArray<{ type: string }>): number {
+ 	for (let i = content.length - 1; i >= 0; i--) {
+-		const part = content[i];
+-		if (part?.type === "text") {
+-			const textPart = part as ChatCompletionTextPartWithCacheControl;
+-			textPart.cache_control = cacheControl;
+-			return true;
+-		}
++		if (content[i]?.type === "text") return i;
+ 	}
+-	return false;
++	return -1;
+ }
+ 
+ export function convertMessages(

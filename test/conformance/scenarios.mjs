@@ -38,6 +38,29 @@ export const scenarios = [
 		},
 	},
 	{
+		// Anthropic-style prompt caching through an OpenAI-compatible endpoint: the provider writes cache_control into
+		// the request's system prompt, last tool and last conversation message after building them.
+		name: "provider-cache-control",
+		level: "E0",
+		args: ["--mode", "json", "--no-session", "--tools", "read", "read the file"],
+		modelCompat: { cacheControlFormat: "anthropic" },
+		files: { "hello.txt": "cached hello\n" },
+		turns: [{ toolCalls: [{ id: "r1", name: "read", arguments: { path: "hello.txt" } }] }, { text: ["read it"] }],
+		check(result) {
+			const [run] = result.runs;
+			assert.equal(run.exitCode, 0, run.stderr);
+			for (const request of result.requests) {
+				const body = request.body;
+				const marked = (part) => part?.cache_control?.type === "ephemeral";
+				const system = body.messages.find((m) => m.role === "system" || m.role === "developer");
+				assert.ok(Array.isArray(system.content) && marked(system.content.at(-1)), "system prompt marked");
+				assert.ok(marked(body.tools.at(-1)), "last tool marked");
+				const last = body.messages.at(-1);
+				assert.ok(Array.isArray(last.content) && marked(last.content.at(-1)), `last ${last.role} message marked`);
+			}
+		},
+	},
+	{
 		name: "builtin-tools",
 		level: "E0",
 		args: ["--mode", "json", "--no-session", "--tools", "read,bash,edit,write,ls,grep,find", "edit the notes"],
@@ -46,8 +69,9 @@ export const scenarios = [
 			{ toolCalls: [{ id: "t1", name: "write", arguments: { path: "out/new.txt", content: "created\nby write\n" } }] },
 			{ toolCalls: [{ id: "t2", name: "edit", arguments: { path: "notes.txt", edits: [{ oldText: "beta", newText: "BETA" }] } }] },
 			// stdout and stderr are separate pipes: the order a reader sees writes on the two is a race, in Node as
-			// natively. The pause keeps the merged output in one order.
-			{ toolCalls: [{ id: "t3", name: "bash", arguments: { command: "echo out; cat notes.txt; sleep 0.3; echo err 1>&2" } }] },
+			// natively. Each streamed update also carries whatever output had arrived, so which writes share one
+			// chunk is timing too. The pauses keep the merged output, and the chunks, in one order.
+			{ toolCalls: [{ id: "t3", name: "bash", arguments: { command: "echo out; sleep 0.3; cat notes.txt; sleep 0.3; echo err 1>&2" } }] },
 			{ toolCalls: [{ id: "t4", name: "ls", arguments: { path: "." } }] },
 			{ toolCalls: [{ id: "t5", name: "grep", arguments: { pattern: "TODO", path: "src" } }] },
 			{ toolCalls: [{ id: "t6", name: "find", arguments: { pattern: "*.ts", path: "src" } }] },

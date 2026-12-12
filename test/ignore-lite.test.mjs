@@ -156,8 +156,19 @@ test("add() returns the instance; filter() and createFilter() agree", () => {
 	assert.equal(lite.add("a"), lite);
 	assert.equal(lite.addPattern(["b"]), lite);
 	const real = realIgnore().add("a").add(["b"]);
-	assert.deepEqual(lite.filter(corpus.PATHS.filter((p) => p !== "/")), real.filter(corpus.PATHS.filter((p) => p !== "/")));
-	assert.deepEqual(corpus.PATHS.slice(0, 40).filter(lite.createFilter()), corpus.PATHS.slice(0, 40).filter(real.createFilter()));
+	// Only paths ignore@7.0.8 accepts on this platform: on win32 it converts "\\" to "/" and then rejects it, and a
+	// rejected path throws out of filter() for both (the error itself is compared in the test above).
+	const accepted = (p) => {
+		try {
+			realIgnore().ignores(p);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	const paths = corpus.PATHS.filter(accepted);
+	assert.deepEqual(lite.filter(paths), real.filter(paths));
+	assert.deepEqual(paths.slice(0, 40).filter(lite.createFilter()), paths.slice(0, 40).filter(real.createFilter()));
 });
 
 // The compiled form of every rule, field by field: the translation itself, not only the answers it gives.
