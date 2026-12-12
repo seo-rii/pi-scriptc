@@ -195,7 +195,9 @@ export const scenarios = [
 					id: records.find((r) => r.type === "extension_ui_request" && r.method === "input").id,
 					value: "typed",
 				}),
-				until: (r) => r.type === "extension_ui_request" && r.method === "setStatus",
+				// Wait for the prompt's own response, not just the command's last UI call: the response needs one more
+				// round trip to the extension host, so a request sent earlier may be answered first, in either runtime.
+				until: (r) => r.type === "response" && r.id === "1",
 			},
 			{ send: { id: "2", type: "get_commands" }, until: (r) => r.type === "response" && r.id === "2" },
 		],
@@ -204,6 +206,7 @@ export const scenarios = [
 			assert.equal(run.exitCode, 0, run.stderr);
 			const notes = run.records.filter((r) => r.type === "extension_ui_request" && r.method === "notify").map((r) => r.message);
 			assert.ok(notes.includes("probe command: abc -> typed"), JSON.stringify(notes));
+			assert.ok(run.records.some((r) => r.type === "extension_ui_request" && r.method === "setStatus" && r.statusText === "running"));
 			const commands = run.records.find((r) => r.type === "response" && r.id === "2");
 			assert.ok(commands.success, JSON.stringify(commands));
 			assert.ok(JSON.stringify(commands.data).includes("probe"));

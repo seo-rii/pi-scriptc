@@ -102,5 +102,7 @@ jobs:
             out/native/pi-native
             out/native/pi-native.exe
             out/native/pi-ext-host.mjs
+            out/native/icudt*.dat
+            out/native/pi-package
             out/native/pi-native.build.txt
             .stage/stage-manifest.json
