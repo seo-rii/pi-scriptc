@@ -1,23 +1,27 @@
-// Dynamic extension host (pi-ext-host/1) end-to-end test.
+// Dynamic extension host (pi-ext-host/1, "factory mode") end-to-end test.
 //
 //   node --test test/ext-host.test.mjs
 //
-// Builds dist-like bundles into a temp dir (the host with scripts/build-ext-host.mjs, and a harness with the
-// native-side client plus Pi's original loader/runner), starts the real host, loads real Pi example extensions and
-// test/fixtures/extensions/*, puts the proxy Extensions into Pi's ORIGINAL ExtensionRunner and runs one scenario.
-// The same scenario runs against the same extensions loaded in-process with loadExtensions() (the reference
-// behaviour); the two transcripts must be identical.
+// Builds into a temp dir: the host (scripts/build-ext-host.mjs) and two bundles of the same harness with Pi's
+// ORIGINAL loader, runner and runtime. The "reference" bundle resolves loader.ts's jiti-loader.ts /
+// jiti-static-loader.ts to upstream's originals, so extensions load in-process with real jiti. The "factory" bundle
+// keeps the staged overlays, the native build's stand-in: `createJiti().import(path)` asks the host to load the path
+// and resolves to a factory that mirrors the host-side registrations through the real `pi`. Both load real Pi example
+// extensions and test/fixtures/extensions/* with loadExtensions(), put them into an ExtensionRunner and run one
+// scenario; the two transcripts (and the load errors) must be identical.
+//
+// Needs a staged tree (node scripts/stage.mjs) for the overlays and the examples.
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { esbuild, keepPiAiSideEffects, realJitiLoaders } from "../scripts/build-ext-host.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const esbuild = join(root, "upstream", "pi", "node_modules", ".bin", "esbuild");
 const examples = join(root, ".stage", "pi", "packages", "coding-agent", "examples", "extensions");
 const fixtures = join(root, "test", "fixtures", "extensions");
 
@@ -32,36 +36,53 @@ const paths = [
 
 let work;
 let hostScript;
-let h; // harness module
+let ref; // harness bundle with real jiti (in-process loading)
+let fac; // harness bundle with the sidecar overlays (factory mode)
+let h; // the bundle the current world is built from (makeWorld/tool use it)
+
+async function buildHarness(outfile, plugins) {
+	await esbuild.build({
+		absWorkingDir: root,
+		entryPoints: [join(root, "test", "fixtures", "ext-host-harness.ts")],
+		outfile,
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		tsconfig: join(root, "tsconfig.json"),
+		define: { PI_BUNDLED_NODE: "true" },
+		banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
+		logLevel: "error",
+		plugins,
+	});
+	return import(pathToFileURL(outfile).href);
+}
 
 before(async () => {
 	work = mkdtempSync(join(tmpdir(), "pi-ext-host-test-"));
 	hostScript = join(work, "pi-ext-host.mjs");
-	const hostBuild = spawnSync(process.execPath, [join(root, "scripts", "build-ext-host.mjs"), "--outfile", hostScript], {
-		encoding: "utf8",
+	const hostBuild = spawn(process.execPath, [join(root, "scripts", "build-ext-host.mjs"), "--outfile", hostScript], {
+		stdio: ["ignore", "pipe", "pipe"],
 	});
-	assert.equal(hostBuild.status, 0, `host build failed:\n${hostBuild.stdout}\n${hostBuild.stderr}`);
-	const harness = join(work, "harness.mjs");
-	const harnessBuild = spawnSync(
-		esbuild,
-		[
-			join(root, "test", "fixtures", "ext-host-harness.ts"),
-			"--bundle",
-			"--platform=node",
-			"--format=esm",
-			`--tsconfig=${join(root, "tsconfig.json")}`,
-			"--define:PI_BUNDLED_NODE=true",
-			"--log-level=error",
-			"--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
-			`--outfile=${harness}`,
-		],
-		{ encoding: "utf8", cwd: root },
-	);
-	assert.equal(harnessBuild.status, 0, `harness build failed:\n${harnessBuild.stdout}\n${harnessBuild.stderr}`);
-	h = await import(pathToFileURL(harness).href);
+	let hostLog = "";
+	hostBuild.stdout.on("data", (chunk) => {
+		hostLog += chunk;
+	});
+	hostBuild.stderr.on("data", (chunk) => {
+		hostLog += chunk;
+	});
+	const hostBuilt = new Promise((resolveBuild) => hostBuild.on("exit", (code) => resolveBuild(code)));
+	[ref, fac] = await Promise.all([
+		buildHarness(join(work, "harness-reference.mjs"), [realJitiLoaders, keepPiAiSideEffects]),
+		buildHarness(join(work, "harness-factory.mjs"), [keepPiAiSideEffects]),
+	]);
+	assert.equal(await hostBuilt, 0, `host build failed:\n${hostLog}`);
+	process.env.PI_SCRIPTC_EXT_HOST = hostScript;
+	process.env.PI_SCRIPTC_NODE = process.execPath;
 });
 
-after(() => {
+after(async () => {
+	if (fac) await fac.shutdownExtensionSidecar();
 	if (work) rmSync(work, { recursive: true, force: true });
 });
 
@@ -360,7 +381,16 @@ async function scenario(world, eventBus) {
 // Tests
 // ---------------------------------------------------------------------------------------------------------------
 
-test("dynamic host extensions behave like in-process extensions in the original ExtensionRunner", { timeout: 120000 }, async () => {
+/** Loads `extensionPaths` with Pi's loader from `bundle` and builds a world on it. */
+async function loadWorld(bundle, extensionPaths, cwd) {
+	h = bundle;
+	const eventBus = bundle.createEventBus();
+	const loaded = await bundle.loadExtensions(extensionPaths, cwd, eventBus);
+	const world = await makeWorld(loaded.extensions, loaded.runtime, cwd);
+	return { world, eventBus, loaded };
+}
+
+test("extensions loaded through the sidecar importer behave like in-process extensions", { timeout: 120000 }, async () => {
 	const cwd = work;
 
 	// Reference: Pi's original in-process loading. Its console output goes to a buffer, not the test's stdout.
@@ -378,44 +408,31 @@ test("dynamic host extensions behave like in-process extensions in the original 
 	let reference;
 	let referenceErrors;
 	try {
-		const referenceBus = h.createEventBus();
-		const loaded = await h.loadExtensions(paths, cwd, referenceBus);
+		const { world, eventBus, loaded } = await loadWorld(ref, paths, cwd);
 		referenceErrors = loaded.errors;
-		const world = await makeWorld(loaded.extensions, loaded.runtime, cwd);
-		reference = await scenario(world, referenceBus);
+		reference = await scenario(world, eventBus);
 	} finally {
 		console.log = originalLog;
 		process.stdout.write = originalWrite;
 	}
 	assert.ok(captured.includes("probe: console.log during load"));
+	assert.equal(ref.isExtensionSidecarRunning(), false, "the reference bundle never starts the host");
 
-	// Dynamic: the same extensions in the host process, proxied into the native-side runner.
+	// Factory mode: the same loader and runner, the extensions run in the host.
 	const stderrLines = [];
-	const eventBus = h.createEventBus();
-	const runtime = h.createExtensionRuntime();
-	const host = await h.startDynamicExtensionHost({
-		nodePath: process.execPath,
-		hostScript,
-		cwd,
-		paths,
-		eventBus,
-		onStderr: (line) => stderrLines.push(line),
-	});
+	fac.setExtensionSidecarStderr((line) => stderrLines.push(line));
 	try {
-		assert.equal(host.extensions.length, 5);
-		assert.equal(host.errors.length, 1);
-		assert.equal(host.errors[0].path, join(fixtures, "throws-on-load.ts"));
-		assert.match(host.errors[0].error, /throws-on-load: factory failed on purpose/);
-		assert.deepEqual(host.errors, referenceErrors);
+		const { world, eventBus, loaded } = await loadWorld(fac, paths, cwd);
+		assert.equal(fac.isExtensionSidecarRunning(), true);
+		assert.equal(loaded.errors.length, 1);
+		assert.equal(loaded.errors[0].path, join(fixtures, "throws-on-load.ts"));
+		assert.equal(loaded.errors[0].error, "Failed to load extension: throws-on-load: factory failed on purpose");
+		assert.deepEqual(loaded.errors, referenceErrors);
 		assert.deepEqual(
-			host.extensions.map((e) => e.path),
+			loaded.extensions.map((e) => e.path),
 			paths.filter((p) => !p.endsWith("throws-on-load.ts")),
 		);
-		// Renderers do not cross the boundary; todo's tool keeps working and renders with the default renderer.
-		assert.deepEqual(host.unsupported, [{ path: join(examples, "todo.ts"), items: ["tool renderers (todo)"] }]);
 
-		const world = await makeWorld(host.extensions, runtime, cwd);
-		host.attachRuntime(runtime);
 		const dynamic = await scenario(world, eventBus);
 		if (process.env.EXT_HOST_TEST_DUMP) process.stderr.write(`${JSON.stringify(dynamic, null, 1)}\n`);
 
@@ -461,25 +478,60 @@ test("dynamic host extensions behave like in-process extensions in the original 
 			stderrLines.filter((line) => line.startsWith("(stdout)") || line.startsWith("(protocol)")),
 			[],
 		);
+		// Renderers do not cross the boundary; todo's tool keeps working with the default renderer. Said once.
+		assert.deepEqual(
+			stderrLines.filter((line) => line.startsWith("[pi-ext-host]")),
+			[`[pi-ext-host] ${join(examples, "todo.ts")}: tool renderers (todo) is not supported for dynamic extensions`],
+		);
 	} finally {
+		fac.setExtensionSidecarStderr(undefined);
 		const started = Date.now();
-		await host.dispose();
-		assert.equal(host.isRunning(), false);
+		await fac.shutdownExtensionSidecar();
+		assert.equal(fac.isExtensionSidecarRunning(), false);
 		assert.ok(Date.now() - started < 2000, "host shut down promptly");
 	}
 });
 
+test("a module without a factory is reported like in-process; a reload re-imports in a fresh host instance", { timeout: 60000 }, async () => {
+	const noFactory = join(fixtures, "no-factory.ts");
+	const probe = join(fixtures, "probe.ts");
+	const quiet = () => {};
+	const referenceErrors = (await ref.loadExtensions([noFactory], work, ref.createEventBus())).errors;
+	fac.setExtensionSidecarStderr(quiet);
+	try {
+		fac.clearExtensionCache();
+		const loaded = await fac.loadExtensionsCached([noFactory, probe], work, fac.createEventBus());
+		assert.deepEqual(loaded.errors, referenceErrors);
+		assert.match(loaded.errors[0].error, /does not export a valid factory function/);
+
+		// loadExtensionsCached (what /reload uses) keeps the factory and runs it again: the second run re-imports the
+		// path, so it gets its own host-side instance, as a second factory call in-process gets a fresh closure.
+		h = fac;
+		const first = await makeWorld(loaded.extensions, loaded.runtime, work);
+		await first.runner.emit({ type: "session_start", reason: "startup" });
+		assert.ok(first.runner.getAllRegisteredTools().some((t) => t.definition.name === "late_tool"));
+		const again = await fac.loadExtensionsCached([probe], work, fac.createEventBus());
+		assert.deepEqual(again.errors, []);
+		const second = await makeWorld(again.extensions, again.runtime, work);
+		assert.equal(
+			second.runner.getAllRegisteredTools().some((t) => t.definition.name === "late_tool"),
+			false,
+			"the reloaded instance starts from its factory, not from the first instance's state",
+		);
+		assert.equal((await tool(second, "probe_state").execute("r1", {})).details.flag, false);
+		first.runner.setFlagValue("probe-flag", true);
+		assert.equal((await tool(first, "probe_state").execute("r2", {})).details.flag, true, "the first instance still works");
+		assert.equal((await tool(second, "probe_state").execute("r3", {})).details.flag, false);
+		fac.clearExtensionCache();
+	} finally {
+		fac.setExtensionSidecarStderr(undefined);
+		await fac.shutdownExtensionSidecar();
+	}
+});
+
 test("a tool call is cancelled in the host when its signal aborts, and calls fail once the host is gone", { timeout: 60000 }, async () => {
-	const host = await h.startDynamicExtensionHost({
-		nodePath: process.execPath,
-		hostScript,
-		cwd: work,
-		paths: [join(fixtures, "probe.ts")],
-		onStderr: () => {},
-	});
-	const runtime = h.createExtensionRuntime();
-	const world = await makeWorld(host.extensions, runtime, work);
-	host.attachRuntime(runtime);
+	fac.setExtensionSidecarStderr(() => {});
+	const { world } = await loadWorld(fac, [join(fixtures, "probe.ts")], work);
 	const slow = tool(world, "slow_count");
 	const controller = new AbortController();
 	const started = Date.now();
@@ -489,51 +541,58 @@ test("a tool call is cancelled in the host when its signal aborts, and calls fai
 	assert.equal(text(result), "aborted at 1");
 	assert.ok(Date.now() - started < 900, "aborted well before the step interval");
 
-	await host.dispose();
+	await fac.shutdownExtensionSidecar();
+	fac.setExtensionSidecarStderr(undefined);
 	await assert.rejects(slow.execute("k2", { n: 1 }), /Extension host is not running/);
 });
 
-test("the host exits on stdin EOF and keeps stdout to protocol lines", { timeout: 60000 }, async () => {
-	const child = spawn(process.execPath, [hostScript], { cwd: work, stdio: ["pipe", "pipe", "pipe"] });
-	let stdout = "";
-	let stderr = "";
+/** Spawns the host directly and returns helpers for raw protocol tests. */
+function rawHost(stderrMode) {
+	const child = spawn(process.execPath, [hostScript], { cwd: work, stdio: ["pipe", "pipe", stderrMode] });
+	const io = { child, stdout: "", stderr: "" };
 	child.stdout.setEncoding("utf8").on("data", (chunk) => {
-		stdout += chunk;
+		io.stdout += chunk;
 	});
-	child.stderr.setEncoding("utf8").on("data", (chunk) => {
-		stderr += chunk;
-	});
-	const exited = new Promise((resolveExit) => child.on("exit", (code) => resolveExit(code)));
-	child.stdin.write(
+	if (child.stderr) {
+		child.stderr.setEncoding("utf8").on("data", (chunk) => {
+			io.stderr += chunk;
+		});
+	}
+	io.exited = new Promise((resolveExit) => child.on("exit", (code) => resolveExit(code)));
+	return io;
+}
+
+test("the host exits on stdin EOF and keeps stdout to protocol lines", { timeout: 60000 }, async () => {
+	const io = rawHost("pipe");
+	io.child.stdin.write(
 		`${JSON.stringify({
 			id: "n1",
-			method: "load",
-			params: { protocol: "pi-ext-host/1", cwd: work, paths: [join(fixtures, "probe.ts")], flags: {}, bridgeEventBus: false },
+			method: "import",
+			params: { protocol: "pi-ext-host/1", cwd: work, path: join(fixtures, "probe.ts"), flags: {} },
 		})}\n`,
 	);
-	await waitFor(() => stdout.includes('"id":"n1"'), 30000);
-	child.stdin.end();
-	assert.equal(await exited, 0);
-	for (const line of stdout.split("\n").filter(Boolean)) {
-		const message = JSON.parse(line);
-		assert.ok(typeof message.id === "string" || typeof message.notify === "string", line);
-	}
-	assert.match(stderr, /probe: console.log during load/);
+	await waitFor(() => io.stdout.includes('"id":"n1"'), 30000);
+	io.child.stdin.end();
+	assert.equal(await io.exited, 0);
+	const messages = io.stdout
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => JSON.parse(line));
+	for (const message of messages) assert.ok(typeof message.id === "string" || typeof message.notify === "string");
+	const answer = messages.find((message) => message.id === "n1");
+	assert.equal(answer.result.kind, "ok");
+	assert.ok(answer.result.extension.tools.some((t) => t.name === "slow_count"));
+	assert.match(io.stderr, /probe: console.log during load/);
 });
 
 test("protocol version mismatch is refused", { timeout: 60000 }, async () => {
-	const child = spawn(process.execPath, [hostScript], { cwd: work, stdio: ["pipe", "pipe", "ignore"] });
-	let stdout = "";
-	child.stdout.setEncoding("utf8").on("data", (chunk) => {
-		stdout += chunk;
-	});
-	const exited = new Promise((resolveExit) => child.on("exit", (code) => resolveExit(code)));
-	child.stdin.write(
-		`${JSON.stringify({ id: "n1", method: "load", params: { protocol: "pi-ext-host/0", cwd: work, paths: [], flags: {} } })}\n`,
+	const io = rawHost("ignore");
+	io.child.stdin.write(
+		`${JSON.stringify({ id: "n1", method: "import", params: { protocol: "pi-ext-host/0", cwd: work, path: join(fixtures, "probe.ts"), flags: {} } })}\n`,
 	);
-	await waitFor(() => stdout.includes("\n"), 30000);
-	child.stdin.write(`${JSON.stringify({ id: "n2", method: "shutdown" })}\n`);
-	assert.equal(await exited, 0);
-	const first = JSON.parse(stdout.split("\n")[0]);
+	await waitFor(() => io.stdout.includes("\n"), 30000);
+	io.child.stdin.write(`${JSON.stringify({ id: "n2", method: "shutdown" })}\n`);
+	assert.equal(await io.exited, 0);
+	const first = JSON.parse(io.stdout.split("\n")[0]);
 	assert.match(first.error.message, /Protocol mismatch/);
 });

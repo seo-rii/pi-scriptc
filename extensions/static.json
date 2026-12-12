@@ -1,0 +1,9 @@
+{
+	"$comment": "Extensions compiled into pi-native (level E1/E2). scripts/gen-static-registry.mjs turns this into extensions/registry.ts. Paths starting with pi-src/ are Pi's own sources at the pinned commit; others are relative to the repository root.",
+	"extensions": [
+		{ "name": "word-count", "path": "./static/word-count.ts" },
+		{ "name": "protected-paths", "path": "pi-src/coding-agent/examples/extensions/protected-paths.ts" },
+		{ "name": "permission-gate", "path": "pi-src/coding-agent/examples/extensions/permission-gate.ts" },
+		{ "name": "pirate", "path": "pi-src/coding-agent/examples/extensions/pirate.ts" }
+	]
+}

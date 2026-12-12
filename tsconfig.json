@@ -261,6 +261,9 @@
 			"pi-scriptc-highlight/*": [
 				"./upstream/pi/node_modules/highlight.js/lib/*"
 			],
+			"pi-scriptc-extension-resolution": [
+				"./.stage/pi/packages/coding-agent/src/pi-scriptc/extension-resolution-sidecar.ts"
+			],
 			"openai": [
 				"./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"
 			],

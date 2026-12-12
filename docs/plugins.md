@@ -10,62 +10,125 @@ labelled separately in every report, as the plan (section 9) requires.
 | E1/E2 static | extensions listed in `extensions/static.json`, compiled into the executable | none (native code) | native process |
 | E3 dynamic (hybrid) | any extension path given at run time (`-e path.ts`, settings, packages) | Node, in a separate *extension host* process | `pi-ext-host` (Node) |
 
-Both kinds end up as the **original** `Extension` objects that Pi's original `ExtensionRunner` consumes. Static
-extensions are loaded with Pi's own `loadExtensionFromFactory`; dynamic ones are loaded by Pi's own `loadExtensions`
-(jiti, virtual modules) inside the host, and the native process receives a proxy `Extension` per host extension.
-Handler order, `tool_call` blocking, `tool_result` patching and tool wrapping are therefore decided by the original
-runner in the native process for both kinds.
+Both kinds end up as **original** `Extension` objects built by Pi's original loader and consumed by Pi's original
+`ExtensionRunner`. Static extensions are loaded with Pi's own `loadExtensionFromFactory`. Dynamic ones go through
+Pi's own `loadExtensions` / `loadExtensionsCached` in the native process too ("factory mode"): only the module import
+is replaced, so handler order, `tool_call` blocking, `tool_result` patching, tool wrapping, flags, the runtime's
+provider queue and `/reload` are decided by Pi's own code for both kinds.
 
 ## Dynamic extension host protocol (`pi-ext-host/1`)
 
-Code: `src/ext-host/host.ts` (Node side, bundled by `node scripts/build-ext-host.mjs` to `dist/pi-ext-host.mjs`),
-`src/plugins/dynamic-host-client.ts` (native side, compiled by scriptc), `src/plugins/ext-host-protocol.ts` (wire types
-shared by both). Test: `node --test test/ext-host.test.mjs`.
+Code:
 
-### Using it from the native process
+- `overlays/pi/packages/coding-agent/src/core/extensions/jiti-loader.ts` and `jiti-static-loader.ts`: the native
+  build's replacements for the loader's two jiti entry points. Both re-export `createJiti` from
+  `src/pi-scriptc/ext-sidecar.ts`.
+- `overlays/pi/packages/coding-agent/src/pi-scriptc/ext-sidecar.ts`: the native side (compiled by scriptc).
+- `overlays/pi/packages/coding-agent/src/pi-scriptc/ext-host-protocol.ts`: wire types shared by both sides.
+- `patches/pi/0013-coding-agent-loader-importer-type.patch`: types `loader.ts` against a minimal importer
+  (`createJiti(id, options).import(path, { default: true })`) instead of `typeof import("jiti").createJiti`. Real
+  jiti's `createJiti` satisfies the type unchanged, so the Node build behaves exactly as before.
+- `src/ext-host/host.ts`: the Node side, bundled by `node scripts/build-ext-host.mjs` to `dist/pi-ext-host.mjs`.
+
+Test: `node --test test/ext-host.test.mjs` (needs a staged tree: `node scripts/stage.mjs`).
+
+### How the native process uses it
+
+Nothing calls the sidecar directly. Pi's loader does what it always does:
 
 ```ts
-const host = await startDynamicExtensionHost({ nodePath, hostScript, cwd, paths, eventBus });
-// host.errors: load failures ({ path, error }, same text as in-process loading); host.unsupported: per extension,
-// registrations that do not cross the boundary.
-const runner = new ExtensionRunner([...staticExtensions, ...host.extensions], runtime, cwd, sessionManager, modelRegistry);
-host.attachRuntime(runtime); // flag defaults, provider and MCP-server registrations made while loading
-runner.bindCore(actions, contextActions);
-// ... session runs; the runner treats proxy and static extensions alike ...
-await host.dispose(); // `shutdown`, then EOF, then SIGKILL if the host does not exit in time
+const createJiti = await getCreateJiti();               // overlay: ext-sidecar.ts's createJiti
+const factory = await createJiti(import.meta.url, opts).import(path, { default: true });
+// ... loader checks typeof factory === "function", creates the Extension and its `pi`, runs factory(pi) ...
 ```
 
-Reverse actions go to `options.onAction(name, args, ctx)` when given, otherwise to `runDefaultAction()`, which calls
-the attached runtime for `pi.*` actions (exactly what in-process extensions reach after `bindCore()`) and the ctx of
-the issuing call for `ctx.*` actions (falling back to `runtime.createContext()` once the call has finished). The
-default context snapshot is `buildCtxSnapshot(ctx, runtime)`; `options.getCtxSnapshot` replaces it.
+`import(path)` starts the host on first use: one Node process per native process, shared by all dynamic extensions.
+It runs `$PI_SCRIPTC_NODE` (default `node` on `PATH`) with `$PI_SCRIPTC_EXT_HOST` (default
+`<directory of process.execPath>/pi-ext-host.mjs`). The host loads that one path with Pi's original `loadExtensions`
+(real jiti and virtual modules, with its own `ExtensionRuntime` per import) and runs the factory there.
+
+The import has three outcomes:
+
+- **Error.** If importing or running the factory throws, `import()` rejects with the host's error text, so the loader
+  reports `Failed to load extension: <message>` exactly as it does in-process.
+- **No factory.** A module without a default-exported function resolves to `undefined`, as with jiti, and the loader
+  reports "does not export a valid factory function".
+- **Success.** Otherwise `import()` resolves to a native factory `(pi) => Promise<void>`.
+
+When the loader runs that factory with the real `pi`, it mirrors what the host-side extension registered:
+
+- `pi.registerFlag` for each flag.
+- `pi.on` once per host-side handler.
+- `pi.registerTool` with an `execute` that forwards to the host.
+- `pi.registerCommand` with handler and argument completions.
+- `pi.registerProvider` / `pi.registerMcpServer` for registrations made while loading.
+- A `pi.events.on` subscription for each channel the host-side extension listens on.
+
+The host-side extension's actions come back as reverse `action` requests:
+
+- `pi.*` actions run on that same captured `pi`, so they reach the runtime exactly as an in-process extension's calls
+  do once `bindCore()` has run.
+- `ctx.*` actions run on the ctx of the call that issued them.
+
+The host's stderr (extension console output, diagnostics) goes to the native stderr. `setExtensionSidecarStderr(fn)`
+redirects it, and `shutdownExtensionSidecar()` stops the host: first a `shutdown` request, then EOF, then SIGKILL. The
+host is unref'd while no request is pending, so it never keeps the native process alive.
+
+**Reload.** `loadExtensionsCached` keeps the native factory and runs it again on `/reload`. Each run after the first
+re-imports the path, so it gets a fresh host-side instance, as a second factory call gets a fresh closure in-process.
+The previous instance stays loaded in the host, like the previous closure stays in memory in-process. Its late
+registrations go to its stale `pi`, which throws, so they are logged and dropped.
+
+**Native build caveat.** `loadExtensionModule` computes jiti's `resolutionOptions` before calling `createJiti`. Without
+embedded modules (`PI_BUNDLED_NODE` / SEA / Bun) or a TypeScript-source runtime, it calls `getAliases()`, which uses
+`require.resolve("typebox")` and similar. With embedded modules, it imports `virtual-modules.ts`. The sidecar ignores
+both. The native build should make sure neither path fails or pulls in large module graphs, for example by having
+`usesEmbeddedModules` true with a light `getVirtualModules`, or with a follow-up patch that skips `resolutionOptions`
+for the sidecar.
 
 ### Bundle
 
 `scripts/build-ext-host.mjs` bundles the host the way Pi's own Node bundle does (`PI_BUNDLED_NODE=true`), so the
 original loader takes its embedded-modules path: extensions import `@earendil-works/*`, `@mariozechner/*` and
-`typebox` from `virtual-modules.ts` inside the bundle, and jiti comes from `jiti/static`. Unlike Pi's bundle, jiti
-(and its Babel transform) is bundled in, so the output file is self-contained (about 15 MiB): nothing has to sit next
-to it and it can be copied anywhere. Only Node built-ins and the optional accelerators that Pi also leaves external
-(`@silvia-odwyer/photon-node`, `bufferutil`, `utf-8-validate`, `kerberos`, `supports-color`) are not inside;
-their callers treat them as absent. Extensions' own npm dependencies resolve from the extension's directory, as in
-Pi. The host needs Node 22 or later.
+`typebox` from `virtual-modules.ts` inside the bundle, and jiti comes from `jiti/static`.
+
+The staged tree has the sidecar overlays in place of `jiti-loader.ts` / `jiti-static-loader.ts`, but the host must load
+extensions with the real jiti. The `realJitiLoaders` esbuild plugin therefore resolves the loader's two relative
+imports to `upstream/pi/packages/coding-agent/src/core/extensions/jiti-*.ts`.
+
+Unlike Pi's bundle, jiti (and its Babel transform) is bundled in, so the output file is self-contained (about 12 MiB).
+Nothing has to sit next to it, and it can be copied anywhere. A few modules stay outside the bundle, and their callers
+treat them as absent:
+
+- Node built-ins.
+- The optional accelerators that Pi also leaves external: `@silvia-odwyer/photon-node`, `bufferutil`,
+  `utf-8-validate`, `kerberos`, `supports-color`.
+
+Extensions' own npm dependencies resolve from the extension's directory, as in Pi. The host needs Node 22 or later.
+
+Importing the build script builds nothing: the test imports its plugins (`realJitiLoaders`, `keepPiAiSideEffects`)
+from it.
 
 ### Transport
 
-The native process spawns `node <host.mjs>` with stdin/stdout/stderr pipes. One JSON object per line (LF). The host
-writes only protocol lines to stdout: before any extension code runs it redirects `process.stdout.write` (and with it
-`console.log`) to stderr. Bytes that still reach fd 1 (a child process with inherited stdio) are not JSON objects;
-the client reports them through `onStderr` as `(stdout) ...` lines instead of failing. Both sides may send requests;
-every request has a unique `id` (`n<k>` from native, `h<k>` from the host) and gets exactly one `result` or `error`
-(`{"message","stack"?}`). Notifications have a `notify` field and no reply. The host exits 0 on `shutdown` or on
-stdin EOF (native process gone), aborting the signals of calls still running; it exits even if extensions keep
-timers or watchers alive.
+The native process spawns `node <host.mjs>` with stdin/stdout/stderr pipes. Messages are one JSON object per line (LF).
+
+The host writes only protocol lines to stdout: before any extension code runs, it redirects `process.stdout.write`
+(and with it `console.log`) to stderr. Bytes that still reach fd 1 (a child process with inherited stdio) are not JSON
+objects. The sidecar reports them as `(stdout) ...` stderr lines instead of failing.
+
+Both sides may send requests. Every request has a unique `id` (`n<k>` from native, `h<k>` from the host) and gets
+exactly one `result` or `error` (`{"message","stack"?}`). Notifications have a `notify` field and no reply.
+
+The host exits 0 on `shutdown` or on stdin EOF (native process gone), aborting the signals of calls still running. It
+exits even if extensions keep timers or watchers alive.
 
 ```text
-native -> host   {"id":"n1","method":"load","params":{"protocol":"pi-ext-host/1","cwd":"/w","paths":["/w/ext.ts"],"flags":{},"bridgeEventBus":true}}
-host -> native   {"notify":"bus_subscribe","channel":"x"}                       (0..n, pi.events.on during load)
-host -> native   {"id":"n1","result":{"protocol":"pi-ext-host/1","extensions":[ExtensionDescriptor...],"errors":[{"path","error"}]}}
+native -> host   {"id":"n1","method":"import","params":{"protocol":"pi-ext-host/1","cwd":"/w","path":"/w/ext.ts","flags":{}}}
+host -> native   {"notify":"bus_subscribe","ext":0,"channel":"x"}             (0..n, pi.events.on during the factory)
+host -> native   {"notify":"bus_emit","ext":0,"channel":"x","data":...}       (0..n, pi.events.emit)
+host -> native   {"id":"n1","result":{"kind":"ok","ext":0,"extension":ExtensionDescriptor}}
+                 or {"kind":"error","ext":0,"message":"<error text>"}  or {"kind":"no-factory","ext":0}
 
 native -> host   {"id":"n2","method":"handler","params":{"ext":0,"handler":3,"event":"tool_call","payload":{...},"ctx":CtxSnapshot,"signal"?:{"aborted":false},"eventSignal"?:{"aborted":false}}}
 host -> native   {"id":"n2","result":{"value":<JSON handler result or null>,"event"?:<event after in-place mutation>}}
@@ -76,18 +139,29 @@ host -> native   {"id":"n3","result":{"content":[...],"details":...}}
 
 native -> host   {"id":"n4","method":"command","params":{"ext":0,"name":"todos","args":"","ctx":CtxSnapshot}}
 native -> host   {"id":"n5","method":"completions","params":{"ext":0,"name":"todos","prefix":"a"}}
+native -> host   {"id":"n6","method":"bus_deliver","params":{"ext":0,"channel":"x","data":...}}
+host -> native   {"id":"n6","result":{"errors":[{"extensionPath","event","error","stack"?}]}}
 
 native -> host   {"notify":"cancel","id":"n3"}                                  (aborts that call's signals)
-host -> native   {"id":"h1","method":"action","params":{"name":"sendMessage","args":[...],"call"?:"n2"}}
+host -> native   {"id":"h1","method":"action","params":{"name":"sendMessage","args":[...],"ext":0,"call"?:"n2"}}
 native -> host   {"id":"h1","result":...}
 host -> native   {"notify":"extensions_changed","extensions":[ExtensionDescriptor...]}  (registrations after load)
-host -> native   {"notify":"error","error":ExtensionError}                       (pi.events handler threw)
-both directions  {"notify":"bus_emit","channel":"x","data":...}                (pi.events bridge)
 native -> host   {"id":"n9","method":"shutdown"}  -> host answers null, then exits 0
 ```
 
-A `load` with another protocol version is refused with an error. Requests other than `load` are only valid after
-the `load` result.
+An `import` with another protocol version is refused with an error. `ext` is the host-side instance an import
+created; every later request names it. Each `import` creates a new instance, even for a path imported before.
+
+**Event bus.** Each host-side instance gets its own `pi.events` that is routed through the native event bus. This
+makes every listener, native or host-side, see each emission exactly once, in Pi's order:
+
+- **Emits.** A host-side `emit` becomes `bus_emit`, which the sidecar replays as `pi.events.emit` on the native bus.
+- **Listeners.** A host-side `on(channel)` becomes `bus_subscribe`. The sidecar then subscribes on the native bus and
+  forwards each emission with `bus_deliver`.
+- **Errors.** Errors from host-side listeners come back in the `bus_deliver` result, and the native listener rethrows
+  the first one. Pi's event-bus wrapper then reports it as for an in-process listener.
+- **During the factory.** Bus traffic sent while the factory runs (before the native factory has a `pi`) is buffered
+  and replayed when the native factory binds.
 
 **ExtensionDescriptor** is the JSON-safe part of an `Extension`: `ext` (host index used in requests), `path`,
 `resolvedPath`, `sourceInfo`, `handlers` (`[{event, ids}]`, host-side handler ids in registration order), `tools`
@@ -98,11 +172,24 @@ and `unsupported` (diagnostic strings). Functions never cross the boundary: the 
 `(ext, handler id)`, `(ext, tool name)` or `(ext, command name)`. Handler ids are stable, so a handler that
 unsubscribes, or one added with `pi.on` inside another handler, does not shift the others.
 
-**Registrations after load.** After every request the host compares each extension's descriptor with the last one
-it sent and sends `extensions_changed` for those that differ, before the request's result; `pi.registerTool` also
-does this at once and then sends the `refreshTools` action, as `runtime.refreshTools()` does in-process. The client
-updates the proxy `Extension`'s maps in place (the runner holds those objects), reusing unchanged handler, tool and
-command proxies.
+**Registrations after load.** After every request, the host compares each instance's descriptor with the last one
+it sent. It sends `extensions_changed` for those that differ, before the request's result. Host-side
+`pi.registerTool` also does this at once.
+
+The sidecar registers whatever is new through the same native `pi`:
+
+- `pi.registerTool` for a new or changed tool. Pi's loader then runs `runtime.refreshTools()` as in-process.
+- `pi.registerCommand` for a new or changed command.
+- `pi.registerFlag` for a new flag.
+- `pi.on` for a new handler.
+
+Removal has limits:
+
+- **Handlers.** A host-side handler that unsubscribed is unsubscribed natively with the function `pi.on` returned.
+- **Tools, commands, flags.** The Extension API has no unregister for these. One the host-side extension drops stays
+  registered natively, and calls to it fail with "not registered".
+- **Providers, MCP servers.** Changes after load go through the `registerProvider` / `unregisterProvider` and
+  `registerMcpServer` / `unregisterMcpServer` actions.
 
 **In-place event mutation.** Some handlers communicate by mutating the event (`event.input` in `tool_call`,
 `event.messages` in `context`, `event.headers` in `before_provider_headers`). The host compares the event's JSON
@@ -138,7 +225,7 @@ signals.
 | `pi.sendMessage`, `sendUserMessage`, `appendEntry`, `appendUsage`, `setSessionName`, `setLabel`, `setActiveTools`, `setModel` (awaited), `setThinkingLevel` | yes, as `action` |
 | `pi.getActiveTools`, `getAllTools`, `getSessionName`, `getThinkingLevel`, `getCommands`, `getSettings` | yes, from the snapshot (updated locally by the matching setters) |
 | `pi.exec` | runs in the host |
-| `pi.events` | bridged when `eventBus` is given (host emit -> native bus; native emits on channels a host extension listens to -> host bus) |
+| `pi.events` | yes, routed through the native bus (`bus_emit`, `bus_subscribe`, `bus_deliver`) |
 | `pi.registerProvider(name, config)` | yes, config without function-valued fields (`streamSimple`, `oauth`, `refreshModels` are dropped and reported) |
 | `pi.registerMcpServer` / `unregisterMcpServer` | yes |
 | `ctx.cwd`, `mode`, `hasUI`, `model`, `scopedModels`, `thinkingLevel`, `isIdle()`, `isProjectTrusted()`, `hasPendingMessages()`, `getContextUsage()`, `getSystemPrompt()`, `sessionManager` (read-only mirror), `signal` | yes, from the snapshot |
@@ -149,7 +236,8 @@ signals.
 | command ctx: `waitForIdle`, `newSession`, `fork`, `navigateTree`, `switchSession`, `reload` | yes, without `setup`/`withSession` callbacks (those throw) |
 | `ctx.modelRegistry` | `complete`, `getApiKeyAndHeaders`, `getApiKeyForProvider` as actions; `find` only for the current/scoped models; the rest returns empty |
 
-Not carried over (reported in `unsupported` at load, or once on stderr when called): TUI components and renderers
+Not carried over (reported once on stderr as `[pi-ext-host] <path>: <item> is not supported for dynamic extensions`
+when the factory binds, or once when called): TUI components and renderers
 (`ctx.ui.custom` resolves `undefined`, `setWidget`/`setFooter`/`setHeader` with factories, `setEditorComponent`,
 `addAutocompleteProvider`, `onTerminalInput`, `registerMessageRenderer`, `registerEntryRenderer`,
 `registerToolRenderer`, tool `renderCall`/`renderResult`, `registerMarkdownTransformer`), `ctx.ui.getEditorText()`
@@ -158,5 +246,6 @@ synchronous tool hooks (`prepareArguments`, `prepareLoadout`, `reachesTools`), `
 `Provider` object or a custom `streamSimple`, `registerVirtualModel`, `registerPendingNamespace`, `ctx.tools` in tools
 (empty), `user_bash` results with custom `operations`, and object identity across the boundary (every value is a
 JSON copy, so `===` and `WeakMap` keys do not survive a crossing). A `ctx.reload()` issued by a dynamic
-extension's command makes the native process reload extensions, which replaces the host that is running that very
-command (the command's promise rejects when the old host goes away).
+extension's command reloads extensions natively; the host keeps running, the reloaded factories re-import into new
+host-side instances, and the command that issued it completes on its old instance. The host's cwd is the native
+process's `process.cwd()`; the loader's cwd reaches extensions through `ctx.cwd` in the snapshot.

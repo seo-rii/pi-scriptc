@@ -1,0 +1,5 @@
+[
+  { "text": ["Counting ", "now."], "toolCalls": [{ "id": "call_wc", "name": "word_count", "arguments": { "text": "one two three\nfour" } }] },
+  { "text": ["Reading ", "the file."], "toolCalls": [{ "id": "call_read", "name": "read", "arguments": { "path": "hello.txt" } }] },
+  { "text": ["It says hello: ", "4 words."] }
+]

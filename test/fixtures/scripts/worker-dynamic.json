@@ -1,0 +1,7 @@
+[
+  { "text": ["Counting."], "toolCalls": [{ "id": "call_sc", "name": "slow_count", "arguments": { "n": 3, "ms": 10 } }] },
+  { "text": ["State."], "toolCalls": [{ "id": "call_ps", "name": "probe_state", "arguments": {} }] },
+  { "text": ["Late."], "toolCalls": [{ "id": "call_lt", "name": "late_tool", "arguments": { "x": "yes" } }, { "id": "call_wc", "name": "word_count", "arguments": { "text": "a b" } }] },
+  { "text": ["Failing."], "toolCalls": [{ "id": "call_ft", "name": "fail_tool", "arguments": {} }] },
+  { "text": ["All done."] }
+]

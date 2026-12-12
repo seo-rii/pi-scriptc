@@ -9,35 +9,27 @@
 // (with its Babel transform) is bundled in rather than left external, so nothing has to sit next to the output
 // file and no node_modules lookup happens at run time. Only Node built-ins stay external.
 //
-// Uses esbuild from upstream/pi/node_modules; needs no npm install.
+// The staged tree replaces core/extensions/jiti-loader.ts and jiti-static-loader.ts with pi-scriptc's sidecar importer
+// (overlays/pi/.../src/pi-scriptc/ext-sidecar.ts) for the native build. The host is the sidecar, so it must load
+// extensions with the REAL jiti: the realJitiLoaders plugin points loader.ts's two relative imports at
+// upstream/pi/packages/coding-agent/src/core/extensions/jiti-*.ts.
+//
+// Uses esbuild from upstream/pi/node_modules; needs no npm install. Importing this module (the test does, for the
+// plugins) does not build anything.
 
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const requireFromPi = createRequire(join(root, "upstream", "pi", "package.json"));
-const esbuild = requireFromPi("esbuild");
-
-const args = process.argv.slice(2);
-let outfile = join(root, "dist", "pi-ext-host.mjs");
-let sourcemap = false;
-for (let i = 0; i < args.length; i++) {
-	if (args[i] === "--outfile") outfile = resolve(args[++i]);
-	else if (args[i] === "--sourcemap") sourcemap = true;
-	else {
-		console.error(`unknown argument: ${args[i]}`);
-		process.exit(2);
-	}
-}
-
-mkdirSync(dirname(outfile), { recursive: true });
+export const esbuild = requireFromPi("esbuild");
 
 // pi-ai's package.json lists its side-effect modules by their dist/*.js names, so bare imports of the staged
 // sources (`import "./providers/images/register-builtins.ts"`) would be dropped. Keep them.
 const sideEffectSources = /[\\/]packages[\\/]ai[\\/]src[\\/](compat|images|providers[\\/]images[\\/]register-builtins)\.ts$/;
-const keepPiAiSideEffects = {
+export const keepPiAiSideEffects = {
 	name: "keep-pi-ai-side-effects",
 	setup(build) {
 		build.onResolve({ filter: /(compat|images|register-builtins)(\.ts)?$/ }, async (args) => {
@@ -54,28 +46,66 @@ const keepPiAiSideEffects = {
 	},
 };
 
-const result = await esbuild.build({
-	absWorkingDir: root,
-	entryPoints: [join(root, "src", "ext-host", "host.ts")],
-	outfile,
-	bundle: true,
-	platform: "node",
-	format: "esm",
-	target: "node22",
-	tsconfig: join(root, "tsconfig.json"),
-	define: { PI_BUNDLED_NODE: "true" },
-	// CommonJS dependencies (jiti's Babel, undici, ...) call require() for built-ins.
-	banner: {
-		js: 'import { createRequire as __piExtHostCreateRequire } from "node:module"; const require = __piExtHostCreateRequire(import.meta.url);',
+const upstreamExtensions = join(root, "upstream", "pi", "packages", "coding-agent", "src", "core", "extensions");
+const stagedExtensions = join(root, ".stage", "pi", "packages", "coding-agent", "src", "core", "extensions");
+/**
+ * Resolve loader.ts's `./jiti-loader.ts` / `./jiti-static-loader.ts` to upstream's originals (real jiti), and its
+ * `pi-scriptc-extension-resolution` import (patch 0014) to the staged extension-module-resolution.ts that holds Pi's
+ * own resolution options, instead of the native profile's sidecar stub that tsconfig.json maps it to.
+ */
+export const realJitiLoaders = {
+	name: "real-jiti-loaders",
+	setup(build) {
+		build.onResolve({ filter: /^\.\/jiti-(static-)?loader\.ts$/ }, (args) => {
+			if (!/[\\/]core[\\/]extensions[\\/]loader\.ts$/.test(args.importer)) return undefined;
+			return { path: join(upstreamExtensions, args.path.slice(2)) };
+		});
+		build.onResolve({ filter: /^pi-scriptc-extension-resolution$/ }, () => ({
+			path: join(stagedExtensions, "extension-module-resolution.ts"),
+		}));
 	},
-	// Optional native accelerators/peers that their callers load lazily and treat as absent when missing.
-	external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
-	legalComments: "none",
-	logLevel: "warning",
-	metafile: true,
-	plugins: [keepPiAiSideEffects],
-	sourcemap,
-});
+};
 
-const bytes = Object.values(result.metafile.outputs).reduce((sum, output) => sum + output.bytes, 0);
-console.log(`${outfile} (${(bytes / 1024 / 1024).toFixed(1)} MiB)`);
+async function main() {
+	const args = process.argv.slice(2);
+	let outfile = join(root, "dist", "pi-ext-host.mjs");
+	let sourcemap = false;
+	for (let i = 0; i < args.length; i++) {
+		if (args[i] === "--outfile") outfile = resolve(args[++i]);
+		else if (args[i] === "--sourcemap") sourcemap = true;
+		else {
+			console.error(`unknown argument: ${args[i]}`);
+			process.exit(2);
+		}
+	}
+
+	mkdirSync(dirname(outfile), { recursive: true });
+
+	const result = await esbuild.build({
+		absWorkingDir: root,
+		entryPoints: [join(root, "src", "ext-host", "host.ts")],
+		outfile,
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		tsconfig: join(root, "tsconfig.json"),
+		define: { PI_BUNDLED_NODE: "true" },
+		// CommonJS dependencies (jiti's Babel, undici, ...) call require() for built-ins.
+		banner: {
+			js: 'import { createRequire as __piExtHostCreateRequire } from "node:module"; const require = __piExtHostCreateRequire(import.meta.url);',
+		},
+		// Optional native accelerators/peers that their callers load lazily and treat as absent when missing.
+		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
+		legalComments: "none",
+		logLevel: "warning",
+		metafile: true,
+		plugins: [realJitiLoaders, keepPiAiSideEffects],
+		sourcemap,
+	});
+
+	const bytes = Object.values(result.metafile.outputs).reduce((sum, output) => sum + output.bytes, 0);
+	console.log(`${outfile} (${(bytes / 1024 / 1024).toFixed(1)} MiB)`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();

@@ -1,44 +1,46 @@
 /**
- * Native-side client of the dynamic extension host (`pi-ext-host/1`, see docs/plugins.md).
+ * pi-scriptc: the native build's stand-in for jiti (overlay; see docs/plugins.md, "factory mode").
  *
- * `startDynamicExtensionHost()` spawns `node <hostScript>`, asks it to load extension paths with Pi's
- * original loader, and returns one proxy `Extension` per loaded extension. The proxies are the original
- * `Extension` type: their `handlers` forward `(event, ctx)` to the host, their tools' `execute` forwards
- * the call (AbortSignal -> `cancel`, `tool_update` -> onUpdate), and their commands forward to the host.
- * Put them into Pi's original `ExtensionRunner` next to statically compiled extensions.
+ * The native executable cannot run jiti, so jiti-loader.ts and jiti-static-loader.ts are overlaid with this module's
+ * `createJiti`. Pi's ORIGINAL loader calls `createJiti(...).import(path, { default: true })` and expects an
+ * ExtensionFactory. Here `import()` asks the extension host (one Node process per native process, started on first
+ * use: `PI_SCRIPTC_NODE` or `node`, running `PI_SCRIPTC_EXT_HOST` or `<dir of the executable>/pi-ext-host.mjs`) to
+ * load that one path with real jiti and run its factory there. It resolves to a factory that, when Pi's loader runs
+ * it with the real `pi`, mirrors what the host-side extension registered through that `pi`: `pi.on` per handler,
+ * `pi.registerTool`, `pi.registerCommand`, `pi.registerFlag`, `pi.registerProvider`, `pi.registerMcpServer`, and
+ * `pi.events` subscriptions. The proxies forward calls to the host (context snapshot, in-place event patch-back,
+ * AbortSignal -> `cancel`, `tool_update` -> onUpdate). The host-side extension's actions come back as `action`
+ * requests and run on that same `pi`, or on the ctx of the call that issued them. So Pi's own loader, runner and
+ * runtime do all the wiring, exactly as for an in-process extension.
  *
- * Reverse `action` requests from the host (pi.sendMessage, ctx.ui.notify, ...) go to `options.onAction`
- * when given, otherwise to `runDefaultAction()`, which calls the attached runtime (pi.* actions, exactly
- * what in-process extensions reach after runner.bindCore()) or the ctx of the call that issued them.
+ * An import that fails rejects with the host's error text, so the loader reports "Failed to load extension: ..."
+ * as it does in-process; a module without a default-exported function resolves to undefined, as jiti does.
  *
- * This module is compiled by scriptc, so it keeps to the restricted style: typed values with `unknown`
- * plus narrowing, no Proxy / Object.assign / defineProperty / bind / prototype reflection, no library
- * functions taken as values, no getters/setters, no dynamic import or eval.
+ * This module is compiled by scriptc, so it keeps to the restricted style: typed values with `unknown` plus
+ * narrowing, no Proxy / Object.assign / defineProperty / bind / prototype reflection, no library functions taken as
+ * values, no getters/setters, no generic classes, no dynamic import or eval.
  */
 
 import { spawn } from "node:child_process";
+import type { Socket } from "node:net";
+import * as path from "node:path";
 import type { Readable, Writable } from "node:stream";
-import type { EventBus } from "pi-src/coding-agent/src/core/event-bus.ts";
 import type {
 	AgentToolResult,
 	AgentToolUpdateCallback,
-	Extension,
+	ExtensionAPI,
 	ExtensionCommandContext,
 	ExtensionContext,
-	ExtensionError,
-	ExtensionFlag,
-	ExtensionRuntime,
+	ExtensionFactory,
 	ExtensionToolContext,
 	ProviderConfig,
 	RegisteredCommand,
-	RegisteredTool,
 	ToolAnnotations,
 	ToolDefinition,
 	ToolExposure,
 	ToolNamespace,
-} from "pi-src/coding-agent/src/core/extensions/types.ts";
-import type { McpServerConfig } from "pi-src/coding-agent/src/core/mcp-servers.ts";
-import type { SourceInfo } from "pi-src/coding-agent/src/core/source-info.ts";
+} from "../core/extensions/types.ts";
+import type { McpServerConfig } from "../core/mcp-servers.ts";
 import {
 	type CommandDescriptor,
 	type CommandParams,
@@ -46,68 +48,79 @@ import {
 	EXT_HOST_PROTOCOL,
 	type ExtensionDescriptor,
 	errorToWire,
-	type FlagDescriptor,
 	type HandlerParams,
+	type ImportParams,
 	isRecord,
-	type LoadParams,
 	readArray,
+	readNumber,
 	readString,
 	type SessionSnapshot,
 	type ToolDescriptor,
 	type ToolParams,
 } from "./ext-host-protocol.ts";
 
-export type { CtxSnapshot } from "./ext-host-protocol.ts";
-
 // ============================================================================
-// Public API
+// jiti stand-in
 // ============================================================================
 
-export interface DynamicHostOptions {
-	/** Node executable (v22+). */
-	nodePath: string;
-	/** The bundled host, dist/pi-ext-host.mjs. */
-	hostScript: string;
-	cwd: string;
-	/** Extension paths as Pi's loader takes them (relative paths resolve against cwd). */
-	paths: string[];
-	/** Initial flag values (CLI flags); later values travel with each call's context snapshot. */
-	flags?: Record<string, boolean | string>;
-	/** Environment of the host process; defaults to this process's environment. */
-	env?: Record<string, string>;
-	/** Runtime of the native ExtensionRunner. Can also be given later with attachRuntime(). */
-	runtime?: ExtensionRuntime;
-	/** The native event bus; when given, pi.events crosses the boundary in both directions. */
-	eventBus?: EventBus;
-	/**
-	 * Reverse calls from the host. `ctx` is the context of the native call that issued a ctx.* action, if
-	 * that call is still running. Defaults to runDefaultAction(name, args, ctx, runtime).
-	 */
-	onAction?: (name: string, args: unknown[], ctx: ExtensionContext | undefined) => Promise<unknown>;
-	/** Builds the context snapshot sent with each call. Defaults to buildCtxSnapshot(ctx, runtime). */
-	getCtxSnapshot?: (ctx: ExtensionContext | undefined) => CtxSnapshot;
-	/** Lines the host writes to stderr (and stray non-protocol stdout lines). Defaults to this process's stderr. */
-	onStderr?: (line: string) => void;
-	/** Errors of host-side pi.events handlers. Defaults to runtime.reportError(). */
-	onError?: (error: ExtensionError) => void;
+/** The part of jiti's API Pi's loader uses (patch 0013 types the loader against it). */
+export interface ExtensionModuleImporter {
+	import(id: string, options?: { default?: boolean }): Promise<unknown>;
 }
 
-export interface DynamicExtensionHost {
-	/** Proxy extensions, in load order. Their maps are updated in place when the host registers more later. */
-	extensions: Extension[];
-	errors: Array<{ path: string; error: string }>;
-	/** Per extension: registrations that do not cross the boundary (renderers, shortcuts, ...). */
-	unsupported: Array<{ path: string; items: string[] }>;
-	/** Bind the native runtime: applies flag defaults, provider and MCP registrations made while loading. */
-	attachRuntime(runtime: ExtensionRuntime): void;
-	isRunning(): boolean;
-	/** Ask the host to shut down; kills it if it does not exit in time. */
-	dispose(): Promise<void>;
+export function createJiti(_id: string, _options?: Record<string, unknown>): ExtensionModuleImporter {
+	return {
+		import: (id: string) => importThroughSidecar(id),
+	};
 }
 
-export async function startDynamicExtensionHost(options: DynamicHostOptions): Promise<DynamicExtensionHost> {
-	const connection = new HostConnection(options);
-	return connection.start();
+/** Import one extension module through the host; resolves to the factory Pi's loader runs with the real `pi`. */
+export async function importThroughSidecar(modulePath: string): Promise<ExtensionFactory | undefined> {
+	const connection = sharedConnection();
+	const first = await connection.importPath(modulePath);
+	if (first.kind === "no-factory") return undefined;
+	let pending: ExtensionDescriptor | undefined = first.extension;
+	const factory: ExtensionFactory = async (pi: ExtensionAPI) => {
+		let descriptor = pending;
+		pending = undefined;
+		if (!descriptor) {
+			// Pi's loader caches factories and runs them again on reload: give each run a fresh host instance.
+			const again = await connection.importPath(modulePath);
+			descriptor = again.extension;
+			if (!descriptor) throw new Error(`Extension does not export a valid factory function: ${modulePath}`);
+		}
+		connection.bind(descriptor, pi);
+	};
+	return factory;
+}
+
+let shared: SidecarConnection | undefined;
+let stderrHandler: ((line: string) => void) | undefined;
+
+function sharedConnection(): SidecarConnection {
+	if (shared && shared.isRunning()) return shared;
+	const nodePath = process.env.PI_SCRIPTC_NODE || "node";
+	const hostScript = process.env.PI_SCRIPTC_EXT_HOST || path.join(path.dirname(process.execPath), "pi-ext-host.mjs");
+	const connection = new SidecarConnection(nodePath, hostScript);
+	connection.start();
+	shared = connection;
+	return connection;
+}
+
+/** Where the host's stderr lines (extension console output, diagnostics) go. Defaults to this process's stderr. */
+export function setExtensionSidecarStderr(handler: ((line: string) => void) | undefined): void {
+	stderrHandler = handler;
+}
+
+/** Shut the host down (`shutdown`, then EOF, then SIGKILL). The next import starts a new one. */
+export async function shutdownExtensionSidecar(): Promise<void> {
+	const connection = shared;
+	shared = undefined;
+	if (connection) await connection.dispose();
+}
+
+export function isExtensionSidecarRunning(): boolean {
+	return shared !== undefined && shared.isRunning();
 }
 
 // ============================================================================
@@ -234,8 +247,13 @@ function sanitizeToolInfo(tool: unknown): unknown {
 	return copy;
 }
 
-/** The default context snapshot: what a handler can read synchronously from ctx and the runtime. */
-export function buildCtxSnapshot(ctx: ExtensionContext | undefined, runtime: ExtensionRuntime | undefined): CtxSnapshot {
+
+/** What a handler can read synchronously, from the ctx the runner passed and the extension's own `pi`. */
+export function buildCtxSnapshot(
+	ctx: ExtensionContext | undefined,
+	pi: ExtensionAPI | undefined,
+	flagNames: readonly string[],
+): CtxSnapshot {
 	const snapshot: CtxSnapshot = {};
 	if (ctx) {
 		const cwd = attempt(() => ctx.cwd);
@@ -259,37 +277,34 @@ export function buildCtxSnapshot(ctx: ExtensionContext | undefined, runtime: Ext
 		const systemPrompt = attempt(() => ctx.getSystemPrompt());
 		if (typeof systemPrompt === "string") snapshot.systemPrompt = systemPrompt;
 	}
-	if (runtime) {
-		const sessionName = attempt(() => runtime.getSessionName());
+	if (pi) {
+		const sessionName = attempt(() => pi.getSessionName());
 		snapshot.sessionName = typeof sessionName === "string" ? sessionName : "";
-		const active = attempt(() => runtime.getActiveTools());
+		const active = attempt(() => pi.getActiveTools());
 		if (Array.isArray(active)) snapshot.activeTools = stringList(active);
-		const all = attempt(() => runtime.getAllTools());
+		const all = attempt(() => pi.getAllTools());
 		if (Array.isArray(all)) {
 			const tools: unknown[] = [];
 			for (const tool of all) tools.push(sanitizeToolInfo(tool));
 			snapshot.allTools = tools;
 		}
-		const commands = attempt(() => runtime.getCommands());
+		const commands = attempt(() => pi.getCommands());
 		if (Array.isArray(commands)) snapshot.commands = commands.slice();
-		const settings = attempt(() => runtime.getSettings());
+		const settings = attempt(() => pi.getSettings());
 		if (settings !== undefined) snapshot.settings = settings;
-		const thinking = attempt(() => runtime.getThinkingLevel());
+		const thinking = attempt(() => pi.getThinkingLevel());
 		if (snapshot.thinkingLevel === undefined && typeof thinking === "string") snapshot.thinkingLevel = thinking;
 		const flags: Record<string, boolean | string> = {};
-		for (const [name, value] of runtime.flagValues) flags[name] = value;
+		for (const name of flagNames) {
+			const value = attempt(() => pi.getFlag(name));
+			if (typeof value === "boolean" || typeof value === "string") flags[name] = value;
+		}
 		snapshot.flags = flags;
 	} else if (ctx) {
 		const name = attempt(() => ctx.sessionManager.getSessionName());
 		snapshot.sessionName = typeof name === "string" ? name : "";
 	}
 	return snapshot;
-}
-
-function contextOrFallback(ctx: ExtensionContext | undefined, runtime: ExtensionRuntime | undefined): ExtensionContext {
-	if (ctx) return ctx;
-	if (runtime) return runtime.createContext();
-	throw new Error("No extension context is available for this action");
 }
 
 function arg(args: unknown[], index: number): unknown {
@@ -300,82 +315,74 @@ function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
+
 /**
- * Perform a reverse action the way an in-process extension would have: pi.* actions on the runtime the
- * native runner bound, ctx.* actions on the context of the issuing call.
+ * Perform a reverse action the way the in-process extension would have: pi.* actions on its own `pi` (the one
+ * Pi's loader gave the factory), ctx.* actions on the context of the issuing call.
  */
-export async function runDefaultAction(
+export async function runSidecarAction(
 	name: string,
 	args: unknown[],
 	ctx: ExtensionContext | undefined,
-	runtime: ExtensionRuntime | undefined,
+	pi: ExtensionAPI | undefined,
 ): Promise<unknown> {
 	if (!name.startsWith("ctx.") && !name.startsWith("modelRegistry.")) {
-		if (!runtime) throw new Error(`Action ${name} needs the native extension runtime (attachRuntime())`);
+		if (!pi) throw new Error(`Action ${name} has no extension API to run on`);
 		switch (name) {
 			case "sendMessage":
-				runtime.sendMessage(
-					arg(args, 0) as Parameters<ExtensionRuntime["sendMessage"]>[0],
-					arg(args, 1) as Parameters<ExtensionRuntime["sendMessage"]>[1],
+				pi.sendMessage(
+					arg(args, 0) as Parameters<ExtensionAPI["sendMessage"]>[0],
+					arg(args, 1) as Parameters<ExtensionAPI["sendMessage"]>[1],
 				);
 				return null;
 			case "sendUserMessage":
-				runtime.sendUserMessage(
-					arg(args, 0) as Parameters<ExtensionRuntime["sendUserMessage"]>[0],
-					arg(args, 1) as Parameters<ExtensionRuntime["sendUserMessage"]>[1],
+				pi.sendUserMessage(
+					arg(args, 0) as Parameters<ExtensionAPI["sendUserMessage"]>[0],
+					arg(args, 1) as Parameters<ExtensionAPI["sendUserMessage"]>[1],
 				);
 				return null;
 			case "appendEntry":
-				runtime.appendEntry(String(arg(args, 0)), arg(args, 1));
+				pi.appendEntry(String(arg(args, 0)), arg(args, 1));
 				return null;
 			case "appendUsage":
-				runtime.appendUsage(arg(args, 0) as Parameters<ExtensionRuntime["appendUsage"]>[0]);
+				pi.appendUsage(arg(args, 0) as Parameters<ExtensionAPI["appendUsage"]>[0]);
 				return null;
 			case "setSessionName":
-				runtime.setSessionName(String(arg(args, 0)));
+				pi.setSessionName(String(arg(args, 0)));
 				return null;
 			case "setLabel":
-				runtime.setLabel(String(arg(args, 0)), optionalString(arg(args, 1)));
+				pi.setLabel(String(arg(args, 0)), optionalString(arg(args, 1)));
 				return null;
 			case "setActiveTools":
-				runtime.setActiveTools(stringList(arg(args, 0)));
-				return null;
-			case "refreshTools":
-				runtime.refreshTools();
+				pi.setActiveTools(stringList(arg(args, 0)));
 				return null;
 			case "setModel":
-				return runtime.setModel(arg(args, 0) as Parameters<ExtensionRuntime["setModel"]>[0]);
+				return pi.setModel(arg(args, 0) as Parameters<ExtensionAPI["setModel"]>[0]);
 			case "setThinkingLevel":
-				runtime.setThinkingLevel(arg(args, 0) as Parameters<ExtensionRuntime["setThinkingLevel"]>[0]);
+				pi.setThinkingLevel(arg(args, 0) as Parameters<ExtensionAPI["setThinkingLevel"]>[0]);
 				return null;
 			case "registerProvider":
-				runtime.registerProvider(String(arg(args, 0)), arg(args, 1) as ProviderConfig);
+				pi.registerProvider(String(arg(args, 0)), arg(args, 1) as ProviderConfig);
 				return null;
 			case "unregisterProvider":
-				runtime.unregisterProvider(String(arg(args, 0)));
+				pi.unregisterProvider(String(arg(args, 0)));
 				return null;
 			case "unregisterVirtualModel":
-				runtime.unregisterVirtualModel(String(arg(args, 0)), String(arg(args, 1)));
+				pi.unregisterVirtualModel(String(arg(args, 0)), String(arg(args, 1)));
 				return null;
-			case "registerMcpServer": {
-				const server = arg(args, 0);
-				if (!isRecord(server)) throw new Error("registerMcpServer needs a server");
-				runtime.mcpServers.register({
-					name: String(server.name),
-					config: server.config as McpServerConfig,
-					extensionPath: String(server.extensionPath),
-				});
+			case "registerMcpServer":
+				pi.registerMcpServer(String(arg(args, 0)), arg(args, 1) as McpServerConfig);
 				return null;
-			}
 			case "unregisterMcpServer":
-				runtime.mcpServers.unregister(String(arg(args, 0)), String(arg(args, 1)));
+				pi.unregisterMcpServer(String(arg(args, 0)));
 				return null;
 			default:
 				throw new Error(`Unknown action: ${name}`);
 		}
 	}
 
-	const context = contextOrFallback(ctx, runtime);
+	if (!ctx) throw new Error(`No extension context is available for ${name}`);
+	const context = ctx;
 	switch (name) {
 		case "ctx.abort":
 			context.abort();
@@ -505,16 +512,35 @@ function commandContext(ctx: ExtensionContext, action: string): ExtensionCommand
 	return commandCtx;
 }
 
+
 // ============================================================================
-// Connection
+// Connection to the host (one per native process)
 // ============================================================================
 
 const TOOL_EXPOSURES: readonly string[] = ["direct", "model-only", "codemode", "deferred", "hidden"];
 
-class HostConnection {
-	private readonly options: DynamicHostOptions;
-	private runtime: ExtensionRuntime | undefined;
+interface ImportOutcome {
+	kind: string;
+	extension: ExtensionDescriptor | undefined;
+}
+
+/** pi.events notifications that arrive while the extension is still loading in the host (before its factory runs). */
+interface EarlyBusTraffic {
+	channels: string[];
+	emits: Array<{ channel: string; data: unknown }>;
+}
+
+/** `pi.on` with an event name known only at run time. */
+interface DynamicEventSubscriber {
+	on(event: string, handler: HandlerFn): () => void;
+}
+
+class SidecarConnection {
+	private readonly nodePath: string;
+	private readonly hostScript: string;
 	private stdin: Writable | undefined;
+	private stdoutSocket: Socket | undefined;
+	private referenced = false;
 	private running = false;
 	private exitCode: number | null = null;
 	private exitPromise: Promise<void> | undefined;
@@ -524,40 +550,31 @@ class HostConnection {
 	private stderrBuffer = "";
 	private nextId = 1;
 	private readonly pending = new Map<string, PendingCall>();
-	private readonly extensions: Extension[] = [];
-	private readonly extensionIndex = new Map<number, Extension>();
-	private readonly handlerProxies = new Map<number, HandlerFn>();
-	private readonly toolCache = new Map<string, { text: string; tool: RegisteredTool }>();
-	private readonly commandCache = new Map<string, { text: string; command: RegisteredCommand }>();
-	private readonly unsupported: Array<{ path: string; items: string[] }> = [];
-	private attachedRuntime: ExtensionRuntime | undefined;
-	private readonly loadDescriptors: ExtensionDescriptor[] = [];
-	// Snapshot deltas
+	private readonly bindings = new Map<number, ExtensionBinding>();
+	private readonly early = new Map<number, EarlyBusTraffic>();
+	private lastCtx: ExtensionContext | undefined;
+	// Snapshot deltas: the host merges, so a field is sent only when it changed.
 	private readonly sentFields = new Map<string, string>();
 	private sentSessionId = "";
 	private sentEntryCount = 0;
 	private sentLeafId: string | null | undefined = undefined;
 	private sentSessionFile: string | undefined = undefined;
-	// Event bus bridge
-	private relaying = false;
-	private readonly busChannels = new Set<string>();
-	private readonly busUnsubscribers: Array<() => void> = [];
 
-	constructor(options: DynamicHostOptions) {
-		this.options = options;
-		this.runtime = options.runtime;
+	constructor(nodePath: string, hostScript: string) {
+		this.nodePath = nodePath;
+		this.hostScript = hostScript;
 	}
 
-	async start(): Promise<DynamicExtensionHost> {
-		const options = this.options;
-		const child = spawn(options.nodePath, [options.hostScript], {
-			cwd: options.cwd,
-			env: options.env ?? process.env,
+	start(): void {
+		const child = spawn(this.nodePath, [this.hostScript], {
+			cwd: process.cwd(),
+			env: process.env,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		const stdout: Readable = child.stdout;
 		const stderr: Readable = child.stderr;
 		this.stdin = child.stdin;
+		this.stdoutSocket = child.stdout as unknown as Socket;
 		this.running = true;
 		this.exitPromise = new Promise<void>((resolve) => {
 			this.resolveExit = resolve;
@@ -577,76 +594,81 @@ class HostConnection {
 			// EPIPE after the host exited; the exit handler reports it.
 		});
 		child.on("error", (error: Error) => {
-			this.onExit(null, `failed to start: ${error.message}`);
+			this.onExit(null, `failed to start (${this.nodePath} ${this.hostScript}): ${error.message}`);
 		});
 		child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
 			this.onExit(code, signal ? `killed by ${signal}` : `exited with code ${String(code)}`);
 		});
+		// The host must not keep this process alive on its own: it is referenced only while a request waits.
+		child.unref();
+		(child.stdin as unknown as Socket).unref();
+		(child.stderr as unknown as Socket).unref();
+		this.stdoutSocket.unref();
+	}
 
-		const params: LoadParams = {
-			protocol: EXT_HOST_PROTOCOL,
-			cwd: options.cwd,
-			paths: options.paths.slice(),
-			flags: options.flags ?? {},
-			bridgeEventBus: options.eventBus !== undefined,
-		};
-		let loadResult: unknown;
-		try {
-			loadResult = await this.request("load", params, undefined, undefined);
-		} catch (error) {
-			await this.dispose();
-			throw error;
-		}
-		if (!isRecord(loadResult)) throw new Error("Malformed load result from the extension host");
-		const errors: Array<{ path: string; error: string }> = [];
-		for (const item of readArray(loadResult, "errors")) {
-			if (isRecord(item)) errors.push({ path: String(item.path), error: String(item.error) });
-		}
-		for (const item of readArray(loadResult, "extensions")) {
-			if (!isRecord(item)) continue;
-			const descriptor = item as unknown as ExtensionDescriptor;
-			this.loadDescriptors.push(descriptor);
-			const extension = this.createExtension(descriptor);
-			this.extensions.push(extension);
-			this.extensionIndex.set(descriptor.ext, extension);
-		}
-		if (this.runtime) this.attachRuntime(this.runtime);
+	isRunning(): boolean {
+		return this.running;
+	}
 
-		return {
-			extensions: this.extensions,
-			errors,
-			unsupported: this.unsupported,
-			attachRuntime: (runtime: ExtensionRuntime) => {
-				this.attachRuntime(runtime);
-			},
-			isRunning: () => this.running,
-			dispose: () => this.dispose(),
-		};
+	async importPath(modulePath: string): Promise<ImportOutcome> {
+		const params: ImportParams = { protocol: EXT_HOST_PROTOCOL, cwd: process.cwd(), path: modulePath, flags: {} };
+		const result = await this.request("import", params, undefined, undefined);
+		if (!isRecord(result)) throw new Error("Malformed import result from the extension host");
+		const kind = readString(result, "kind") ?? "error";
+		const ext = readNumber(result, "ext");
+		if (kind !== "ok" && ext !== undefined) this.early.delete(ext);
+		if (kind === "no-factory") return { kind, extension: undefined };
+		if (kind !== "ok" || !isRecord(result.extension)) {
+			throw new Error(readString(result, "message") ?? `Extension host could not load ${modulePath}`);
+		}
+		return { kind, extension: result.extension as unknown as ExtensionDescriptor };
+	}
+
+	/** Mirror a host-side extension into the real `pi` Pi's loader passed to the factory. */
+	bind(descriptor: ExtensionDescriptor, pi: ExtensionAPI): void {
+		const binding = new ExtensionBinding(this, descriptor.ext, descriptor.path, pi);
+		this.bindings.set(descriptor.ext, binding);
+		binding.apply(descriptor, true);
+		const early = this.early.get(descriptor.ext);
+		this.early.delete(descriptor.ext);
+		if (early) {
+			for (const channel of early.channels) binding.subscribe(channel);
+			for (const emit of early.emits) binding.emit(emit.channel, emit.data);
+		}
 	}
 
 	// ------------------------------------------------------------------------
 	// Transport
 	// ------------------------------------------------------------------------
 
-	private write(message: Record<string, unknown>): void {
+	write(message: Record<string, unknown>): void {
 		const stdin = this.stdin;
 		if (!this.running || !stdin) return;
 		stdin.write(`${JSON.stringify(message)}\n`);
-	}
-
-	private request(
-		method: string,
-		params: unknown,
-		onUpdate: ((partial: unknown) => void) | undefined,
-		ctx: ExtensionContext | undefined,
-	): Promise<unknown> {
-		return this.sendRequest(this.allocateId(), method, params, onUpdate, ctx);
 	}
 
 	private allocateId(): string {
 		const id = `n${String(this.nextId)}`;
 		this.nextId += 1;
 		return id;
+	}
+
+	private updateReference(): void {
+		const socket = this.stdoutSocket;
+		if (!socket) return;
+		const wanted = this.running && this.pending.size > 0;
+		if (wanted && !this.referenced) socket.ref();
+		if (!wanted && this.referenced) socket.unref();
+		this.referenced = wanted;
+	}
+
+	request(
+		method: string,
+		params: unknown,
+		onUpdate: ((partial: unknown) => void) | undefined,
+		ctx: ExtensionContext | undefined,
+	): Promise<unknown> {
+		return this.sendRequest(this.allocateId(), method, params, onUpdate, ctx);
 	}
 
 	private sendRequest(
@@ -662,20 +684,21 @@ class HostConnection {
 		const promise = new Promise<unknown>((resolve, reject) => {
 			this.pending.set(id, { resolve, reject, onUpdate, ctx });
 		});
+		this.updateReference();
 		this.write({ id, method, params });
 		return promise;
 	}
 
 	/** A request whose AbortSignals turn into `cancel` notifications while it runs. */
-	private async requestWithSignals(
+	async requestWithSignals(
 		method: string,
-		build: (id: string) => unknown,
+		build: () => unknown,
 		signals: Array<AbortSignal | undefined>,
 		onUpdate: ((partial: unknown) => void) | undefined,
 		ctx: ExtensionContext | undefined,
 	): Promise<unknown> {
 		const id = this.allocateId();
-		const params = build(id);
+		const params = build();
 		const onAbort = () => {
 			this.write({ notify: "cancel", id });
 		};
@@ -688,7 +711,7 @@ class HostConnection {
 	}
 
 	private exitDescription(): string {
-		return this.exitCode === null ? "not started or killed" : `exit code ${String(this.exitCode)}`;
+		return this.exitCode === null ? "not started" : `exit code ${String(this.exitCode)}`;
 	}
 
 	private onStdout(chunk: string): void {
@@ -713,10 +736,10 @@ class HostConnection {
 		}
 	}
 
-	private emitStderr(line: string): void {
-		const onStderr = this.options.onStderr;
-		if (onStderr) onStderr(line);
-		else process.stderr.write(`[pi-ext-host] ${line}\n`);
+	emitStderr(line: string): void {
+		const handler = stderrHandler;
+		if (handler) handler(line);
+		else process.stderr.write(`${line}\n`);
 	}
 
 	private onLine(line: string): void {
@@ -751,8 +774,18 @@ class HostConnection {
 		const call = this.pending.get(id);
 		if (!call) return;
 		this.pending.delete(id);
+		this.updateReference();
 		if (message.error !== undefined) call.reject(toError(message.error));
 		else call.resolve(message.result);
+	}
+
+	private earlyTraffic(ext: number): EarlyBusTraffic {
+		let early = this.early.get(ext);
+		if (!early) {
+			early = { channels: [], emits: [] };
+			this.early.set(ext, early);
+		}
+		return early;
 	}
 
 	private onNotify(kind: string, message: Record<string, unknown>): void {
@@ -767,54 +800,31 @@ class HostConnection {
 				for (const item of readArray(message, "extensions")) {
 					if (!isRecord(item)) continue;
 					const descriptor = item as unknown as ExtensionDescriptor;
-					const extension = this.extensionIndex.get(descriptor.ext);
-					if (extension) this.applyDescriptor(extension, descriptor);
+					const binding = this.bindings.get(descriptor.ext);
+					if (binding) binding.apply(descriptor, false);
 				}
 				return;
-			case "error": {
-				const error = message.error;
-				if (!isRecord(error)) return;
-				const extensionError: ExtensionError = {
-					extensionPath: String(error.extensionPath),
-					event: String(error.event),
-					error: String(error.error),
-				};
-				const stack = readString(error, "stack");
-				if (stack !== undefined) extensionError.stack = stack;
-				if (this.options.onError) this.options.onError(extensionError);
-				else if (this.runtime) this.runtime.reportError(extensionError);
-				return;
-			}
 			case "bus_subscribe": {
-				const channel = message.channel;
-				if (typeof channel === "string") this.subscribeBus(channel);
+				const ext = readNumber(message, "ext");
+				const channel = readString(message, "channel");
+				if (ext === undefined || channel === undefined) return;
+				const binding = this.bindings.get(ext);
+				if (binding) binding.subscribe(channel);
+				else this.earlyTraffic(ext).channels.push(channel);
 				return;
 			}
 			case "bus_emit": {
-				const channel = message.channel;
-				const bus = this.options.eventBus;
-				if (typeof channel !== "string" || !bus) return;
-				this.relaying = true;
-				try {
-					bus.emit(channel, message.data);
-				} finally {
-					this.relaying = false;
-				}
+				const ext = readNumber(message, "ext");
+				const channel = readString(message, "channel");
+				if (ext === undefined || channel === undefined) return;
+				const binding = this.bindings.get(ext);
+				if (binding) binding.emit(channel, message.data);
+				else this.earlyTraffic(ext).emits.push({ channel, data: message.data });
 				return;
 			}
 			default:
 				this.emitStderr(`(protocol) ignored notification ${kind}`);
 		}
-	}
-
-	private subscribeBus(channel: string): void {
-		const bus = this.options.eventBus;
-		if (!bus || this.busChannels.has(channel)) return;
-		this.busChannels.add(channel);
-		const unsubscribe = bus.on(channel, (data: unknown) => {
-			if (!this.relaying) this.write({ notify: "bus_emit", channel, data });
-		});
-		this.busUnsubscribers.push(unsubscribe);
 	}
 
 	private onHostRequest(id: string, method: string, params: unknown): void {
@@ -824,11 +834,16 @@ class HostConnection {
 		}
 		const name = String(params.name);
 		const args = readArray(params, "args");
+		const ext = readNumber(params, "ext");
+		const binding = ext === undefined ? undefined : this.bindings.get(ext);
 		const call = params.call;
 		const pendingCall = typeof call === "string" ? this.pending.get(call) : undefined;
-		const ctx = pendingCall ? pendingCall.ctx : undefined;
+		// A ctx captured by the extension keeps working after its call ended, as in-process (runner ctx are live).
+		let ctx = pendingCall ? pendingCall.ctx : undefined;
+		if (!ctx && binding) ctx = binding.lastCtx;
+		if (!ctx) ctx = this.lastCtx;
 		// Started synchronously, so actions take effect in the order the host issued them.
-		this.performAction(name, args, ctx).then(
+		runSidecarAction(name, args, ctx, binding ? binding.pi : undefined).then(
 			(result: unknown) => {
 				this.write({ id, result: result === undefined ? null : result });
 			},
@@ -836,12 +851,6 @@ class HostConnection {
 				this.write({ id, error: errorToWire(error) });
 			},
 		);
-	}
-
-	private performAction(name: string, args: unknown[], ctx: ExtensionContext | undefined): Promise<unknown> {
-		const onAction = this.options.onAction;
-		if (onAction) return onAction(name, args, ctx);
-		return runDefaultAction(name, args, ctx, this.runtime);
 	}
 
 	private onExit(code: number | null, description: string): void {
@@ -855,13 +864,12 @@ class HostConnection {
 		const error = new Error(`Extension host ${description}`);
 		for (const call of this.pending.values()) call.reject(error);
 		this.pending.clear();
+		this.updateReference();
 		const resolveExit = this.resolveExit;
 		if (resolveExit) resolveExit();
 	}
 
 	async dispose(): Promise<void> {
-		for (const unsubscribe of this.busUnsubscribers) unsubscribe();
-		this.busUnsubscribers.length = 0;
 		const exited = this.exitPromise;
 		if (!this.running || !exited) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -900,9 +908,12 @@ class HostConnection {
 		return true;
 	}
 
-	private snapshot(ctx: ExtensionContext | undefined): CtxSnapshot {
-		const getCtxSnapshot = this.options.getCtxSnapshot;
-		const full = getCtxSnapshot ? getCtxSnapshot(ctx) : buildCtxSnapshot(ctx, this.runtime);
+	snapshot(ctx: ExtensionContext | undefined, binding: ExtensionBinding): CtxSnapshot {
+		if (ctx) {
+			this.lastCtx = ctx;
+			binding.lastCtx = ctx;
+		}
+		const full = buildCtxSnapshot(ctx, binding.pi, binding.flagNames());
 		const delta: CtxSnapshot = {};
 		if (full.cwd !== undefined && this.fieldChanged("cwd", full.cwd)) delta.cwd = full.cwd;
 		if (full.mode !== undefined && this.fieldChanged("mode", full.mode)) delta.mode = full.mode;
@@ -928,8 +939,10 @@ class HostConnection {
 		if (full.allTools !== undefined && this.fieldChanged("allTools", full.allTools)) delta.allTools = full.allTools;
 		if (full.commands !== undefined && this.fieldChanged("commands", full.commands)) delta.commands = full.commands;
 		if (full.settings !== undefined && this.fieldChanged("settings", full.settings)) delta.settings = full.settings;
-		if (full.flags !== undefined && this.fieldChanged("flags", full.flags)) delta.flags = full.flags;
-		const session = full.session ?? this.sessionSnapshot(ctx);
+		// Flag values belong to one extension's runtime in the host.
+		if (full.flags !== undefined && this.fieldChanged(`flags:${String(binding.ext)}`, full.flags))
+			delta.flags = full.flags;
+		const session = this.sessionSnapshot(ctx);
 		if (session) delta.session = session;
 		return delta;
 	}
@@ -944,7 +957,12 @@ class HostConnection {
 		const sameSession = id === this.sentSessionId;
 		// Entries are append-only; a copy of the list is cheap next to the IPC round trip.
 		const entries = attempt(() => manager.getEntries()) ?? [];
-		if (sameSession && entries.length === this.sentEntryCount && leafId === this.sentLeafId && file === this.sentSessionFile) {
+		if (
+			sameSession &&
+			entries.length === this.sentEntryCount &&
+			leafId === this.sentLeafId &&
+			file === this.sentSessionFile
+		) {
 			return undefined;
 		}
 		let from = this.sentEntryCount;
@@ -968,79 +986,156 @@ class HostConnection {
 		if (typeof cwd === "string") snapshot.cwd = cwd;
 		return snapshot;
 	}
+}
 
-	// ------------------------------------------------------------------------
-	// Proxy extensions
-	// ------------------------------------------------------------------------
+// ============================================================================
+// One host-side extension mirrored into one native `pi`
+// ============================================================================
 
-	private createExtension(descriptor: ExtensionDescriptor): Extension {
-		const extension: Extension = {
-			path: descriptor.path,
-			resolvedPath: descriptor.resolvedPath,
-			sourceInfo: descriptor.sourceInfo as SourceInfo,
-			handlers: new Map(),
-			tools: new Map(),
-			messageRenderers: new Map(),
-			entryRenderers: new Map(),
-			commands: new Map(),
-			flags: new Map(),
-			shortcuts: new Map(),
-		};
-		this.applyDescriptor(extension, descriptor);
-		return extension;
+class ExtensionBinding {
+	readonly connection: SidecarConnection;
+	readonly ext: number;
+	readonly path: string;
+	readonly pi: ExtensionAPI;
+	lastCtx: ExtensionContext | undefined;
+	private readonly handlerOffs = new Map<number, () => void>();
+	private readonly toolTexts = new Map<string, string>();
+	private readonly commandTexts = new Map<string, string>();
+	private readonly flags: string[] = [];
+	private readonly busChannels = new Set<string>();
+	private readonly reported = new Set<string>();
+
+	constructor(connection: SidecarConnection, ext: number, extensionPath: string, pi: ExtensionAPI) {
+		this.connection = connection;
+		this.ext = ext;
+		this.path = extensionPath;
+		this.pi = pi;
 	}
 
-	private applyDescriptor(extension: Extension, descriptor: ExtensionDescriptor): void {
-		const ext = descriptor.ext;
-		extension.handlers.clear();
-		for (const group of descriptor.handlers) {
-			const list: HandlerFn[] = [];
-			for (const handlerId of group.ids) list.push(this.handlerProxy(ext, handlerId, group.event));
-			if (list.length > 0) extension.handlers.set(group.event, list);
-		}
+	flagNames(): readonly string[] {
+		return this.flags;
+	}
 
-		const toolNames = new Set<string>();
-		for (const tool of descriptor.tools) {
-			toolNames.add(tool.name);
-			extension.tools.set(tool.name, this.toolProxy(ext, tool, extension.sourceInfo));
+	/**
+	 * Register through `pi` what the host-side extension has registered and this binding has not yet. Handlers the
+	 * host-side extension removed are unsubscribed. Tools, commands and flags have no unregister in the Extension API,
+	 * so one removed in the host stays registered natively (calls to it fail with "not registered").
+	 */
+	apply(descriptor: ExtensionDescriptor, initial: boolean): void {
+		const pi = this.pi;
+		try {
+			if (initial) {
+				for (const flag of descriptor.flags) this.registerFlag(flag.name, flag.type, flag.description, flag.default);
+			} else {
+				for (const flag of descriptor.flags) {
+					if (!this.flags.includes(flag.name)) this.registerFlag(flag.name, flag.type, flag.description, flag.default);
+				}
+			}
+			const seen = new Set<number>();
+			const subscriber = pi as unknown as DynamicEventSubscriber;
+			for (const group of descriptor.handlers) {
+				for (const handlerId of group.ids) {
+					seen.add(handlerId);
+					if (this.handlerOffs.has(handlerId)) continue;
+					this.handlerOffs.set(handlerId, subscriber.on(group.event, this.handlerProxy(handlerId, group.event)));
+				}
+			}
+			for (const handlerId of Array.from(this.handlerOffs.keys())) {
+				if (seen.has(handlerId)) continue;
+				const off = this.handlerOffs.get(handlerId);
+				this.handlerOffs.delete(handlerId);
+				if (off) off();
+			}
+			for (const tool of descriptor.tools) {
+				const text = JSON.stringify(tool);
+				if (this.toolTexts.get(tool.name) === text) continue;
+				this.toolTexts.set(tool.name, text);
+				pi.registerTool(this.toolProxy(tool));
+			}
+			for (const command of descriptor.commands) {
+				const text = JSON.stringify(command);
+				if (this.commandTexts.get(command.name) === text) continue;
+				this.commandTexts.set(command.name, text);
+				this.registerCommand(command);
+			}
+			if (initial) {
+				for (const provider of descriptor.providers) {
+					pi.registerProvider(provider.name, provider.config as ProviderConfig);
+				}
+				for (const server of descriptor.mcpServers) {
+					pi.registerMcpServer(server.name, server.config as McpServerConfig);
+				}
+			}
+		} catch (error) {
+			if (initial) throw error;
+			// Late registrations on a stale pi (after reload) are dropped, as they would throw in-process.
+			this.connection.emitStderr(
+				`[pi-ext-host] ${this.path}: ${error instanceof Error ? error.message : String(error)}`,
+			);
 		}
-		for (const name of Array.from(extension.tools.keys())) {
-			if (!toolNames.has(name)) extension.tools.delete(name);
-		}
-
-		const commandNames = new Set<string>();
-		for (const command of descriptor.commands) {
-			commandNames.add(command.name);
-			extension.commands.set(command.name, this.commandProxy(ext, command, extension.sourceInfo));
-		}
-		for (const name of Array.from(extension.commands.keys())) {
-			if (!commandNames.has(name)) extension.commands.delete(name);
-		}
-
-		extension.flags.clear();
-		for (const flag of descriptor.flags) extension.flags.set(flag.name, this.flagOf(flag, extension.path));
-
-		let entry: { path: string; items: string[] } | undefined;
-		for (const item of this.unsupported) if (item.path === extension.path) entry = item;
-		if (descriptor.unsupported.length > 0) {
-			if (entry) entry.items = descriptor.unsupported.slice();
-			else this.unsupported.push({ path: extension.path, items: descriptor.unsupported.slice() });
-		} else if (entry) {
-			entry.items = [];
+		for (const item of descriptor.unsupported) {
+			if (this.reported.has(item)) continue;
+			this.reported.add(item);
+			this.connection.emitStderr(`[pi-ext-host] ${this.path}: ${item} is not supported for dynamic extensions`);
 		}
 	}
 
-	private handlerProxy(ext: number, handlerId: number, event: string): HandlerFn {
-		const existing = this.handlerProxies.get(handlerId);
-		if (existing) return existing;
+	private registerFlag(name: string, type: string, description: string | undefined, value: boolean | string | undefined): void {
+		this.flags.push(name);
+		if (type === "string") {
+			const options: { description?: string; type: "string"; default?: string } = { type: "string" };
+			if (description !== undefined) options.description = description;
+			if (typeof value === "string") options.default = value;
+			this.pi.registerFlag(name, options);
+			return;
+		}
+		const options: { description?: string; type: "boolean"; default?: boolean } = { type: "boolean" };
+		if (description !== undefined) options.description = description;
+		if (typeof value === "boolean") options.default = value;
+		this.pi.registerFlag(name, options);
+	}
+
+	// ------------------------------------------------------------------------
+	// pi.events
+	// ------------------------------------------------------------------------
+
+	/** Deliver native emissions on `channel` to the host-side listeners; their errors surface as in-process. */
+	subscribe(channel: string): void {
+		if (this.busChannels.has(channel)) return;
+		this.busChannels.add(channel);
+		const connection = this.connection;
+		const ext = this.ext;
+		this.pi.events.on(channel, async (data: unknown) => {
+			const result = await connection.request("bus_deliver", { ext, channel, data }, undefined, undefined);
+			if (!isRecord(result)) return;
+			const errors = readArray(result, "errors");
+			if (errors.length === 0) return;
+			const first = errors[0];
+			throw new Error(isRecord(first) ? String(first.error) : String(first));
+		});
+	}
+
+	emit(channel: string, data: unknown): void {
+		try {
+			this.pi.events.emit(channel, data);
+		} catch (error) {
+			this.connection.emitStderr(
+				`[pi-ext-host] ${this.path}: pi.events.emit(${channel}): ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+
+	// ------------------------------------------------------------------------
+	// Proxies
+	// ------------------------------------------------------------------------
+
+	private handlerProxy(handlerId: number, event: string): HandlerFn {
 		const proxy: HandlerFn = async (...args: unknown[]) =>
-			this.callHandler(ext, handlerId, event, arg(args, 0), asContext(arg(args, 1)));
-		this.handlerProxies.set(handlerId, proxy);
+			this.callHandler(handlerId, event, arg(args, 0), asContext(arg(args, 1)));
 		return proxy;
 	}
 
 	private async callHandler(
-		ext: number,
 		handlerId: number,
 		eventName: string,
 		event: unknown,
@@ -1049,15 +1144,15 @@ class HostConnection {
 		const signal = readSignal(ctx);
 		const eventSignalValue = isRecord(event) ? event.signal : undefined;
 		const eventSignal = eventSignalValue instanceof AbortSignal ? eventSignalValue : undefined;
-		const result = await this.requestWithSignals(
+		const result = await this.connection.requestWithSignals(
 			"handler",
 			() => {
 				const params: HandlerParams = {
-					ext,
+					ext: this.ext,
 					handler: handlerId,
 					event: eventName,
 					payload: eventPayload(event),
-					ctx: this.snapshot(ctx),
+					ctx: this.connection.snapshot(ctx, this),
 				};
 				if (signal) params.signal = { aborted: signal.aborted };
 				if (eventSignal) params.eventSignal = { aborted: eventSignal.aborted };
@@ -1073,11 +1168,7 @@ class HostConnection {
 		return value === null ? undefined : value;
 	}
 
-	private toolProxy(ext: number, descriptor: ToolDescriptor, sourceInfo: SourceInfo): RegisteredTool {
-		const text = JSON.stringify(descriptor);
-		const key = `${String(ext)}/${descriptor.name}`;
-		const cached = this.toolCache.get(key);
-		if (cached && cached.text === text) return cached.tool;
+	private toolProxy(descriptor: ToolDescriptor): ToolDefinition {
 		const name = descriptor.name;
 		const definition: ToolDefinition = {
 			name,
@@ -1090,7 +1181,7 @@ class HostConnection {
 				signal: AbortSignal | undefined,
 				onUpdate: AgentToolUpdateCallback<unknown> | undefined,
 				ctx: ExtensionToolContext,
-			) => this.callTool(ext, name, toolCallId, params, signal, onUpdate, ctx),
+			) => this.callTool(name, toolCallId, params, signal, onUpdate, ctx),
 		};
 		if (descriptor.promptSnippet !== undefined) definition.promptSnippet = descriptor.promptSnippet;
 		if (descriptor.promptGuidelines !== undefined) definition.promptGuidelines = stringList(descriptor.promptGuidelines);
@@ -1112,13 +1203,10 @@ class HostConnection {
 		if (descriptor.constrainedSampling !== undefined) {
 			definition.constrainedSampling = descriptor.constrainedSampling as ToolDefinition["constrainedSampling"];
 		}
-		const tool: RegisteredTool = { definition, sourceInfo };
-		this.toolCache.set(key, { text, tool });
-		return tool;
+		return definition;
 	}
 
 	private async callTool(
-		ext: number,
 		name: string,
 		toolCallId: string,
 		params: unknown,
@@ -1132,10 +1220,16 @@ class HostConnection {
 					if (isRecord(partial)) onUpdate(partial as unknown as AgentToolResult<unknown>);
 				}
 			: undefined;
-		const result = await this.requestWithSignals(
+		const result = await this.connection.requestWithSignals(
 			"tool",
 			() => {
-				const toolParams: ToolParams = { ext, name, toolCallId, params, ctx: this.snapshot(context) };
+				const toolParams: ToolParams = {
+					ext: this.ext,
+					name,
+					toolCallId,
+					params,
+					ctx: this.connection.snapshot(context, this),
+				};
 				if (signal) toolParams.signal = { aborted: signal.aborted };
 				return toolParams;
 			},
@@ -1149,21 +1243,20 @@ class HostConnection {
 		return result as unknown as AgentToolResult<unknown>;
 	}
 
-	private commandProxy(ext: number, descriptor: CommandDescriptor, sourceInfo: SourceInfo): RegisteredCommand {
-		const text = JSON.stringify(descriptor);
-		const key = `${String(ext)}/${descriptor.name}`;
-		const cached = this.commandCache.get(key);
-		if (cached && cached.text === text) return cached.command;
+	private registerCommand(descriptor: CommandDescriptor): void {
 		const name = descriptor.name;
-		const command: RegisteredCommand = {
-			name,
-			sourceInfo,
+		const options: Omit<RegisteredCommand, "name" | "sourceInfo"> = {
 			handler: async (args: string, ctx: ExtensionCommandContext) => {
 				const context = asContext(ctx);
-				await this.requestWithSignals(
+				await this.connection.requestWithSignals(
 					"command",
 					() => {
-						const params: CommandParams = { ext, name, args, ctx: this.snapshot(context) };
+						const params: CommandParams = {
+							ext: this.ext,
+							name,
+							args,
+							ctx: this.connection.snapshot(context, this),
+						};
 						return params;
 					},
 					[],
@@ -1172,60 +1265,20 @@ class HostConnection {
 				);
 			},
 		};
-		if (descriptor.description !== undefined) command.description = descriptor.description;
+		if (descriptor.description !== undefined) options.description = descriptor.description;
 		if (descriptor.hasCompletions) {
-			command.getArgumentCompletions = async (prefix: string) => {
-				const items = await this.request("completions", { ext, name, prefix }, undefined, undefined);
-				return Array.isArray(items) ? (items as NonNullable<Awaited<ReturnType<NonNullable<RegisteredCommand["getArgumentCompletions"]>>>>) : null;
+			options.getArgumentCompletions = async (prefix: string) => {
+				const items = await this.connection.request(
+					"completions",
+					{ ext: this.ext, name, prefix },
+					undefined,
+					undefined,
+				);
+				return Array.isArray(items)
+					? (items as NonNullable<Awaited<ReturnType<NonNullable<RegisteredCommand["getArgumentCompletions"]>>>>)
+					: null;
 			};
 		}
-		this.commandCache.set(key, { text, command });
-		return command;
-	}
-
-	private flagOf(flag: FlagDescriptor, extensionPath: string): ExtensionFlag {
-		const result: ExtensionFlag = {
-			name: flag.name,
-			type: flag.type === "string" ? "string" : "boolean",
-			extensionPath,
-		};
-		if (flag.description !== undefined) result.description = flag.description;
-		if (flag.default !== undefined) result.default = flag.default;
-		return result;
-	}
-
-	// ------------------------------------------------------------------------
-	// Runtime attachment
-	// ------------------------------------------------------------------------
-
-	private attachRuntime(runtime: ExtensionRuntime): void {
-		this.runtime = runtime;
-		if (this.attachedRuntime === runtime) return;
-		this.attachedRuntime = runtime;
-		for (const descriptor of this.loadDescriptors) {
-			for (const flag of descriptor.flags) {
-				if (flag.default !== undefined && !runtime.flagValues.has(flag.name)) {
-					runtime.flagValues.set(flag.name, flag.default);
-				}
-			}
-			for (const provider of descriptor.providers) {
-				runtime.registerProvider(provider.name, provider.config as ProviderConfig, descriptor.path);
-			}
-			for (const server of descriptor.mcpServers) {
-				try {
-					runtime.mcpServers.register({
-						name: server.name,
-						config: server.config as McpServerConfig,
-						extensionPath: descriptor.path,
-					});
-				} catch (error) {
-					runtime.reportError({
-						extensionPath: descriptor.path,
-						event: "register_mcp_server",
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}
-			}
-		}
+		this.pi.registerCommand(name, options);
 	}
 }

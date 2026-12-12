@@ -1,0 +1,33 @@
+diff -ruN a/packages/coding-agent/src/core/extensions/loader.ts b/packages/coding-agent/src/core/extensions/loader.ts
+--- a/packages/coding-agent/src/core/extensions/loader.ts	2026-12-12 18:29:49.434209105 +0000
++++ b/packages/coding-agent/src/core/extensions/loader.ts	2026-12-12 18:29:49.450556534 +0000
+@@ -10,7 +10,6 @@
+ import type { Provider } from "@earendil-works/pi-ai";
+ import { mcpNamespace } from "@earendil-works/pi-mcp";
+ import type { KeyId } from "@earendil-works/pi-tui";
+-import type { createJiti } from "jiti";
+ import { CONFIG_DIR_NAME, getAgentDir, isBunBinary, isBundledNode } from "../../config.ts";
+ import { canonicalizePath, pathsEqual, resolvePath } from "../../utils/paths.ts";
+ import { createEventBus, type EventBus } from "../event-bus.ts";
+@@ -55,9 +54,19 @@
+ const isTypeScriptSourceRuntime = !isBunBinary && path.extname(fileURLToPath(import.meta.url)) === ".ts";
+ const usesEmbeddedModules = isBunBinary || isNodeSeaBinary || isBundledNode;
+ 
+-let createJitiPromise: Promise<typeof createJiti> | undefined;
++/**
++ * The part of jiti's API the loader uses: `createJiti(id, options).import(path, { default: true })`. Typed locally
++ * so jiti-loader.ts and jiti-static-loader.ts can be replaced by another importer with the same shape (pi-scriptc's
++ * native build loads extensions through a Node sidecar). jiti's own createJiti satisfies it unchanged.
++ */
++type ExtensionModuleImporter = {
++	import(id: string, options?: { default?: boolean }): Promise<unknown>;
++};
++type CreateExtensionModuleImporter = (id: string, options?: Record<string, unknown>) => ExtensionModuleImporter;
+ 
+-function getCreateJiti(): Promise<typeof createJiti> {
++let createJitiPromise: Promise<CreateExtensionModuleImporter> | undefined;
++
++function getCreateJiti(): Promise<CreateExtensionModuleImporter> {
+ 	createJitiPromise ??= (usesEmbeddedModules ? import("./jiti-static-loader.ts") : import("./jiti-loader.ts")).then(
+ 		(module) => module.createJiti,
+ 	);

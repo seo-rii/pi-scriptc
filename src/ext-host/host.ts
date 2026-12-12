@@ -1,10 +1,12 @@
 /**
  * pi-ext-host: the Node-side dynamic extension host (protocol `pi-ext-host/1`, see docs/plugins.md).
  *
- * The native pi executable spawns `node dist/pi-ext-host.mjs` and talks JSONL over stdin/stdout. The
- * host loads extensions with Pi's ORIGINAL `loadExtensions` (jiti + virtual modules), keeps the
- * loaded `Extension` objects, and runs their handlers, tools and commands on request. Pi API action
- * methods (pi.sendMessage, ctx.ui.notify, ...) become reverse `action` requests to the native side.
+ * The native pi executable has no jiti: its `createJiti` (overlay pi-scriptc/ext-sidecar.ts) spawns
+ * `node pi-ext-host.mjs` once and asks it to `import` each extension path. The host loads that path with
+ * Pi's ORIGINAL `loadExtensions` (real jiti + virtual modules), one runtime per extension, keeps the loaded
+ * `Extension`, and runs its handlers, tools and commands on request. The native factory mirrors the
+ * registrations into the real `pi` of Pi's own loader; the extension's Pi API actions (pi.sendMessage,
+ * ctx.ui.notify, ...) come back as reverse `action` requests that run on that `pi` or on the calling ctx.
  *
  * Only protocol lines go to stdout: console output and process.stdout writes of extensions are
  * redirected to stderr before any extension code runs.
@@ -13,12 +15,13 @@
  */
 
 import { theme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
-import { createEventBus, type EventBus } from "pi-src/coding-agent/src/core/event-bus.ts";
+import type { EventBus } from "pi-src/coding-agent/src/core/event-bus.ts";
 import { createExtensionRuntime, loadExtensions } from "pi-src/coding-agent/src/core/extensions/loader.ts";
 import type {
 	Extension,
 	ExtensionCommandContext,
 	ExtensionContext,
+	ExtensionError,
 	ExtensionRuntime,
 	ExtensionToolContext,
 	ExtensionUIContext,
@@ -26,11 +29,12 @@ import type {
 	RegisteredCommand,
 	ToolDefinition,
 } from "pi-src/coding-agent/src/core/extensions/types.ts";
-import type { RegisteredMcpServer } from "pi-src/coding-agent/src/core/mcp-servers.ts";
 import type { ModelRegistry } from "pi-src/coding-agent/src/core/model-registry.ts";
 import { type FileEntry, SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
 import {
 	type ActionParams,
+	type BusDeliverParams,
+	type BusDeliverResult,
 	type CommandParams,
 	type CompletionsParams,
 	type CtxSnapshot,
@@ -40,15 +44,15 @@ import {
 	type HandlerParams,
 	type HandlerResult,
 	isRecord,
-	type LoadParams,
-	type LoadResult,
+	type ImportParams,
+	type ImportResult,
 	type McpServerDescriptor,
 	type ProviderRegistrationDescriptor,
 	type SessionSnapshot,
 	type ToolDescriptor,
 	type ToolParams,
 	type WireError,
-} from "../plugins/ext-host-protocol.ts";
+} from "pi-src/coding-agent/src/pi-scriptc/ext-host-protocol.ts";
 
 // ============================================================================
 // stdout discipline
@@ -124,9 +128,9 @@ function jsonText(value: unknown): string {
 let nextHostRequest = 1;
 const pendingActions = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
-function callAction(name: string, args: unknown[], call?: string): Promise<unknown> {
+function callAction(name: string, args: unknown[], ext: number, call?: string): Promise<unknown> {
 	const id = `h${nextHostRequest++}`;
-	const params: ActionParams = { name, args: args.map((arg) => toJson(arg)) };
+	const params: ActionParams = { name, args: args.map((arg) => toJson(arg)), ext };
 	if (call !== undefined) params.call = call;
 	return new Promise((resolve, reject) => {
 		if (closed) {
@@ -139,8 +143,8 @@ function callAction(name: string, args: unknown[], call?: string): Promise<unkno
 }
 
 /** Fire-and-forget action for Pi API methods that return void. Failures are logged, as Pi would surface them. */
-function fireAction(name: string, args: unknown[], call?: string): void {
-	callAction(name, args, call).catch((error: unknown) => {
+function fireAction(name: string, args: unknown[], ext: number, call?: string): void {
+	callAction(name, args, ext, call).catch((error: unknown) => {
 		log(`action ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
 	});
 }
@@ -230,8 +234,6 @@ const session: SessionMirror = {
 	manager: undefined,
 };
 
-let runtime: ExtensionRuntime | undefined;
-
 function applySession(snapshot: SessionSnapshot): void {
 	if (snapshot.from === 0 && (snapshot.header !== undefined || snapshot.id !== session.id)) {
 		session.header = snapshot.header;
@@ -252,7 +254,7 @@ function applySession(snapshot: SessionSnapshot): void {
 	session.leafId = snapshot.leafId;
 }
 
-function applySnapshot(snapshot: CtxSnapshot | undefined): void {
+function applySnapshot(snapshot: CtxSnapshot | undefined, ext: number): void {
 	if (!snapshot) return;
 	if (snapshot.cwd !== undefined) state.cwd = snapshot.cwd;
 	if (snapshot.mode !== undefined) state.mode = snapshot.mode;
@@ -271,6 +273,7 @@ function applySnapshot(snapshot: CtxSnapshot | undefined): void {
 	if (snapshot.allTools !== undefined) state.allTools = snapshot.allTools;
 	if (snapshot.commands !== undefined) state.commands = snapshot.commands;
 	if (snapshot.settings !== undefined) state.settings = snapshot.settings;
+	const runtime = hostExtensions[ext]?.runtime;
 	if (snapshot.flags !== undefined && runtime) {
 		for (const [name, value] of Object.entries(snapshot.flags)) runtime.flagValues.set(name, value);
 	}
@@ -322,31 +325,31 @@ function stripDialogOptions(options: unknown): unknown {
 	return rest;
 }
 
-function makeUI(call: string | undefined): ExtensionUIContext {
+function makeUI(ext: number, call: string | undefined): ExtensionUIContext {
 	const ui = {
 		select: (title: string, options: string[], opts?: unknown) =>
-			callAction("ctx.ui.select", [title, options, stripDialogOptions(opts)], call),
+			callAction("ctx.ui.select", [title, options, stripDialogOptions(opts)], ext, call),
 		confirm: async (title: string, message: string, opts?: unknown) =>
-			(await callAction("ctx.ui.confirm", [title, message, stripDialogOptions(opts)], call)) === true,
+			(await callAction("ctx.ui.confirm", [title, message, stripDialogOptions(opts)], ext, call)) === true,
 		input: (title: string, placeholder?: string, opts?: unknown) =>
-			callAction("ctx.ui.input", [title, placeholder, stripDialogOptions(opts)], call),
-		editor: (title: string, prefill?: string) => callAction("ctx.ui.editor", [title, prefill], call),
-		notify: (message: string, type?: string) => fireAction("ctx.ui.notify", [message, type], call),
+			callAction("ctx.ui.input", [title, placeholder, stripDialogOptions(opts)], ext, call),
+		editor: (title: string, prefill?: string) => callAction("ctx.ui.editor", [title, prefill], ext, call),
+		notify: (message: string, type?: string) => fireAction("ctx.ui.notify", [message, type], ext, call),
 		onTerminalInput: () => {
 			unsupported("ctx.ui.onTerminalInput");
 			return () => {};
 		},
-		setStatus: (key: string, text: string | undefined) => fireAction("ctx.ui.setStatus", [key, text], call),
-		setWorkingMessage: (message?: string) => fireAction("ctx.ui.setWorkingMessage", [message], call),
-		setWorkingVisible: (visible: boolean) => fireAction("ctx.ui.setWorkingVisible", [visible], call),
-		setWorkingIndicator: (options?: unknown) => fireAction("ctx.ui.setWorkingIndicator", [options], call),
-		setHiddenThinkingLabel: (label?: string) => fireAction("ctx.ui.setHiddenThinkingLabel", [label], call),
+		setStatus: (key: string, text: string | undefined) => fireAction("ctx.ui.setStatus", [key, text], ext, call),
+		setWorkingMessage: (message?: string) => fireAction("ctx.ui.setWorkingMessage", [message], ext, call),
+		setWorkingVisible: (visible: boolean) => fireAction("ctx.ui.setWorkingVisible", [visible], ext, call),
+		setWorkingIndicator: (options?: unknown) => fireAction("ctx.ui.setWorkingIndicator", [options], ext, call),
+		setHiddenThinkingLabel: (label?: string) => fireAction("ctx.ui.setHiddenThinkingLabel", [label], ext, call),
 		setWidget: (key: string, content: unknown, options?: unknown) => {
 			if (typeof content === "function") {
 				unsupported("ctx.ui.setWidget with a component factory");
 				return;
 			}
-			fireAction("ctx.ui.setWidget", [key, content, options], call);
+			fireAction("ctx.ui.setWidget", [key, content, options], ext, call);
 		},
 		setFooter: (factory: unknown) => {
 			if (factory !== undefined) unsupported("ctx.ui.setFooter");
@@ -354,13 +357,13 @@ function makeUI(call: string | undefined): ExtensionUIContext {
 		setHeader: (factory: unknown) => {
 			if (factory !== undefined) unsupported("ctx.ui.setHeader");
 		},
-		setTitle: (title: string) => fireAction("ctx.ui.setTitle", [title], call),
+		setTitle: (title: string) => fireAction("ctx.ui.setTitle", [title], ext, call),
 		custom: async () => {
 			unsupported("ctx.ui.custom");
 			return undefined;
 		},
-		pasteToEditor: (text: string) => fireAction("ctx.ui.pasteToEditor", [text], call),
-		setEditorText: (text: string) => fireAction("ctx.ui.setEditorText", [text], call),
+		pasteToEditor: (text: string) => fireAction("ctx.ui.pasteToEditor", [text], ext, call),
+		setEditorText: (text: string) => fireAction("ctx.ui.setEditorText", [text], ext, call),
 		getEditorText: () => "",
 		addAutocompleteProvider: () => unsupported("ctx.ui.addAutocompleteProvider"),
 		setEditorComponent: (factory: unknown) => {
@@ -374,12 +377,12 @@ function makeUI(call: string | undefined): ExtensionUIContext {
 		getTheme: () => undefined,
 		setTheme: () => ({ success: false, error: "Themes cannot be changed from the dynamic extension host" }),
 		getToolsExpanded: () => false,
-		setToolsExpanded: (expanded: boolean) => fireAction("ctx.ui.setToolsExpanded", [expanded], call),
+		setToolsExpanded: (expanded: boolean) => fireAction("ctx.ui.setToolsExpanded", [expanded], ext, call),
 	};
 	return ui as unknown as ExtensionUIContext;
 }
 
-function makeModelRegistry(call: string | undefined): ModelRegistry {
+function makeModelRegistry(ext: number, call: string | undefined): ModelRegistry {
 	const sameModel = (provider: string, id: string, model: unknown) =>
 		isRecord(model) && model.provider === provider && model.id === id;
 	const registry = {
@@ -394,16 +397,16 @@ function makeModelRegistry(call: string | undefined): ModelRegistry {
 		getAvailable: () => [],
 		getError: () => undefined,
 		complete: (model: unknown, context: unknown, options?: unknown) =>
-			callAction("modelRegistry.complete", [model, context, stripDialogOptions(options)], call),
-		getApiKeyAndHeaders: (model: unknown) => callAction("modelRegistry.getApiKeyAndHeaders", [model], call),
-		getApiKeyForProvider: (provider: string) => callAction("modelRegistry.getApiKeyForProvider", [provider], call),
+			callAction("modelRegistry.complete", [model, context, stripDialogOptions(options)], ext, call),
+		getApiKeyAndHeaders: (model: unknown) => callAction("modelRegistry.getApiKeyAndHeaders", [model], ext, call),
+		getApiKeyForProvider: (provider: string) => callAction("modelRegistry.getApiKeyForProvider", [provider], ext, call),
 	};
 	return registry as unknown as ModelRegistry;
 }
 
-function makeContext(call: string | undefined, signal: AbortSignal | undefined): ExtensionContext {
-	const ui = makeUI(call);
-	const modelRegistry = makeModelRegistry(call);
+function makeContext(ext: number, call: string | undefined, signal: AbortSignal | undefined): ExtensionContext {
+	const ui = makeUI(ext, call);
+	const modelRegistry = makeModelRegistry(ext, call);
 	return {
 		ui,
 		get mode() {
@@ -429,24 +432,24 @@ function makeContext(call: string | undefined, signal: AbortSignal | undefined):
 		isIdle: () => state.isIdle,
 		isProjectTrusted: () => state.isProjectTrusted,
 		signal,
-		abort: () => fireAction("ctx.abort", [], call),
+		abort: () => fireAction("ctx.abort", [], ext, call),
 		hasPendingMessages: () => state.hasPendingMessages,
-		shutdown: () => fireAction("ctx.shutdown", [], call),
+		shutdown: () => fireAction("ctx.shutdown", [], ext, call),
 		getContextUsage: () => state.contextUsage as ReturnType<ExtensionContext["getContextUsage"]>,
 		compact: (options?: { customInstructions?: string; onComplete?: unknown; onError?: unknown }) => {
 			if (options?.onComplete || options?.onError) unsupported("ctx.compact callbacks");
-			fireAction("ctx.compact", [options ? { customInstructions: options.customInstructions } : undefined], call);
+			fireAction("ctx.compact", [options ? { customInstructions: options.customInstructions } : undefined], ext, call);
 		},
 		getSystemPrompt: () => state.systemPrompt,
 	};
 }
 
-function makeToolContext(call: string, signal: AbortSignal | undefined): ExtensionToolContext {
-	const ctx = makeContext(call, signal) as ExtensionToolContext & { tools: readonly unknown[] };
+function makeToolContext(ext: number, call: string, signal: AbortSignal | undefined): ExtensionToolContext {
+	const ctx = makeContext(ext, call, signal) as ExtensionToolContext & { tools: readonly unknown[] };
 	(ctx as { tools: readonly unknown[] }).tools = [];
 	ctx.executeTool = async (name: string, args: unknown, options?: { onUpdate?: unknown }) => {
 		if (options?.onUpdate) unsupported("ctx.executeTool onUpdate");
-		return (await callAction("ctx.executeTool", [name, args], call)) as Awaited<
+		return (await callAction("ctx.executeTool", [name, args], ext, call)) as Awaited<
 			ReturnType<ExtensionToolContext["executeTool"]>
 		>;
 	};
@@ -463,32 +466,111 @@ function rejectCallbacks(what: string, options: unknown): unknown {
 	return options;
 }
 
-function makeCommandContext(call: string): ExtensionCommandContext {
-	const ctx = makeContext(call, undefined) as ExtensionCommandContext;
+function makeCommandContext(ext: number, call: string): ExtensionCommandContext {
+	const ctx = makeContext(ext, call, undefined) as ExtensionCommandContext;
 	ctx.getSystemPromptOptions = () => ({ cwd: state.cwd });
 	ctx.waitForIdle = async () => {
-		await callAction("ctx.waitForIdle", [], call);
+		await callAction("ctx.waitForIdle", [], ext, call);
 	};
 	ctx.newSession = async (options) =>
-		(await callAction("ctx.newSession", [rejectCallbacks("ctx.newSession", options)], call)) as {
+		(await callAction("ctx.newSession", [rejectCallbacks("ctx.newSession", options)], ext, call)) as {
 			cancelled: boolean;
 		};
 	ctx.fork = async (entryId, options) =>
-		(await callAction("ctx.fork", [entryId, rejectCallbacks("ctx.fork", options)], call)) as { cancelled: boolean };
+		(await callAction("ctx.fork", [entryId, rejectCallbacks("ctx.fork", options)], ext, call)) as { cancelled: boolean };
 	ctx.navigateTree = async (targetId, options) =>
-		(await callAction("ctx.navigateTree", [targetId, options], call)) as { cancelled: boolean };
+		(await callAction("ctx.navigateTree", [targetId, options], ext, call)) as { cancelled: boolean };
 	ctx.switchSession = async (sessionPath, options) =>
-		(await callAction("ctx.switchSession", [sessionPath, rejectCallbacks("ctx.switchSession", options)], call)) as {
+		(await callAction("ctx.switchSession", [sessionPath, rejectCallbacks("ctx.switchSession", options)], ext, call)) as {
 			cancelled: boolean;
 		};
 	ctx.reload = async () => {
-		await callAction("ctx.reload", [], call);
+		await callAction("ctx.reload", [], ext, call);
 	};
 	return ctx;
 }
 
 // ============================================================================
-// Runtime binding (what runner.bindCore() does in-process)
+// Host extensions: one Pi runtime and one event bus per imported extension
+// ============================================================================
+
+type AnyHandler = (...args: unknown[]) => Promise<unknown>;
+type BusListener = (data: unknown) => unknown;
+
+interface HostExtension {
+	index: number;
+	path: string;
+	/** Undefined while loading, and for an import that failed. */
+	extension: Extension | undefined;
+	runtime: ExtensionRuntime;
+	listeners: Map<string, BusListener[]>;
+	providers: ProviderRegistrationDescriptor[];
+	mcpServers: McpServerDescriptor[];
+	unsupported: string[];
+	/** Errors pi.events listeners reported (runtime.reportError) while a bus_deliver runs. */
+	collecting: ExtensionError[] | undefined;
+	lastDescriptorText: string;
+}
+
+const hostExtensions: HostExtension[] = [];
+const handlerIds = new WeakMap<AnyHandler, number>();
+let handlersById = new Map<number, { ext: number; event: string; fn: AnyHandler }>();
+let nextHandlerId = 1;
+
+function getHostExtension(index: number): HostExtension {
+	const entry = hostExtensions[index];
+	if (!entry?.extension) throw new Error(`Unknown extension index ${index}`);
+	return entry;
+}
+
+/**
+ * The extension's `pi.events`. Emissions go to the native side, which emits them on the native event bus with the
+ * extension's native `pi`; listeners subscribe here and on the native bus, which delivers back with `bus_deliver`.
+ * So host and native extensions share one bus, the native one, and every listener sees each emission once.
+ */
+function makeExtensionBus(entry: HostExtension): EventBus {
+	return {
+		emit(channel, data) {
+			notify("bus_emit", { ext: entry.index, channel, data: toJson(data) });
+		},
+		on(channel, handler) {
+			let list = entry.listeners.get(channel);
+			if (!list) {
+				list = [];
+				entry.listeners.set(channel, list);
+				notify("bus_subscribe", { ext: entry.index, channel });
+			}
+			const listener: BusListener = handler;
+			list.push(listener);
+			return () => {
+				const current = entry.listeners.get(channel);
+				if (!current) return;
+				const at = current.indexOf(listener);
+				if (at >= 0) current.splice(at, 1);
+			};
+		},
+	};
+}
+
+async function deliverBus(params: BusDeliverParams): Promise<BusDeliverResult> {
+	const entry = hostExtensions[params.ext];
+	if (!entry) return { errors: [] };
+	const errors: ExtensionError[] = [];
+	const previous = entry.collecting;
+	entry.collecting = errors;
+	try {
+		for (const listener of (entry.listeners.get(params.channel) ?? []).slice()) {
+			// The loader wraps listeners so that throwing ones report through runtime.reportError.
+			await listener(params.data);
+		}
+	} finally {
+		entry.collecting = previous;
+	}
+	return { errors: errors.map((error) => toJson(error) as ExtensionError) };
+}
+
+// ============================================================================
+// Runtime binding (what runner.bindCore() does in-process), per extension
 // ============================================================================
 
 function stripFunctions(value: unknown): { json: unknown; hadFunctions: boolean } {
@@ -503,110 +585,68 @@ function stripFunctions(value: unknown): { json: unknown; hadFunctions: boolean 
 	return { json: text === undefined ? null : JSON.parse(text), hadFunctions };
 }
 
-let bound = false;
-
-function bindRuntime(rt: ExtensionRuntime): void {
-	rt.sendMessage = (message, options) => fireAction("sendMessage", [message, options]);
-	rt.sendUserMessage = (content, options) => fireAction("sendUserMessage", [content, options]);
-	rt.appendEntry = (customType, data) => fireAction("appendEntry", [customType, data]);
-	rt.appendUsage = (record) => fireAction("appendUsage", [record]);
+function bindRuntime(entry: HostExtension): void {
+	const rt = entry.runtime;
+	const ext = entry.index;
+	rt.sendMessage = (message, options) => fireAction("sendMessage", [message, options], ext);
+	rt.sendUserMessage = (content, options) => fireAction("sendUserMessage", [content, options], ext);
+	rt.appendEntry = (customType, data) => fireAction("appendEntry", [customType, data], ext);
+	rt.appendUsage = (record) => fireAction("appendUsage", [record], ext);
 	rt.setSessionName = (name) => {
 		state.sessionName = name;
-		fireAction("setSessionName", [name]);
+		fireAction("setSessionName", [name], ext);
 	};
 	rt.getSessionName = () => state.sessionName;
-	rt.setLabel = (entryId, label) => fireAction("setLabel", [entryId, label]);
+	rt.setLabel = (entryId, label) => fireAction("setLabel", [entryId, label], ext);
 	rt.getActiveTools = () => state.activeTools.slice();
 	rt.getAllTools = () => state.allTools as ReturnType<ExtensionRuntime["getAllTools"]>;
 	rt.getSettings = () => state.settings as ReturnType<ExtensionRuntime["getSettings"]>;
 	rt.setActiveTools = (toolNames) => {
 		state.activeTools = toolNames.slice();
-		fireAction("setActiveTools", [toolNames]);
+		fireAction("setActiveTools", [toolNames], ext);
 	};
-	rt.refreshTools = () => {
-		syncDescriptors();
-		fireAction("refreshTools", []);
-	};
+	// The native factory re-registers the tool through its pi, which refreshes the native runtime's tools.
+	rt.refreshTools = () => syncDescriptors();
 	rt.getCommands = () => state.commands as ReturnType<ExtensionRuntime["getCommands"]>;
-	rt.setModel = async (model) => (await callAction("setModel", [model])) === true;
+	rt.setModel = async (model) => (await callAction("setModel", [model], ext)) === true;
 	rt.getThinkingLevel = () => (state.thinkingLevel ?? "off") as ReturnType<ExtensionRuntime["getThinkingLevel"]>;
 	rt.setThinkingLevel = (level) => {
 		state.thinkingLevel = level;
-		fireAction("setThinkingLevel", [level]);
+		fireAction("setThinkingLevel", [level], ext);
 	};
-	rt.createContext = () => makeContext(undefined, undefined);
-	rt.reportError = (error) => notify("error", { error });
+	rt.createContext = () => makeContext(ext, undefined, undefined);
+	rt.reportError = (error) => {
+		if (entry.collecting) entry.collecting.push(error);
+		else log(`${error.extensionPath} (${error.event}): ${error.error}`);
+	};
 	rt.registerProvider = (name: string, config: ProviderConfig) => {
 		const { json, hadFunctions } = stripFunctions(config);
 		if (hadFunctions) unsupported(`registerProvider("${name}") with function-valued config (streamSimple, oauth, ...)`);
-		fireAction("registerProvider", [name, json]);
+		fireAction("registerProvider", [name, json], ext);
 	};
 	rt.registerNativeProvider = (provider) => unsupported(`registerProvider(<native provider ${provider.id}>)`);
-	rt.unregisterProvider = (name) => fireAction("unregisterProvider", [name]);
+	rt.unregisterProvider = (name) => fireAction("unregisterProvider", [name], ext);
 	rt.registerVirtualModel = (definition) => unsupported(`registerVirtualModel(${definition.provider}/${definition.id})`);
-	rt.unregisterVirtualModel = (provider, id) => fireAction("unregisterVirtualModel", [provider, id]);
+	rt.unregisterVirtualModel = (provider, id) => fireAction("unregisterVirtualModel", [provider, id], ext);
 	let known = new Map<string, string>();
-	for (const server of rt.mcpServers.list()) known.set(server.name, jsonText(server));
+	for (const server of rt.mcpServers.list()) known.set(server.name, jsonText(server.config));
 	rt.mcpServers.setChangeListener(() => {
 		const next = new Map<string, string>();
 		for (const server of rt.mcpServers.list()) {
-			const text = jsonText(server);
+			const text = jsonText(server.config);
 			next.set(server.name, text);
-			if (known.get(server.name) !== text) fireAction("registerMcpServer", [server]);
+			if (known.get(server.name) !== text) fireAction("registerMcpServer", [server.name, server.config], ext);
 		}
-		for (const [name, text] of known) {
-			if (!next.has(name)) {
-				const old = JSON.parse(text) as RegisteredMcpServer;
-				fireAction("unregisterMcpServer", [name, old.extensionPath]);
-			}
+		for (const name of known.keys()) {
+			if (!next.has(name)) fireAction("unregisterMcpServer", [name], ext);
 		}
 		known = next;
 	});
-	bound = true;
 }
 
 // ============================================================================
-// Event bus bridge
+// Descriptors
 // ============================================================================
-
-const hostBus = createEventBus();
-let bridgeBus = false;
-const bridgedChannels = new Set<string>();
-
-const extensionBus: EventBus = {
-	emit(channel, data) {
-		hostBus.emit(channel, data);
-		if (bridgeBus) notify("bus_emit", { channel, data: toJson(data) });
-	},
-	on(channel, handler) {
-		const off = hostBus.on(channel, handler);
-		if (bridgeBus && !bridgedChannels.has(channel)) {
-			bridgedChannels.add(channel);
-			notify("bus_subscribe", { channel });
-		}
-		return off;
-	},
-};
-
-// ============================================================================
-// Extensions and descriptors
-// ============================================================================
-
-let extensions: Extension[] = [];
-type AnyHandler = (...args: unknown[]) => Promise<unknown>;
-const handlerIds = new WeakMap<AnyHandler, number>();
-let handlersById = new Map<number, { ext: number; event: string; fn: AnyHandler }>();
-let nextHandlerId = 1;
-const lastDescriptorText = new Map<number, string>();
-const loadProviders = new Map<string, ProviderRegistrationDescriptor[]>();
-const loadMcpServers = new Map<string, McpServerDescriptor[]>();
-const loadUnsupported = new Map<string, string[]>();
-
-function pushTo<T>(map: Map<string, T[]>, key: string, value: T): void {
-	const list = map.get(key);
-	if (list) list.push(value);
-	else map.set(key, [value]);
-}
 
 function describeTool(definition: ToolDefinition): ToolDescriptor {
 	const tool: ToolDescriptor = {
@@ -628,7 +668,8 @@ function describeTool(definition: ToolDefinition): ToolDescriptor {
 	return tool;
 }
 
-function describeExtension(extension: Extension, index: number): ExtensionDescriptor {
+function describeExtension(entry: HostExtension, extension: Extension): ExtensionDescriptor {
+	const index = entry.index;
 	const handlers: ExtensionDescriptor["handlers"] = [];
 	for (const [event, list] of extension.handlers) {
 		const ids: number[] = [];
@@ -643,7 +684,7 @@ function describeExtension(extension: Extension, index: number): ExtensionDescri
 		}
 		if (ids.length > 0) handlers.push({ event, ids });
 	}
-	const unsupportedItems = (loadUnsupported.get(extension.path) ?? []).slice();
+	const unsupportedItems = entry.unsupported.slice();
 	const tools: ToolDescriptor[] = [];
 	for (const registered of extension.tools.values()) {
 		const definition = registered.definition;
@@ -676,25 +717,22 @@ function describeExtension(extension: Extension, index: number): ExtensionDescri
 			...(flag.description !== undefined ? { description: flag.description } : {}),
 			...(flag.default !== undefined ? { default: flag.default } : {}),
 		})),
-		providers: loadProviders.get(extension.path) ?? [],
-		mcpServers: loadMcpServers.get(extension.path) ?? [],
+		providers: entry.providers,
+		mcpServers: entry.mcpServers,
 		unsupported: unsupportedItems,
 	};
 }
 
-function describeAll(): ExtensionDescriptor[] {
-	handlersById = new Map();
-	return extensions.map((extension, index) => describeExtension(extension, index));
-}
-
 /** Tell the native side about extensions whose registrations changed after load (pi.on/registerTool at runtime). */
 function syncDescriptors(): void {
-	if (!bound) return;
+	handlersById = new Map();
 	const changed: ExtensionDescriptor[] = [];
-	for (const descriptor of describeAll()) {
+	for (const entry of hostExtensions) {
+		if (!entry.extension) continue;
+		const descriptor = describeExtension(entry, entry.extension);
 		const text = JSON.stringify(descriptor);
-		if (lastDescriptorText.get(descriptor.ext) !== text) {
-			lastDescriptorText.set(descriptor.ext, text);
+		if (entry.lastDescriptorText !== text) {
+			entry.lastDescriptorText = text;
 			changed.push(descriptor);
 		}
 	}
@@ -717,55 +755,68 @@ function controllerFor(id: string, init: { aborted: boolean } | undefined): Abor
 	return controller;
 }
 
-async function doLoad(params: LoadParams): Promise<LoadResult> {
-	if (runtime) throw new Error("Extensions are already loaded in this host");
+const NO_FACTORY = "Extension does not export a valid factory function";
+const LOAD_FAILED = "Failed to load extension: ";
+
+async function doImport(params: ImportParams): Promise<ImportResult> {
 	if (params.protocol !== EXT_HOST_PROTOCOL) {
 		throw new Error(`Protocol mismatch: native speaks ${params.protocol}, host speaks ${EXT_HOST_PROTOCOL}`);
 	}
-	bridgeBus = params.bridgeEventBus;
 	state.cwd = params.cwd;
 	const rt = createExtensionRuntime();
-	runtime = rt;
 	for (const [name, value] of Object.entries(params.flags ?? {})) rt.flagValues.set(name, value);
-	const result = await loadExtensions(params.paths, params.cwd, extensionBus, rt);
-	extensions = result.extensions;
+	const entry: HostExtension = {
+		index: hostExtensions.length,
+		path: params.path,
+		extension: undefined,
+		runtime: rt,
+		listeners: new Map(),
+		providers: [],
+		mcpServers: [],
+		unsupported: [],
+		collecting: undefined,
+		lastDescriptorText: "",
+	};
+	hostExtensions.push(entry);
+	const result = await loadExtensions([params.path], params.cwd, makeExtensionBus(entry), rt);
+	const extension = result.extensions[0];
+	if (!extension) {
+		entry.listeners.clear();
+		const error = result.errors[0]?.error ?? `${LOAD_FAILED}unknown error`;
+		if (error.startsWith(NO_FACTORY)) return { kind: "no-factory", ext: entry.index };
+		const message = error.startsWith(LOAD_FAILED) ? error.slice(LOAD_FAILED.length) : error;
+		return { kind: "error", ext: entry.index, message };
+	}
 
-	// Registrations queued during loading (runner.bindCore() flushes these in-process).
-	for (const { name, config, extensionPath } of rt.pendingProviderRegistrations) {
+	// Registrations queued during loading (runner.bindCore() flushes these in-process); the native factory replays
+	// them through its pi.
+	for (const { name, config } of rt.pendingProviderRegistrations) {
 		const { json, hadFunctions } = stripFunctions(config);
-		if (hadFunctions) pushTo(loadUnsupported, extensionPath, `registerProvider(${name}) function-valued config`);
-		pushTo(loadProviders, extensionPath, { name, config: json });
+		if (hadFunctions) entry.unsupported.push(`registerProvider(${name}) function-valued config`);
+		entry.providers.push({ name, config: json });
 	}
 	rt.pendingProviderRegistrations = [];
-	for (const { provider, extensionPath } of rt.pendingNativeProviderRegistrations) {
-		pushTo(loadUnsupported, extensionPath, `registerProvider(<native provider ${provider.id}>)`);
+	for (const { provider } of rt.pendingNativeProviderRegistrations) {
+		entry.unsupported.push(`registerProvider(<native provider ${provider.id}>)`);
 	}
 	rt.pendingNativeProviderRegistrations = [];
-	for (const { definition, extensionPath } of rt.pendingVirtualModelRegistrations) {
-		pushTo(loadUnsupported, extensionPath, `registerVirtualModel(${definition.provider}/${definition.id})`);
+	for (const { definition } of rt.pendingVirtualModelRegistrations) {
+		entry.unsupported.push(`registerVirtualModel(${definition.provider}/${definition.id})`);
 	}
 	rt.pendingVirtualModelRegistrations = [];
-	for (const server of rt.mcpServers.list()) {
-		pushTo(loadMcpServers, server.extensionPath, { name: server.name, config: toJson(server.config) });
-	}
-	if (rt.pendingNamespaces.size > 0) {
-		for (const name of rt.pendingNamespaces.keys()) log(`registerPendingNamespace(${name}) is not forwarded`);
-	}
+	for (const server of rt.mcpServers.list()) entry.mcpServers.push({ name: server.name, config: toJson(server.config) });
+	for (const name of rt.pendingNamespaces.keys()) entry.unsupported.push(`registerPendingNamespace(${name})`);
 
-	bindRuntime(rt);
-	const descriptors = describeAll();
-	for (const descriptor of descriptors) lastDescriptorText.set(descriptor.ext, JSON.stringify(descriptor));
-	return { protocol: EXT_HOST_PROTOCOL, extensions: descriptors, errors: result.errors };
-}
-
-function getExtension(index: number): Extension {
-	const extension = extensions[index];
-	if (!extension) throw new Error(`Unknown extension index ${index}`);
-	return extension;
+	entry.extension = extension;
+	bindRuntime(entry);
+	const descriptor = describeExtension(entry, extension);
+	entry.lastDescriptorText = JSON.stringify(descriptor);
+	syncDescriptors();
+	return { kind: "ok", ext: entry.index, extension: descriptor };
 }
 
 async function runHandler(id: string, params: HandlerParams): Promise<HandlerResult> {
-	applySnapshot(params.ctx);
+	applySnapshot(params.ctx, params.ext);
 	const entry = handlersById.get(params.handler);
 	if (!entry || entry.ext !== params.ext) {
 		throw new Error(`Handler ${params.handler} of extension ${params.ext} is no longer registered`);
@@ -775,7 +826,7 @@ async function runHandler(id: string, params: HandlerParams): Promise<HandlerRes
 	const eventSignal = controllerFor(id, params.eventSignal)?.signal;
 	if (eventSignal && isRecord(event)) event.signal = eventSignal;
 	const before = jsonText(event);
-	const ctx = makeContext(id, signal);
+	const ctx = makeContext(params.ext, id, signal);
 	const value = await entry.fn(event, ctx);
 	const result: HandlerResult = { value: toJson(value) };
 	const after = jsonText(event);
@@ -784,11 +835,12 @@ async function runHandler(id: string, params: HandlerParams): Promise<HandlerRes
 }
 
 async function runTool(id: string, params: ToolParams): Promise<unknown> {
-	applySnapshot(params.ctx);
-	const registered = getExtension(params.ext).tools.get(params.name);
+	applySnapshot(params.ctx, params.ext);
+	const extension = getHostExtension(params.ext).extension as Extension;
+	const registered = extension.tools.get(params.name);
 	if (!registered) throw new Error(`Tool ${params.name} is not registered by extension ${params.ext}`);
 	const signal = controllerFor(id, params.signal)?.signal;
-	const ctx = makeToolContext(id, signal);
+	const ctx = makeToolContext(params.ext, id, signal);
 	const onUpdate = (partial: unknown) => notify("tool_update", { id, partial: toJson(partial) });
 	const result = await registered.definition.execute(
 		params.toolCallId,
@@ -801,14 +853,14 @@ async function runTool(id: string, params: ToolParams): Promise<unknown> {
 }
 
 function getCommand(ext: number, name: string): RegisteredCommand {
-	const command = getExtension(ext).commands.get(name);
+	const command = (getHostExtension(ext).extension as Extension).commands.get(name);
 	if (!command) throw new Error(`Command ${name} is not registered by extension ${ext}`);
 	return command;
 }
 
 async function runCommand(id: string, params: CommandParams): Promise<null> {
-	applySnapshot(params.ctx);
-	await getCommand(params.ext, params.name).handler(params.args, makeCommandContext(id));
+	applySnapshot(params.ctx, params.ext);
+	await getCommand(params.ext, params.name).handler(params.args, makeCommandContext(params.ext, id));
 	return null;
 }
 
@@ -820,8 +872,8 @@ async function runCompletions(params: CompletionsParams): Promise<unknown> {
 
 async function dispatchRequest(id: string, method: string, params: unknown): Promise<unknown> {
 	switch (method) {
-		case "load":
-			return doLoad(params as LoadParams);
+		case "import":
+			return doImport(params as ImportParams);
 		case "handler":
 			return runHandler(id, params as HandlerParams);
 		case "tool":
@@ -830,6 +882,8 @@ async function dispatchRequest(id: string, method: string, params: unknown): Pro
 			return runCommand(id, params as CommandParams);
 		case "completions":
 			return runCompletions(params as CompletionsParams);
+		case "bus_deliver":
+			return deliverBus(params as BusDeliverParams);
 		case "ping":
 			return { protocol: EXT_HOST_PROTOCOL, pid: process.pid };
 		default:
@@ -845,7 +899,7 @@ function handleRequest(id: string, method: string, params: unknown): void {
 	}
 	dispatchRequest(id, method, params).then(
 		(result) => {
-			syncDescriptors();
+			if (method !== "import") syncDescriptors();
 			inflight.delete(id);
 			respond(id, result);
 		},
@@ -864,9 +918,6 @@ function handleNotify(message: Record<string, unknown>): void {
 			for (const controller of inflight.get(id) ?? []) controller.abort();
 			return;
 		}
-		case "bus_emit":
-			if (typeof message.channel === "string") hostBus.emit(message.channel, message.data);
-			return;
 		default:
 			log(`ignored notification ${String(message.notify)}`);
 	}

@@ -1,6 +1,7 @@
 /**
  * Wire types of the dynamic extension host protocol (`pi-ext-host/1`), shared by the Node-side host
- * (src/ext-host/host.ts) and the native-side client (src/plugins/dynamic-host-client.ts).
+ * (src/ext-host/host.ts) and the native-side sidecar client (pi-scriptc/ext-sidecar.ts, which stands in for jiti
+ * in the native build).
  *
  * Transport: one JSON object per LF-terminated line on the host's stdin (native -> host) and stdout
  * (host -> native). See docs/plugins.md for the message flow.
@@ -169,19 +170,27 @@ export interface CtxSnapshot {
 // Request params
 // ============================================================================
 
-export interface LoadParams {
+/** Load one extension module in the host and run its factory there (what `jiti.import()` + factory is in-process). */
+export interface ImportParams {
 	protocol: string;
+	/** The loader's cwd for this extension (pi.exec's default cwd). */
 	cwd: string;
-	paths: string[];
+	/** Absolute, canonical path, as Pi's loader passes it to jiti. */
+	path: string;
+	/** Initial flag values. */
 	flags: Record<string, boolean | string>;
-	/** Event-bus channels the native side relays. */
-	bridgeEventBus: boolean;
 }
 
-export interface LoadResult {
-	protocol: string;
-	extensions: ExtensionDescriptor[];
-	errors: Array<{ path: string; error: string }>;
+/**
+ * `ok`: the factory ran; `extension` describes what it registered. `no-factory`: the module has no default-exported
+ * function (Pi's loader reports that itself). `error`: importing or running the factory threw `message`.
+ * `ext` is the host index the attempt used; notifications sent during the attempt (bus_subscribe, bus_emit) carry it.
+ */
+export interface ImportResult {
+	kind: string;
+	ext: number;
+	extension?: ExtensionDescriptor;
+	message?: string;
 }
 
 export interface HandlerParams {
@@ -225,11 +234,27 @@ export interface CompletionsParams {
 	prefix: string;
 }
 
-/** Reverse call (host -> native). `call` is the native request id whose ctx issued it, for ctx.* actions. */
+/**
+ * Reverse call (host -> native). `ext` is the host extension whose `pi` issued it (pi.* actions run on the native
+ * `pi` of that extension); `call` is the native request id whose ctx issued it, for ctx.* actions.
+ */
 export interface ActionParams {
 	name: string;
 	args: unknown[];
+	ext: number;
 	call?: string;
+}
+
+/** Deliver a native pi.events emission to one host extension's listeners (native -> host request). */
+export interface BusDeliverParams {
+	ext: number;
+	channel: string;
+	data: unknown;
+}
+
+/** Errors that host-side listeners reported while a bus_deliver ran. */
+export interface BusDeliverResult {
+	errors: Array<{ extensionPath: string; event: string; error: string; stack?: string }>;
 }
 
 // ============================================================================
