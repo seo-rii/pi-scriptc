@@ -217,7 +217,8 @@ export const scenarios = [
 			{ text: ["Asking."], toolCalls: [{ id: "e2", name: "ask_model", arguments: { q: "ping" } }] },
 			// Served to the ask_model tool's ctx.modelRegistry.complete() call.
 			{ text: ["pong"] },
-			{ text: ["State."], toolCalls: [{ id: "e3", name: "edge_state", arguments: {} }] },
+			// edge.js's message_end handler replaces this message's text, keeping the tool call.
+			{ text: ["REWRITE-ME"], toolCalls: [{ id: "e3", name: "edge_state", arguments: {} }] },
 			{ text: ["Done."] },
 		],
 		ignoreEventTypes: ["tool_execution_update"],
@@ -237,6 +238,13 @@ export const scenarios = [
 			assert.deepEqual(state.signals, [{ defaulted: true }], "emit(undefined) reaches the listener as undefined");
 			assert.match(run.stderr, /registerProvider\(edge-provider\) config members holding functions \(oauth\) is not supported/);
 			assert.doesNotMatch(run.stderr, /could not resolve/);
+			// The replacement reaches the loop's context: the request after that turn carries it, not the original.
+			const afterRewrite = requestText(result.requests.at(-1));
+			assert.match(afterRewrite, /rewritten by message_end/);
+			assert.doesNotMatch(afterRewrite, /REWRITE-ME/);
+			// turn_end runs once per turn: one edge-turn entry each.
+			const turnEntries = run.records.filter((r) => r.type === "entry_appended" && r.entry.customType === "edge-turn");
+			assert.equal(turnEntries.length, run.records.filter((r) => r.type === "turn_end").length);
 		},
 	},
 	{

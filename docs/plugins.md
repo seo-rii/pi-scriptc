@@ -269,7 +269,7 @@ Static extensions run as native code inside Pi's own runner, so the boundary tab
 What differs is scriptc's object model ([scriptc-findings.md](scriptc-findings.md), sections 1.5 and 1.6). Storing a
 value into a member whose type has another layout copies it natively. Pi's code paths that depend on writes through
 such copies are patched (0022: in-place `context`/`turn_end` event edits, 0024: `message_end` replacements reaching
-the loop, 0025: provider `cache_control`). One known case is left as is: the object `ctx.getSystemPromptOptions()`
+the loop, 0023/0026: `turn_end` entry lookup and one dispatch per turn, 0025: provider `cache_control`). One known case is left as is: the object `ctx.getSystemPromptOptions()`
 returns is a shallow copy natively. A top-level write to it (`opts.appendSystemPrompt = ...`) does not change the
 live options the way it does in-process; writes to nested arrays and objects still do. That is not a documented way
 to change the prompt: `before_agent_start` results are, and they behave the same on both runtimes.

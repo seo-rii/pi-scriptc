@@ -86,9 +86,22 @@ conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Nod
 
 ## 현재 상태
 
-- Node 번들: conformance 18/18, 확장 host 테스트 5/5, ignore-lite 차이 테스트 11/11 통과.
-- native 빌드: 남은 컴파일 오류를 모두 고치고 전체 빌드를 확인하는 중이다. native conformance 결과는 아직 없다.
-- Windows: CI에 넣었지만 아직 한 번도 통과하지 않았다(결과만 보고, gate 아님).
+2026-12-12, Linux x64에서 측정. 수치는 `out/conformance/report.json`과 `out/probes/report.json`에서 다시 만들 수 있다.
+
+- conformance: 11개 시나리오(E0 4, E1 3, E3 4)가 Node 번들과 native 실행 파일 **모두에서 통과**했다. 두 런타임의
+  event stream, provider 요청, 작업 디렉터리 파일, 세션 파일도 정규화한 뒤 같았다(subtest 43/43). 키 순서(D2)와 시각,
+  ID, 서버 포트는 정규화 대상이다.
+- probe: 15/15가 기대값과 맞는다. 차이를 고정한 probe(`expect: diverges`)도 포함한다. [docs/probes.md](docs/probes.md)
+- 확장 host 5/5, 어댑터 차이 테스트(ignore-lite 11, diff-lite 6, cross-spawn-lite 6, proper-lockfile-lite 8,
+  hosted-git-info-lite 9, yaml/minimatch 4) 모두 통과.
+- 실행 시간(시나리오당 프로세스 실행 합계, 모의 서버 사용, 1회 측정이라 참고용): E0/E1은 native가 63–119 ms, Node가
+  303–614 ms다. 주로 시작 시간 차이다. 도구 실행이 많은 시나리오(builtin-tools)와 E3는 native에서도 Node sidecar나
+  자식 프로세스를 띄우므로 593–763 ms, Node는 869–1176 ms다. 벤치마크라고 주장하지 않는다.
+- native 실행 파일은 98.5 MiB다(디버그 정보 포함 release 빌드). 빌드에 약 9분 걸린다.
+- 정확성: scriptc가 오류 없이 다르게 만드는 곳(layout 복사, SC6001)을 전수 조사했고, 결과가 달라지는 세 곳 중 둘을
+  patch로 고쳤다. 나머지 하나는 문서화했다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 1.6
+- Windows: CI는 typecheck, 확장 host 테스트, 어댑터 차이 테스트의 Node 부분까지 통과했다. native 빌드에는 zig가 필요해
+  CI에 설치 단계를 넣었다. Windows native 결과는 아직 없다(결과만 보고, gate 아님).
 
 ## 문서
 

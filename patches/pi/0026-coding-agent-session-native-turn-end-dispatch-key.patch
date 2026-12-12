@@ -1,0 +1,49 @@
+diff -u a/packages/coding-agent/src/core/agent-session.ts b/packages/coding-agent/src/core/agent-session.ts
+--- a/packages/coding-agent/src/core/agent-session.ts
++++ b/packages/coding-agent/src/core/agent-session.ts
+@@ -493,6 +493,8 @@
+ 	private _turnIndex = 0;
+ 	private readonly _entryIdsByMessage = new WeakMap<object, string>();
+ 	private readonly _boundaryDispatchedMessages = new WeakSet<object>();
++	/** pi-scriptc: native only, the content keys of the messages in _boundaryDispatchedMessages (see _takeBoundaryDispatched). */
++	private _boundaryDispatchedKeys: string[] = [];
+ 	private _lastAssistantMessage: AssistantMessage | undefined;
+ 	private _lastActivityOutcome: AgentActivityOutcome = "completed";
+ 	private _isBeforeSettle = false;
+@@ -986,6 +988,7 @@
+ 		const previousFinishTurn = this.agent.finishTurn;
+ 		this.agent.finishTurn = async (turn, signal) => {
+ 			this._boundaryDispatchedMessages.add(turn.message);
++			if (process.env.PI_SCRIPTC_NATIVE === "1") this._boundaryDispatchedKeys.push(canonicalMessageKey(turn.message));
+ 			const extensionContinue = await this._dispatchTurnEndBoundary(turn.message, turn.toolResults);
+ 			const previousDecision = await previousFinishTurn?.(turn, signal);
+ 			if (previousDecision?.action === "end") return previousDecision;
+@@ -1316,6 +1319,19 @@
+ 		return false;
+ 	}
+ 
++	/**
++	 * Whether finishTurn already dispatched turn_end for this message, forgetting it. pi-scriptc: natively the turn_end
++	 * event can carry a copy of the message finishTurn saw (scriptc SC6001), so identity alone dispatched the boundary a
++	 * second time; the native build also matches by content. Under Node the identity check answers.
++	 */
++	private _takeBoundaryDispatched(message: AgentMessage): boolean {
++		const native = process.env.PI_SCRIPTC_NATIVE === "1";
++		const key = native ? canonicalMessageKey(message) : "";
++		const index = native ? this._boundaryDispatchedKeys.lastIndexOf(key) : -1;
++		if (index >= 0) this._boundaryDispatchedKeys.splice(index, 1);
++		return this._boundaryDispatchedMessages.delete(message) || index >= 0;
++	}
++
+ 	private _findPersistedMessageEntryId(message: AgentMessage): string | undefined {
+ 		const mapped = this._entryIdsByMessage.get(message);
+ 		if (mapped) return mapped;
+@@ -1430,7 +1446,7 @@
+ 			};
+ 			await this._extensionRunner.emit(extensionEvent);
+ 		} else if (event.type === "turn_end") {
+-			if (event.message.role === "assistant" && !this._boundaryDispatchedMessages.delete(event.message)) {
++			if (event.message.role === "assistant" && !this._takeBoundaryDispatched(event.message)) {
+ 				await this._dispatchTurnEndBoundary(event.message, event.toolResults);
+ 			}
+ 			this._turnIndex++;

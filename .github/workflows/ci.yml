@@ -49,6 +49,13 @@ jobs:
       - name: Install the pinned toolchain (scriptc 0.5.2 and the Node 24 it needs)
         run: npm ci --prefix toolchain
 
+      # scriptc links Windows executables with zig (glibc Linux uses the runner's clang); see scriptc.dev, Platform Support.
+      - name: Install zig (scriptc's linker driver on Windows)
+        if: runner.os == 'Windows'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
       - name: Stage Pi (patches + overlays)
         run: node scripts/stage.mjs
 

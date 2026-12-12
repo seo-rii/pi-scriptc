@@ -84,6 +84,18 @@ export default function edge(pi) {
 	// Null members: content null keeps the original content, details is replaced.
 	pi.on("tool_result", (event) => (event.toolName === "edge_state" ? { content: null, details: { patched: true } } : undefined));
 
+	// message_end replacement: same role, text rewritten, tool calls kept.
+	pi.on("message_end", (event) => {
+		const message = event.message;
+		if (message.role !== "assistant" || !message.content.some((p) => p.type === "text" && p.text === "REWRITE-ME")) return;
+		return {
+			message: {
+				...message,
+				content: message.content.map((p) => (p.type === "text" ? { ...p, text: "rewritten by message_end" } : p)),
+			},
+		};
+	});
+
 	// In-place edit of a session-boundary entries array.
 	pi.on("turn_end", (event) => {
 		if (Array.isArray(event.entries)) {
