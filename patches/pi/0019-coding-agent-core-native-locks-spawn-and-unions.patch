@@ -1,0 +1,143 @@
+diff -u a/packages/coding-agent/src/core/auth-storage.ts b/packages/coding-agent/src/core/auth-storage.ts
+--- a/packages/coding-agent/src/core/auth-storage.ts
++++ b/packages/coding-agent/src/core/auth-storage.ts
+@@ -84,7 +84,10 @@
+ 		for (let attempt = 1; ; attempt++) {
+ 			try {
+ 				// Lock the resolved file so symlinked aliases of auth.json share one lock (#11655).
+-				return lockfile.lockSync(path);
++				// pi-scriptc: proper-lockfile's release is variadic; scriptc cannot store it as `() => void` in a
++				// program that hands `() => void` values to EventEmitter.on, so it is called from a 0-argument function.
++				const release = lockfile.lockSync(path);
++				return () => release();
+ 			} catch (error) {
+ 				if (!getRetryableLockErrorCode(error) || attempt === maxAttempts) throw error;
+ 				const start = Date.now();
+@@ -296,11 +299,13 @@
+ 	private asyncChain: Promise<unknown> = Promise.resolve();
+ 
+ 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T {
+-		const { result, next } = fn(this.value);
+-		if (next !== undefined) {
+-			this.value = next;
++		// pi-scriptc: read the members of the result record instead of destructuring it; scriptc cannot keep a
++		// local of type T when T is instantiated with void/undefined (AuthStorage.inMemory()).
++		const locked = fn(this.value);
++		if (locked.next !== undefined) {
++			this.value = locked.next;
+ 		}
+-		return result;
++		return locked.result;
+ 	}
+ 
+ 	withLockAsync<T>(
+diff -u a/packages/coding-agent/src/core/mcp-servers.ts b/packages/coding-agent/src/core/mcp-servers.ts
+--- a/packages/coding-agent/src/core/mcp-servers.ts
++++ b/packages/coding-agent/src/core/mcp-servers.ts
+@@ -177,7 +177,10 @@
+ 		(result.kind === "http" ? checkAuth(result.config.auth, result.config.url) : undefined);
+ 	if (error) return `server "${name}": ${error}`;
+ 	// The cast holds because pi's fields were checked above, which the types cannot express.
+-	return result.config as McpServerConfig;
++	// pi-scriptc: cast per kind, so each value converts to one arm of McpServerConfig; scriptc cannot pick the
++	// arm for the stdio-or-http union as a whole. Same object either way.
++	if (result.kind === "http") return result.config as McpHttpServerConfig;
++	return result.config as McpStdioServerConfig;
+ }
+ 
+ /** A server an extension registered with `pi.registerMcpServer()`. */
+diff -u a/packages/coding-agent/src/core/provider-composer.ts b/packages/coding-agent/src/core/provider-composer.ts
+--- a/packages/coding-agent/src/core/provider-composer.ts
++++ b/packages/coding-agent/src/core/provider-composer.ts
+@@ -273,7 +273,10 @@
+ 		samplingParams: definition.samplingParams,
+ 		samplingParamsByThinkingLevel: definition.samplingParamsByThinkingLevel,
+ 		headers: undefined,
+-		compat: mergeCompat(providerConfig.compat, definition.compat),
++		// pi-scriptc: the provider's models.json compat (one merged record type) is first merged onto nothing, which
++		// builds it as a Model compat value; scriptc cannot pick an arm of the compat union for the record itself.
++		// Same fields; the result is a copy where it was the provider's object when the model sets no compat.
++		compat: mergeCompat(mergeCompat(undefined, providerConfig.compat), definition.compat),
+ 	};
+ }
+ 
+diff -u a/packages/coding-agent/src/core/resolve-config-value.ts b/packages/coding-agent/src/core/resolve-config-value.ts
+--- a/packages/coding-agent/src/core/resolve-config-value.ts
++++ b/packages/coding-agent/src/core/resolve-config-value.ts
+@@ -155,9 +155,13 @@
+ 		const { shell, args, commandTransport } = getShellConfig();
+ 		const transport = commandTransport ?? "argv";
+ 		const commandFromStdin = transport === "stdin";
++		// pi-scriptc: scriptc needs the env as a string-keyed record that is never undefined, in a typed value.
++		// process.env is what Node uses when env is undefined.
++		const env: NodeJS.ProcessEnv =
++			transport === "env" ? { ...process.env, [SHELL_COMMAND_ENV_VAR]: command } : process.env;
+ 		const result = spawnSync(shell, transport === "argv" ? [...args, command] : args, {
+ 			encoding: "utf-8",
+-			env: transport === "env" ? { ...process.env, [SHELL_COMMAND_ENV_VAR]: command } : undefined,
++			env,
+ 			input: commandFromStdin ? command : undefined,
+ 			timeout: 10000,
+ 			stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "ignore"],
+diff -u a/packages/coding-agent/src/core/settings-manager.ts b/packages/coding-agent/src/core/settings-manager.ts
+--- a/packages/coding-agent/src/core/settings-manager.ts
++++ b/packages/coding-agent/src/core/settings-manager.ts
+@@ -203,7 +203,10 @@
+ 
+ 		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+ 			try {
+-				return lockfile.lockSync(path, { realpath: false });
++				// pi-scriptc: proper-lockfile's release is variadic; scriptc cannot store it as `() => void` in a
++				// program that hands `() => void` values to EventEmitter.on, so it is called from a 0-argument function.
++				const release = lockfile.lockSync(path, { realpath: false });
++				return () => release();
+ 			} catch (error) {
+ 				const code =
+ 					typeof error === "object" && error !== null && "code" in error
+diff -u a/packages/coding-agent/src/utils/child-process.ts b/packages/coding-agent/src/utils/child-process.ts
+--- a/packages/coding-agent/src/utils/child-process.ts
++++ b/packages/coding-agent/src/utils/child-process.ts
+@@ -5,7 +5,6 @@
+ 	spawnSync as nodeSpawnSync,
+ 	type SpawnOptions,
+ 	type SpawnOptionsWithStdioTuple,
+-	type SpawnSyncOptionsWithStringEncoding,
+ 	type SpawnSyncReturns,
+ 	type StdioNull,
+ 	type StdioPipe,
+@@ -25,14 +24,31 @@
+ 	return process.platform === "win32" ? crossSpawn(command, args, options) : nodeSpawn(command, args, options);
+ }
+ 
++// pi-scriptc: the options the callers pass (encoding, env, stdio), typed so scriptc can lower spawnSync: it needs
++// the options inline with separate arguments (an options type that may enable `shell` is refused), an env record
++// that is never undefined, and stdio as literals or a 3-tuple of them.
++type SpawnProcessSyncStdio = "pipe" | "ignore" | "inherit";
++export interface SpawnProcessSyncOptions {
++	encoding: BufferEncoding;
++	env?: NodeJS.ProcessEnv;
++	stdio?: SpawnProcessSyncStdio | [SpawnProcessSyncStdio, SpawnProcessSyncStdio, SpawnProcessSyncStdio];
++}
++
+ export function spawnProcessSync(
+ 	command: string,
+ 	args: string[],
+-	options: SpawnSyncOptionsWithStringEncoding,
++	options: SpawnProcessSyncOptions,
+ ): SpawnSyncReturns<string> {
+-	return process.platform === "win32"
+-		? crossSpawn.sync(command, args, options)
+-		: nodeSpawnSync(command, args, options);
++	if (process.platform === "win32") return crossSpawn.sync(command, args, options);
++	// pi-scriptc: Node's defaults spelled out: no stdio is "pipe", a single value applies to all three streams, and
++	// no env is process.env.
++	const stdio = options.stdio ?? "pipe";
++	const [stdin, stdout, stderr] = typeof stdio === "string" ? [stdio, stdio, stdio] : stdio;
++	return nodeSpawnSync(command, args, {
++		encoding: options.encoding,
++		env: options.env ?? process.env,
++		stdio: [stdin, stdout, stderr],
++	});
+ }
+ 
+ /**

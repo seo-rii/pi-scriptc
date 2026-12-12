@@ -85,6 +85,13 @@ for (const pkg of fs.readdirSync(packagesDir)) {
 	if (fs.existsSync(pkgModules)) linkDir(pkgModules, path.join(dst, "node_modules"));
 }
 linkDir(path.join(upstream, "node_modules"), path.join(stage, "node_modules"));
+// Pi's generated model data (git-ignored upstream, hydrated from the network) comes from vendor/pi-model-data, so
+// every checkout stages the same catalog. See vendor/pi-model-data/README.md.
+const modelDataSource = path.join(root, "vendor", "pi-model-data");
+const modelDataTarget = path.join(stage, "packages", "ai", "src", "providers", "data");
+fs.rmSync(modelDataTarget, { recursive: true, force: true });
+fs.cpSync(modelDataSource, modelDataTarget, { recursive: true, filter: (p) => path.basename(p) !== "README.md" });
+const modelDataManifest = JSON.parse(fs.readFileSync(path.join(modelDataSource, ".manifest.json"), "utf8"));
 // The repository's own sources (experiments, src, test fixtures such as extensions importing "typebox") resolve
 // bare dependencies from Pi's install too.
 const rootModules = path.join(root, "node_modules");
@@ -232,6 +239,11 @@ const upstreamSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: upstream, 
 const stageManifest = {
 	upstream: { repo: "https://github.com/earendil-works/pi", sha: upstreamSha },
 	patches: patches.map((p) => ({ file: `patches/pi/${p}`, sha256: sha256(path.join(patchesDir, p)) })),
+	modelData: {
+		dir: "vendor/pi-model-data",
+		generatedAt: modelDataManifest.generatedAt,
+		manifestSha256: sha256(path.join(modelDataSource, ".manifest.json")),
+	},
 	overlays: overlayKinds.map((o) => ({
 		file: `overlays/pi/${o.path}`,
 		replaces: o.replaces ? o.path : null,
@@ -279,3 +291,5 @@ fs.renameSync(stage, finalStage);
 console.log(
 	`staged Pi ${upstreamSha.slice(0, 12)}: ${patches.length} patches, ${overlayFiles.length} overlay files -> .stage/pi`,
 );
+// extensions/registry.ts (the compiled-in static extensions) is generated too; the worker imports it.
+execFileSync(process.execPath, [path.join(root, "scripts", "gen-static-registry.mjs")], { stdio: "inherit" });

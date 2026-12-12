@@ -1,0 +1,230 @@
+diff -u a/packages/ai/src/models.ts b/packages/ai/src/models.ts
+--- a/packages/ai/src/models.ts
++++ b/packages/ai/src/models.ts
+@@ -911,7 +911,10 @@
+ 			mergeHeaders(getOpenCodeSessionHeaders(requestModel, sessionId), auth.headers),
+ 			options?.headers,
+ 		);
+-		if (options?.transformHeaders) headers = await options.transformHeaders(headers ?? {});
++		// pi-scriptc: call the transform through a typed local (natively a method call on a member of the generic TOptions
++		// has no lowering).
++		const transformHeaders: ModelsRequestTransforms["transformHeaders"] = options?.transformHeaders;
++		if (transformHeaders) headers = await transformHeaders(headers ?? {});
+ 		const env = resolution.env || options?.env ? { ...(resolution.env ?? {}), ...(options?.env ?? {}) } : undefined;
+ 		const identity = mergeClientIdentity(this.identity, options?.identity);
+ 		const { transformHeaders: _transformHeaders, ...providerOptions } = options ?? {};
+diff -u a/packages/ai/src/providers/compat-schema.ts b/packages/ai/src/providers/compat-schema.ts
+--- a/packages/ai/src/providers/compat-schema.ts
++++ b/packages/ai/src/providers/compat-schema.ts
+@@ -6,7 +6,9 @@
+ 	num,
+ 	opt,
+ 	type Properties,
++	type Schema,
+ 	type Static,
++	type StaticObject,
+ 	str,
+ 	union,
+ } from "@earendil-works/pi-schema";
+@@ -654,18 +656,22 @@
+  * duplicate property requires explicit generic metadata, while API-specific schemas retain their
+  * own defaults and descriptions.
+  */
++// pi-scriptc: the merged value is built as a plain Properties record and typed at its one use (ProviderCompatSchema):
++// natively a Record<string, ...> cannot be cast to the merged record type, and Object.entries/spread need plain records.
+ function mergeCompatProperties<const PropertyGroups extends readonly Properties[], const Overrides extends Properties>(
+ 	propertyGroups: PropertyGroups,
+ 	overrides: Overrides,
+-): MergedCompatProperties<PropertyGroups, Overrides> {
++): Properties {
+ 	const merged: Record<string, Properties[string]> = {};
+ 	const duplicateNames = new Set<string>();
++	const groups: readonly Properties[] = propertyGroups;
++	const overrideProperties: Properties = overrides;
+ 
+-	for (const properties of propertyGroups) {
++	for (const properties of groups) {
+ 		for (const [name, schema] of Object.entries(properties)) {
+ 			if (merged[name] !== undefined) {
+ 				duplicateNames.add(name);
+-				if (!(name in overrides)) {
++				if (!(name in overrideProperties)) {
+ 					throw new Error(`Duplicate compatibility schema property requires an override: ${name}`);
+ 				}
+ 			}
+@@ -673,13 +679,17 @@
+ 		}
+ 	}
+ 
+-	for (const name of Object.keys(overrides)) {
++	for (const name of Object.keys(overrideProperties)) {
+ 		if (!duplicateNames.has(name)) {
+ 			throw new Error(`Compatibility schema override does not resolve a duplicate property: ${name}`);
+ 		}
+ 	}
+ 
+-	return { ...merged, ...overrides } as MergedCompatProperties<PropertyGroups, Overrides>;
++	// pi-scriptc: write the overrides into `merged` instead of spreading two Record<string, ...> values (only known record
++	// shapes spread natively). Every override names a duplicate (checked above), so each write replaces an existing key
++	// in place: the same keys, order and values as `{ ...merged, ...overrides }`.
++	for (const [name, schema] of Object.entries(overrideProperties)) merged[name] = schema;
++	return merged;
+ }
+ 
+ /** Compatibility schema for each API whose models accept compat. Mirrors the compat type of Model. */
+@@ -697,23 +707,27 @@
+ 	"cloudflare-workers-ai-system-one": SystemOneCompatSchema,
+ } as const;
+ 
+-const ProviderCompatProperties = mergeCompatProperties(
+-	[
+-		OpenAICompletionsCompatProperties,
+-		OpenAIResponsesCompatProperties,
+-		AnthropicMessagesCompatProperties,
+-		BedrockCompatProperties,
+-		MistralConversationsCompatProperties,
+-		GoogleCompatProperties,
+-		SystemOneCompatProperties,
+-	],
+-	ProviderCompatPropertyOverrides,
+-);
++// pi-scriptc: the groups are named so the merged type can be stated where the schema is typed (see mergeCompatProperties).
++const ProviderCompatPropertyGroups = [
++	OpenAICompletionsCompatProperties,
++	OpenAIResponsesCompatProperties,
++	AnthropicMessagesCompatProperties,
++	BedrockCompatProperties,
++	MistralConversationsCompatProperties,
++	GoogleCompatProperties,
++	SystemOneCompatProperties,
++] as const;
++type ProviderCompatProperties = MergedCompatProperties<
++	typeof ProviderCompatPropertyGroups,
++	typeof ProviderCompatPropertyOverrides
++>;
++
++const ProviderCompatProperties = mergeCompatProperties(ProviderCompatPropertyGroups, ProviderCompatPropertyOverrides);
+ 
+ export const ProviderCompatSchema = openObject(ProviderCompatProperties, {
+ 	description: "Provider and model compatibility overrides.",
+ 	additionalProperties: true,
+-});
++}) as Schema<StaticObject<ProviderCompatProperties>>;
+ 
+ export type ChatTemplateKwargValue = Static<typeof ChatTemplateKwargValueSchema>;
+ /** Provider and model compatibility overrides in models.json: every API's compat fields. */
+diff -u a/packages/ai/src/providers/schema-builders.ts b/packages/ai/src/providers/schema-builders.ts
+--- a/packages/ai/src/providers/schema-builders.ts
++++ b/packages/ai/src/providers/schema-builders.ts
+@@ -15,8 +15,10 @@
+ 	properties: P,
+ 	options: Annotations<StaticObject<P>> & { readonly additionalProperties?: true } = {},
+ ): Schema<StaticObject<P>> {
+-	const { additionalProperties, ...annotations } = options;
+-	const schema = obj(properties, { ...annotations, open: true });
++	// pi-scriptc: rest-bind through the non-generic annotation type (a rest binding of Annotations<StaticObject<P>> has no
++	// static record mapping natively).
++	const { additionalProperties, ...annotations }: Annotations & { readonly additionalProperties?: true } = options;
++	const schema = obj(properties, { ...(annotations as Annotations<StaticObject<P>>), open: true });
+ 	return additionalProperties ? { ...schema, additionalProperties } : schema;
+ }
+ 
+diff -u a/packages/ai/src/utils/streaming-json.ts b/packages/ai/src/utils/streaming-json.ts
+--- a/packages/ai/src/utils/streaming-json.ts
++++ b/packages/ai/src/utils/streaming-json.ts
+@@ -235,7 +235,9 @@
+ 	#valueSlot(): Slot | undefined {
+ 		const frame = this.#stack.at(-1);
+ 		if (frame === undefined) return this.#root === undefined ? ROOT_SLOT : undefined;
+-		if (Array.isArray(frame.container)) return { kind: "element", index: frame.container.length };
++		// pi-scriptc: narrow a local (natively Array.isArray on the member access does not narrow a later read of it).
++		const container = frame.container;
++		if (Array.isArray(container)) return { kind: "element", index: container.length };
+ 		// A missing colon is tolerated: `{"a" 1}` reads as `{"a": 1}`.
+ 		if ((frame.phase === "value" || frame.phase === "colon") && frame.key !== undefined) {
+ 			return { kind: "member", key: frame.key };
+diff -u a/packages/schema/src/builders.ts b/packages/schema/src/builders.ts
+--- a/packages/schema/src/builders.ts
++++ b/packages/schema/src/builders.ts
+@@ -220,7 +220,9 @@
+ 	properties: P,
+ 	options: Annotations<StaticObject<P>> & { readonly open?: boolean } = {},
+ ): Schema<StaticObject<P>> {
+-	const { open, ...annotations } = options;
++	// pi-scriptc: rest-bind through the non-generic annotation type (a rest binding of Annotations<StaticObject<P>> has no
++	// static record mapping natively).
++	const { open, ...annotations }: Annotations & { readonly open?: boolean } = options;
+ 	const props: Record<string, Schema> = {};
+ 	const required: string[] = [];
+ 	for (const [name, property] of Object.entries(properties)) {
+diff -u a/packages/schema/src/compiler.ts b/packages/schema/src/compiler.ts
+--- a/packages/schema/src/compiler.ts
++++ b/packages/schema/src/compiler.ts
+@@ -225,7 +225,7 @@
+ 		if (resolved === undefined) return this.ref(ref, base);
+ 		const { initial, name } = resolved;
+ 		const fallback = this.check(initial.node, initial.base);
+-		const lookup = this.dynamicLookup(name, (node, b) => this.check(node, b));
++		const lookup = dynamicLookup(this.r, name, (node, b) => this.check(node, b));
+ 		const scope = this.scope;
+ 		return (v) => {
+ 			for (let i = 0; i < scope.length; i++) {
+@@ -250,21 +250,6 @@
+ 		return { initial, name };
+ 	}
+ 
+-	// Resolved at run time against the dynamic scope, so a schema with a bookended $dynamicRef keeps its compiler.
+-	private dynamicLookup<T>(name: string, compile: (node: SchemaObject, base: string) => T): (uri: string) => T | null {
+-		const found = new Map<string, T | null>();
+-		return (uri) => {
+-			const key = `${uri}#${name}`;
+-			let check = found.get(key);
+-			if (check === undefined) {
+-				const target = this.r.dynamicAnchors.get(key);
+-				check = target === undefined ? null : compile(target, this.r.baseOf.get(target) ?? uri);
+-				found.set(key, check);
+-			}
+-			return check;
+-		};
+-	}
+-
+ 	/** anyOf/oneOf whose branches are all objects with a distinct required const on one key: the tag picks the branch. */
+ 	private tagged(branches: readonly unknown[], base: string): Check | undefined {
+ 		if (branches.length < 2) return undefined;
+@@ -517,7 +502,7 @@
+ 		if (resolved === undefined) return this.annotatingRef(ref, base);
+ 		const { initial, name } = resolved;
+ 		const fallback = this.annotating(initial.node, initial.base);
+-		const lookup = this.dynamicLookup(name, (node, b) => this.annotating(node, b));
++		const lookup = dynamicLookup(this.r, name, (node, b) => this.annotating(node, b));
+ 		const scope = this.scope;
+ 		return (v, a) => {
+ 			for (let i = 0; i < scope.length; i++) {
+@@ -529,6 +514,27 @@
+ 	}
+ }
+ 
++// Resolved at run time against the dynamic scope, so a schema with a bookended $dynamicRef keeps its compiler.
++// pi-scriptc: a top-level generic function instead of a generic private method of Compiler (natively the method was
++// also instantiated with T = unknown, and Map<string, unknown | null> has no lowering).
++function dynamicLookup<T>(
++	r: Resolver,
++	name: string,
++	compile: (node: SchemaObject, base: string) => T,
++): (uri: string) => T | null {
++	const found = new Map<string, T | null>();
++	return (uri) => {
++		const key = `${uri}#${name}`;
++		let check = found.get(key);
++		if (check === undefined) {
++			const target = r.dynamicAnchors.get(key);
++			check = target === undefined ? null : compile(target, r.baseOf.get(target) ?? uri);
++			found.set(key, check);
++		}
++		return check;
++	};
++}
++
+ /** Keywords that never affect a check. */
+ export const NEUTRAL_KEYWORDS = new Set([
+ 	"$schema",
