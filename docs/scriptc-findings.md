@@ -56,6 +56,22 @@ scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체
 - 대응: patch 0020. 대화형 터미널(`StdinBuffer`, `ProcessTerminal`)을 profile 치환으로 뺐다([architecture.md](architecture.md)).
 - 참고: child stdout, `process.stdin`, `Readable` 타입 값의 listener(string, `Uint8Array`)는 충돌하지 않았다.
 
+### 1.5 다른 layout의 멤버에 넣은 배열은 복사된다 (SC6001, 오류 없이 결과가 달라짐)
+
+`filter()` 결과처럼 layout이 다른 배열을 object literal의 멤버에 넣으면 native는 멤버의 layout으로 **변환하며 새 배열을
+만든다**. Node에서는 두 이름이 한 배열이므로, 멤버를 통한 제자리 수정(`event.messages.push(...)`)이 원래 변수에 보이지
+않게 된다. Pi의 extension runner는 `{ type: "context", messages: visibleMessages }`를 handler에 주고 수정을
+`visibleMessages`로 다시 읽는다. 그래서 `context` handler의 제자리 수정이 native에서만 **조용히 사라졌다**(컴파일된 static
+extension과 sidecar extension 모두). `turn_end`/`agent_before_settle`의 `event.entries`도 같다.
+
+- 발견: dynamic extension conformance(`probe context` 메시지 누락). 확인: native runner에 임시 trace를 넣어 handler 직후
+  `event.messages.length = 2`, `visibleMessages.length = 1`을 관찰했다.
+- 재현: `probes/c06b-layout-copy.ts`(`expect: diverges`). 작은 재현에서는 scriptc가 SC6001 경고("converting ... copies
+  it ... under Node both names refer to one object")를 낸다. 전체 빌드에서는 경고 727개 중 25개만 출력되고 나머지는
+  "876 more warnings not shown"으로 숨는다. `scriptc coverage --print=diagnostics`가 전체 목록을 준다.
+- 대응: patch 0022에서 runner가 제자리 수정을 event 객체(`event.messages`, `event.entries`)에서 읽는다. Node에서는 같은
+  배열이라 동작이 같다.
+
 ## 2. 관찰 가능한 런타임 차이 (문서화한 divergence)
 
 | ID | 내용 | 영향 | 처리 |
@@ -111,6 +127,28 @@ scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체
 | `undefined is not representable in a Theme slot` | 초기화 전 theme 전역 | patch 0008 |
 | `undefined is not representable in the target union` | `tool-definition-wrapper.ts` ctx 인자 | patch 0008: 선택적 ctx 시그니처로 cast |
 | `expected object at $.~unsafe, got null` (시작 직후, `model-config.ts`의 `Type.Optional(ThinkingLevelMapSchema)`) | typebox `TUnsafe<T>`는 `'~unsafe': T`로 선언하지만 `Unsafe()`는 `null`을 저장한다. native는 선언된 field 타입을 런타임에 확인한다 | `patches/deps/declarations.json`: 설치된 typebox의 선언만 `T \| null`로 고친다(JS는 그대로). `scriptc types patch`의 selector 문법은 `~`가 든 멤버 이름을 표현하지 못해(`'TUnsafe.~unsafe' is not a selector`) 쓸 수 없었다 |
+
+### 4.1 sidecar의 JSON 값과 checked cast
+
+native에서 `unknown`(JSON) 값을 선언된 타입으로 cast하면 런타임에 검사한다. Node는 검사하지 않는다. 그래서 Pi가
+in-process에서 너그럽게 읽는 untyped(JS) extension의 값이 sidecar를 건너면 native에서만 실패했다. 실행 중 하나를 찾고
+(`ctx.ui.input(title, placeholder)`의 빠진 `opts`가 JSON `null`로 와서 `expected object | undefined at $, got null`),
+bridge 전체를 감사해 같은 종류를 모았다(검증된 항목 10개).
+
+| 값 | native 증상 | 대응 |
+| --- | --- | --- |
+| 빠진 선택 인자 → `null` | action 실패 | host가 끝의 `undefined` 인자를 보내지 않음, native `optionalArg` |
+| `onUpdate`에 `content` 없는 partial | stdout listener에서 throw → **native process 종료** | `normalizeToolResult`, stdout 처리 전체를 try/catch (`(protocol)` 보고) |
+| tool에 `label`/`description` 없음 | import 실패, 늦은 등록은 process 종료 | host가 descriptor 필수 멤버를 채움 |
+| handler가 `true`나 null 멤버 반환 | `tool_call`이 cast 오류로 막힘, `tool_result` patch 전체 거부 | `normalizeHandlerValue` |
+| tool 결과에 `content` 없음 | malformed 오류 | upstream처럼 `content ?? []` |
+| `registerProvider`의 `oauth: { name }` 껍데기 | provider 전체 거부 | 함수가 든 멤버는 통째로 빼고 보고 |
+| `modelRegistry.complete`에 `timestamp` 없는 메시지 | cast 오류 | host가 Pi의 필수 멤버를 채움 |
+| `pi.events.emit(ch, undefined)` | listener가 `null`을 받음(양쪽 runtime) | `data` 멤버를 보내지 않음 |
+
+이 규칙은 `overlays/.../pi-scriptc/ext-wire.ts`에 있고 host와 native가 같은 함수를 쓴다. conformance 시나리오
+`dynamic-edge-cases`(`test/fixtures/extensions/edge.js`)가 두 runtime에서 확인한다. 감사에서 나온 기능 차이(dialog/
+`complete`의 abort signal, model catalog)도 고쳤다([plugins.md](plugins.md)).
 
 ## 5. 진단과 도구 사용에서 알게 된 것
 

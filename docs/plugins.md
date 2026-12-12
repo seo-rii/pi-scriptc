@@ -228,15 +228,26 @@ signals.
 | `pi.getActiveTools`, `getAllTools`, `getSessionName`, `getThinkingLevel`, `getCommands`, `getSettings` | yes, from the snapshot (updated locally by the matching setters) |
 | `pi.exec` | runs in the host |
 | `pi.events` | yes, routed through the native bus (`bus_emit`, `bus_subscribe`, `bus_deliver`) |
-| `pi.registerProvider(name, config)` | yes, config without function-valued fields (`streamSimple`, `oauth`, `refreshModels` are dropped and reported) |
+| `pi.registerProvider(name, config)` | yes, without the config members that hold functions: such a member (`oauth`, `streamSimple`, `refreshModels`, `images`/`classifiers` implementations) is left out whole and reported, so the API-key part of the provider registers; in `models` only function leaves are dropped |
 | `pi.registerMcpServer` / `unregisterMcpServer` | yes |
 | `ctx.cwd`, `mode`, `hasUI`, `model`, `scopedModels`, `thinkingLevel`, `isIdle()`, `isProjectTrusted()`, `hasPendingMessages()`, `getContextUsage()`, `getSystemPrompt()`, `sessionManager` (read-only mirror), `signal` | yes, from the snapshot |
 | `ctx.abort()`, `shutdown()`, `compact()` (without callbacks) | yes, as `action` on the issuing ctx |
-| `ctx.ui.select`, `confirm`, `input`, `editor` | yes, awaited round trip to the native UI (print mode answers `undefined`/`false` as in-process) |
+| `ctx.ui.select`, `confirm`, `input`, `editor` | yes, awaited round trip to the native UI (print mode answers `undefined`/`false` as in-process); an `opts.signal` that aborts dismisses the native dialog (`action_cancel`) |
 | `ctx.ui.notify`, `setStatus`, `setWorkingMessage`, `setWorkingVisible`, `setWorkingIndicator`, `setHiddenThinkingLabel`, `setWidget` (string lines), `setTitle`, `setEditorText`, `pasteToEditor`, `setToolsExpanded` | yes, as `action` |
 | `ctx.executeTool(name, args)` in tools | yes (nested `onUpdate`/`signal` options are not forwarded; the call's signal applies) |
 | command ctx: `waitForIdle`, `newSession`, `fork`, `navigateTree`, `switchSession`, `reload` | yes, without `setup`/`withSession` callbacks (those throw) |
-| `ctx.modelRegistry` | `complete`, `getApiKeyAndHeaders`, `getApiKeyForProvider` as actions; `find` only for the current/scoped models; the rest returns empty |
+| `ctx.modelRegistry` | `getAll`, `getAvailable`, `find`, `hasConfiguredAuth` from the model catalog in the snapshot (sent when the catalog changes); `complete` (its `signal` aborts the native request), `getApiKeyAndHeaders`, `getApiKeyForProvider` as actions; `getProvider`, `isUsingOAuth`, `stream`, `streamSimple` are not available |
+
+Loose values. In-process, Pi reads an untyped (JS) extension's values leniently, and the sidecar keeps that reading
+although the native side checks every value against Pi's declared types (`ext-wire.ts`, applied by the host and again
+natively): a handler result that is not an object counts as no result and its null members as absent (except
+`before_provider_request`, whose result is the payload); a tool result or progress update without `content` gets
+`[]`, as upstream's agent loop gives it; a tool without `label` shows its name; a completion without `label` shows its
+value; `pi.events.emit(channel, undefined)` delivers `undefined`; a message passed to `modelRegistry.complete` without
+the members Pi's `Context` requires (`timestamp`, an assistant message's `api`/`usage`/...) gets the values Pi would
+give it. A host message that still does not fit is reported on stderr as `(protocol) ...` and dropped; it never ends
+the native process. A handler's in-place event change that cannot be written back is reported as
+`[pi-ext-host] <path>: <event> handler's change to <member> (not applied)`.
 
 Not carried over (reported once on stderr as `[pi-ext-host] <path>: <item> is not supported for dynamic extensions`
 when the factory binds, or once when called): TUI components and renderers
