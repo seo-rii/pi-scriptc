@@ -2,6 +2,7 @@
 // Build the headless worker (src/worker/cli.ts) both ways from the same staged sources:
 //   out/node/pi-worker.mjs   Node bundle (esbuild) - the reference the native binary is compared against
 //   out/native/pi-native     native binary (scriptc)
+//   out/*/pi-package/        Pi's package files (package.json, docs, themes) that each artifact reads
 // and the dynamic extension host both runs share, next to the native binary: out/native/pi-ext-host.mjs.
 //
 // Usage: node scripts/build-worker.mjs [--node-only] [--native-only] [--out <dir>]
@@ -23,6 +24,31 @@ const isWindows = process.platform === "win32";
 execFileSync(process.execPath, [join(root, "scripts", "gen-static-registry.mjs")], { stdio: "inherit" });
 fs.mkdirSync(join(out, "node"), { recursive: true });
 fs.mkdirSync(join(out, "native"), { recursive: true });
+
+// pi-package/ beside each artifact: Pi's package files in the layout of its npm package, without the JavaScript.
+// src/worker/package-dir.ts points PI_PACKAGE_DIR here, so both runtimes report the same name and version and name
+// the same docs in the system prompt, wherever the artifact is copied.
+function writePiPackage(dir) {
+	const target = join(dir, "pi-package");
+	const upstreamPackage = join(root, "upstream", "pi", "packages", "coding-agent");
+	const stagedSrc = join(root, ".stage", "pi", "packages", "coding-agent", "src");
+	fs.rmSync(target, { recursive: true, force: true });
+	fs.mkdirSync(target, { recursive: true });
+	for (const name of ["package.json", "README.md", "CHANGELOG.md"]) fs.copyFileSync(join(upstreamPackage, name), join(target, name));
+	for (const name of ["docs", "examples"]) fs.cpSync(join(upstreamPackage, name), join(target, name), { recursive: true });
+	const themeDir = join(target, "dist", "modes", "interactive", "theme");
+	fs.mkdirSync(themeDir, { recursive: true });
+	for (const name of fs.readdirSync(join(stagedSrc, "modes", "interactive", "theme"))) {
+		if (name.endsWith(".json")) fs.copyFileSync(join(stagedSrc, "modes", "interactive", "theme", name), join(themeDir, name));
+	}
+	fs.cpSync(join(stagedSrc, "modes", "interactive", "assets"), join(target, "dist", "modes", "interactive", "assets"), { recursive: true });
+	fs.cpSync(join(stagedSrc, "core", "export-html"), join(target, "dist", "core", "export-html"), {
+		recursive: true,
+		filter: (p) => !p.endsWith(".ts"),
+	});
+}
+writePiPackage(join(out, "node"));
+writePiPackage(join(out, "native"));
 
 if (!nativeOnly) {
 	await esbuild.build({

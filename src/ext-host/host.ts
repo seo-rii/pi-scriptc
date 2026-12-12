@@ -130,7 +130,11 @@ const pendingActions = new Map<string, { resolve: (value: unknown) => void; reje
 
 function callAction(name: string, args: unknown[], ext: number, call?: string): Promise<unknown> {
 	const id = `h${nextHostRequest++}`;
-	const params: ActionParams = { name, args: args.map((arg) => toJson(arg)), ext };
+	// Trailing undefined arguments are left out, not sent: JSON turns an undefined array element into null, and the
+	// native side checks an optional parameter (`opts?: {...}`) against its declared type, where null is not allowed.
+	let count = args.length;
+	while (count > 0 && args[count - 1] === undefined) count--;
+	const params: ActionParams = { name, args: args.slice(0, count).map((arg) => toJson(arg)), ext };
 	if (call !== undefined) params.call = call;
 	return new Promise((resolve, reject) => {
 		if (closed) {

@@ -152,7 +152,8 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
 			...process.env,
 			PI_CODING_AGENT_DIR: agentDir,
 			PI_SCRIPTC_EXT_HOST: binaries.extHost,
-			PI_SCRIPTC_NODE: process.execPath,
+			// PI_SCRIPTC_TEST_NODE: a wrapper for the sidecar's node (e.g. one that tees the wire), for debugging.
+			PI_SCRIPTC_NODE: process.env.PI_SCRIPTC_TEST_NODE ?? process.execPath,
 			PI_OFFLINE: "1",
 			NO_COLOR: "1",
 		},
@@ -212,6 +213,10 @@ const VOLATILE_NUMBER_KEYS = new Set(["timestamp", "durationMs", "delayMs", "wal
 export function createNormalizer(work) {
 	const ids = new Map();
 	const workForms = [work, work.split(path.sep).join("/"), fs.realpathSync(work)];
+	const packageForms = ["node", "native"].flatMap((runtime) => {
+		const dir = path.join(outDir, runtime, "pi-package");
+		return [dir, dir.split(path.sep).join("/")];
+	});
 	const normalizeString = (value) => {
 		if (UUID.test(value) || HEX_ID.test(value)) {
 			if (!ids.has(value)) ids.set(value, `<id${ids.size}>`);
@@ -219,6 +224,10 @@ export function createNormalizer(work) {
 		}
 		let out = value;
 		for (const form of workForms) out = out.split(form).join("<work>");
+		// Each artifact reads Pi's package files from its own pi-package/ (src/worker/package-dir.ts).
+		for (const form of packageForms) out = out.split(form).join("<pi-package>");
+		// The fixture server listens on an ephemeral port, different in each run.
+		out = out.replace(/http:\/\/127\.0\.0\.1:\d+/g, "<server>");
 		out = out.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<iso>");
 		out = out.replace(/<work>[^"\s]*\.jsonl/g, (match) => match.replace(/[^/\\]+\.jsonl$/, "<session>.jsonl"));
 		return out;

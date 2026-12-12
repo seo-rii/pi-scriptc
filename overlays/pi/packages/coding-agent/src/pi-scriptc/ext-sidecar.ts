@@ -143,6 +143,13 @@ function attempt<T>(read: () => T): T | undefined {
 	}
 }
 
+/** PI_SCRIPTC_SIDECAR_DEBUG=1: trace event patch-back on stderr (what was written back, and writes that failed). */
+const sidecarDebug = process.env.PI_SCRIPTC_SIDECAR_DEBUG === "1";
+
+function debugLog(text: string): void {
+	if (sidecarDebug) process.stderr.write(`pi-scriptc sidecar: ${text}\n`);
+}
+
 function jsonKey(value: unknown): string {
 	if (value === undefined) return "\u0000undefined";
 	try {
@@ -217,8 +224,9 @@ function applyEventPatch(target: unknown, patched: unknown): void {
 			} else {
 				target[key] = next;
 			}
-		} catch {
+		} catch (error) {
 			// Read-only (getter) properties keep their native value.
+			debugLog(`event patch: writing ${key} failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 	for (const key of Object.keys(target)) {
@@ -310,6 +318,16 @@ function arg(args: unknown[], index: number): unknown {
 	return index < args.length ? args[index] : undefined;
 }
 
+/**
+ * An optional parameter's argument: JSON has no undefined, so an absent argument the host could not leave out (one
+ * before a present one) arrives as null. Pi's optional parameters (`opts?: {...}`) do not take null, and the native
+ * build checks the cast below against the declared type, so null becomes undefined here.
+ */
+function optionalArg(args: unknown[], index: number): unknown {
+	const value = arg(args, index);
+	return value === null ? undefined : value;
+}
+
 function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
@@ -331,13 +349,13 @@ export async function runSidecarAction(
 			case "sendMessage":
 				pi.sendMessage(
 					arg(args, 0) as Parameters<ExtensionAPI["sendMessage"]>[0],
-					arg(args, 1) as Parameters<ExtensionAPI["sendMessage"]>[1],
+					optionalArg(args, 1) as Parameters<ExtensionAPI["sendMessage"]>[1],
 				);
 				return null;
 			case "sendUserMessage":
 				pi.sendUserMessage(
 					arg(args, 0) as Parameters<ExtensionAPI["sendUserMessage"]>[0],
-					arg(args, 1) as Parameters<ExtensionAPI["sendUserMessage"]>[1],
+					optionalArg(args, 1) as Parameters<ExtensionAPI["sendUserMessage"]>[1],
 				);
 				return null;
 			case "appendEntry":
@@ -398,19 +416,19 @@ export async function runSidecarAction(
 			return context.ui.select(
 				String(arg(args, 0)),
 				stringList(arg(args, 1)),
-				arg(args, 2) as Parameters<ExtensionContext["ui"]["select"]>[2],
+				optionalArg(args, 2) as Parameters<ExtensionContext["ui"]["select"]>[2],
 			);
 		case "ctx.ui.confirm":
 			return context.ui.confirm(
 				String(arg(args, 0)),
 				String(arg(args, 1)),
-				arg(args, 2) as Parameters<ExtensionContext["ui"]["confirm"]>[2],
+				optionalArg(args, 2) as Parameters<ExtensionContext["ui"]["confirm"]>[2],
 			);
 		case "ctx.ui.input":
 			return context.ui.input(
 				String(arg(args, 0)),
 				optionalString(arg(args, 1)),
-				arg(args, 2) as Parameters<ExtensionContext["ui"]["input"]>[2],
+				optionalArg(args, 2) as Parameters<ExtensionContext["ui"]["input"]>[2],
 			);
 		case "ctx.ui.editor":
 			return context.ui.editor(String(arg(args, 0)), optionalString(arg(args, 1)));
@@ -432,7 +450,7 @@ export async function runSidecarAction(
 			context.ui.setWorkingVisible(arg(args, 0) === true);
 			return null;
 		case "ctx.ui.setWorkingIndicator":
-			context.ui.setWorkingIndicator(arg(args, 0) as Parameters<ExtensionContext["ui"]["setWorkingIndicator"]>[0]);
+			context.ui.setWorkingIndicator(optionalArg(args, 0) as Parameters<ExtensionContext["ui"]["setWorkingIndicator"]>[0]);
 			return null;
 		case "ctx.ui.setHiddenThinkingLabel":
 			context.ui.setHiddenThinkingLabel(optionalString(arg(args, 0)));
@@ -442,7 +460,7 @@ export async function runSidecarAction(
 			context.ui.setWidget(
 				String(arg(args, 0)),
 				Array.isArray(content) ? stringList(content) : undefined,
-				arg(args, 2) as Parameters<ExtensionContext["ui"]["setWidget"]>[2],
+				optionalArg(args, 2) as Parameters<ExtensionContext["ui"]["setWidget"]>[2],
 			);
 			return null;
 		}
@@ -468,22 +486,22 @@ export async function runSidecarAction(
 			return null;
 		case "ctx.newSession":
 			return commandContext(context, name).newSession(
-				arg(args, 0) as Parameters<ExtensionCommandContext["newSession"]>[0],
+				optionalArg(args, 0) as Parameters<ExtensionCommandContext["newSession"]>[0],
 			);
 		case "ctx.fork":
 			return commandContext(context, name).fork(
 				String(arg(args, 0)),
-				arg(args, 1) as Parameters<ExtensionCommandContext["fork"]>[1],
+				optionalArg(args, 1) as Parameters<ExtensionCommandContext["fork"]>[1],
 			);
 		case "ctx.navigateTree":
 			return commandContext(context, name).navigateTree(
 				String(arg(args, 0)),
-				arg(args, 1) as Parameters<ExtensionCommandContext["navigateTree"]>[1],
+				optionalArg(args, 1) as Parameters<ExtensionCommandContext["navigateTree"]>[1],
 			);
 		case "ctx.switchSession":
 			return commandContext(context, name).switchSession(
 				String(arg(args, 0)),
-				arg(args, 1) as Parameters<ExtensionCommandContext["switchSession"]>[1],
+				optionalArg(args, 1) as Parameters<ExtensionCommandContext["switchSession"]>[1],
 			);
 		case "ctx.reload":
 			await commandContext(context, name).reload();
@@ -492,7 +510,7 @@ export async function runSidecarAction(
 			return context.modelRegistry.complete(
 				arg(args, 0) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[0],
 				arg(args, 1) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[1],
-				arg(args, 2) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[2],
+				optionalArg(args, 2) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[2],
 			);
 		case "modelRegistry.getApiKeyAndHeaders":
 			return context.modelRegistry.getApiKeyAndHeaders(
@@ -1162,7 +1180,12 @@ class ExtensionBinding {
 			ctx,
 		);
 		if (!isRecord(result)) return undefined;
-		if (result.event !== undefined) applyEventPatch(event, result.event);
+		if (result.event !== undefined) {
+			applyEventPatch(event, result.event);
+			if (sidecarDebug) {
+				debugLog(`event patch: ${eventName} sent ${jsonKey(result.event).length} chars, now ${jsonKey(event).length} chars`);
+			}
+		}
 		const value = result.value;
 		return value === null ? undefined : value;
 	}

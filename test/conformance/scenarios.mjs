@@ -44,7 +44,9 @@ export const scenarios = [
 		turns: [
 			{ toolCalls: [{ id: "t1", name: "write", arguments: { path: "out/new.txt", content: "created\nby write\n" } }] },
 			{ toolCalls: [{ id: "t2", name: "edit", arguments: { path: "notes.txt", edits: [{ oldText: "beta", newText: "BETA" }] } }] },
-			{ toolCalls: [{ id: "t3", name: "bash", arguments: { command: "echo out; echo err 1>&2; cat notes.txt" } }] },
+			// stdout and stderr are separate pipes: the order a reader sees writes on the two is a race, in Node as
+			// natively. The pause keeps the merged output in one order.
+			{ toolCalls: [{ id: "t3", name: "bash", arguments: { command: "echo out; cat notes.txt; sleep 0.3; echo err 1>&2" } }] },
 			{ toolCalls: [{ id: "t4", name: "ls", arguments: { path: "." } }] },
 			{ toolCalls: [{ id: "t5", name: "grep", arguments: { pattern: "TODO", path: "src" } }] },
 			{ toolCalls: [{ id: "t6", name: "find", arguments: { pattern: "*.ts", path: "src" } }] },
