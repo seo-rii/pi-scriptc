@@ -1,0 +1,102 @@
+# pi-scriptc
+
+[Pi](https://github.com/earendil-works/pi) 코딩 에이전트의 **원본 TypeScript**를 [scriptc](https://www.npmjs.com/package/scriptc) 0.5.2로
+네이티브 실행 파일로 컴파일하는 연구용 harness다. Pi 소스를 다시 쓰지 않고, 고정한 upstream 위에 작은 patch와 overlay만
+얹는다. 같은 소스에서 Node 번들도 만들어 두 실행 결과를 항상 비교한다.
+
+> 상태: 진행 중. 아래 "현재 상태"를 본다.
+
+## 범위
+
+포함(headless worker):
+
+- print(`-p`), json(`--mode json`), rpc(`--mode rpc`) 모드
+- OpenAI 호환 chat completions provider 하나 (`models.json`으로 지정)
+- 내장 도구 `read`, `write`, `edit`, `ls`, `grep`, `find`, `bash`
+- 세션 저장과 `--continue`
+- 확장(플러그인): 정적(컴파일 포함) + 동적(Node sidecar) — [docs/plugins.md](docs/plugins.md)
+
+포함하지 않음: interactive TUI, `--resume` 선택기, `--export`, `--fork`, 다른 provider API(Anthropic, Bedrock,
+Responses API 등), 이미지 처리, OAuth 로그인. 요청하면 명시적으로 거부하거나 오류를 낸다.
+
+## 확장 지원 수준
+
+| 수준 | 내용 | native | 방법 |
+| --- | --- | --- | --- |
+| E0 | 확장 없음 | 예 | |
+| E1 | 빌드에 넣은 정적 확장: 도구, event handler | 예 | `extensions/static.json` → 실행 파일에 컴파일, `--static-extensions` |
+| E2 | 정적 확장의 command, UI dialog(rpc) | 예 | 같음 |
+| E3 | 실행 시 지정하는 동적 확장 (`-e path.ts`, settings, package) | 예, **Node 필요** | Pi 원본 loader + Node sidecar(실제 jiti)가 모듈만 import |
+
+E3에서도 handler 순서, 차단, 결과 수정은 native 쪽 Pi 원본 runner가 결정한다. sidecar는 확장 코드를 실행하는 곳일 뿐이다.
+
+## 빌드
+
+필요한 것: git, Node 22 이상(비교군·테스트), 그리고 `toolchain`이 설치하는 Node 24 + scriptc 0.5.2.
+
+```bash
+git clone --recurse-submodules <this repo> pi-scriptc
+```
+
+```bash
+cd pi-scriptc && npm ci --prefix upstream/pi && npm ci --prefix toolchain
+```
+
+```bash
+node scripts/stage.mjs
+```
+
+```bash
+npm run -s typecheck
+```
+
+```bash
+node scripts/build-worker.mjs
+```
+
+결과: `out/node/pi-worker.mjs`(Node 번들), `out/native/pi-native`(native), `out/native/pi-ext-host.mjs`(동적 확장 host).
+native 빌드는 10–15분, 메모리 약 4 GB를 쓴다. `--node-only`, `--native-only`로 나눠 빌드할 수 있다.
+
+## 실행
+
+```bash
+out/native/pi-native -p "README를 요약해" --provider fixture --model fixture-model --static-extensions word-count --run-manifest run.json
+```
+
+- `--static-extensions all|none|a,b` : 컴파일해 넣은 정적 확장 중 켤 것 (기본 `none`)
+- `--run-manifest <file>` : 빌드·런타임·확장 정보를 JSON으로 기록. API 키 인자는 `<redacted>`로 남고, 세션 내용은 쓰지 않는다.
+- 동적 확장(`-e`)은 `PI_SCRIPTC_EXT_HOST`(기본: 실행 파일 옆 `pi-ext-host.mjs`)와 `PI_SCRIPTC_NODE`(기본: `node`)를 쓴다.
+
+## 검증
+
+```bash
+node --test test/ext-host.test.mjs
+```
+
+```bash
+node --test test/conformance.test.mjs
+```
+
+```bash
+node scripts/run-probes.mjs
+```
+
+conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Node 번들과 native에 돌리고, 출력 이벤트·요청 본문·세션 파일을
+정규화해 비교한다. 결과는 `out/conformance/report.json`. probe C01–C12는 [docs/probes.md](docs/probes.md).
+
+## 현재 상태
+
+- Node 번들: conformance 18/18, 확장 host 테스트 5/5, ignore-lite 차이 테스트 11/11 통과.
+- native 빌드: 남은 컴파일 오류를 모두 고치고 전체 빌드를 확인하는 중이다. native conformance 결과는 아직 없다.
+- Windows: CI에 넣었지만 아직 한 번도 통과하지 않았다(결과만 보고, gate 아님).
+
+## 문서
+
+- [docs/architecture.md](docs/architecture.md) — stage, patch/overlay, native profile 경계와 치환
+- [docs/plugins.md](docs/plugins.md) — 정적·동적 확장과 sidecar 프로토콜
+- [docs/probes.md](docs/probes.md) — 최소 probe 세트와 발견한 차이
+- [docs/scriptc-findings.md](docs/scriptc-findings.md) — scriptc 0.5.2에서 만난 잘못된 컴파일, 미지원 기능, 런타임 차이
+
+## 라이선스
+
+Pi 소스와 그에 대한 patch·overlay(`upstream/pi`, `patches/pi`, `overlays/pi`)는 Pi의 MIT 라이선스(`upstream/pi/LICENSE`)를 따른다.

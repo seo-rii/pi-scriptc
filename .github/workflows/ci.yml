@@ -58,6 +58,9 @@ jobs:
       - name: Dynamic extension host tests
         run: node --test test/ext-host.test.mjs
 
+      - name: ignore-lite adapter (differential against the npm package; native vs Node)
+        run: node --test test/ignore-lite.test.mjs
+
       - name: Build worker (Node bundle, extension host, native binary)
         run: |
           export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
