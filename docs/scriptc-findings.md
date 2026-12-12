@@ -117,5 +117,30 @@ scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체
 
 ## 6. Node islands
 
+### 6.1 island 정책은 이 버전에서 "보고만" 한다
+
+`scriptc build --help`에 따르면 `--node-islands`, `--node-island`는 0.5.2에서 report-only다. coverage는 build가 고를
+island를 보고하지만 build 자체는 예전처럼 컴파일한다. 그 결과 npm 패키지는 두 가지로 갈린다.
+
+- **object-model island** (sloppy mode `this` 등): build가 Node를 부르는 코드로 남기고, libnode pack이 없으면
+  `SC8005 this program calls into Node.js`로 실패한다. 이 오류의 hint는 원인 패키지를 **이름으로 알려주지 않을 수 있다**.
+  `scriptc coverage <entry> --coverage reached`의 "Node islands" 절이 원인을 보여준다(전체 worker에서도 메모리 안에 끝남).
+- **gap island** (scriptc가 컴파일해야 하지만 아직 못 하는 패키지): build는 성공하고, 지원하지 않는 문장은
+  **실행될 때 던지는 fence**로 컴파일된다(coverage의 "deferred to runtime"). 빌드 성공만으로는 알 수 없고, 그 경로를
+  실행해야 드러난다. module 초기화 중에 실행되는 fence라면 프로그램이 시작하자마자 죽는다.
+
+Pi worker에서 관찰한 것(coverage, reached 모드):
+
+| 패키지 | 종류 | 첫 이유 | Pi에서 실행되는가 | 대응 |
+| --- | --- | --- | --- | --- |
+| `retry`, `signal-exit` (proper-lockfile 의존) | object-model | sloppy-mode `this` | 예 (`lockSync`/`lock`) | proper-lockfile adapter |
+| `proper-lockfile` | gap | `fs`를 값으로 전달 (lock, unlock, check) | 예: `lockSync`도 `lock`을 거침 | adapter |
+| `hosted-git-info` (+ `lru-cache`) | gap | record에 동적 key로 쓰기 (`addHost`) | **module 초기화에서** | adapter |
+| `cross-spawn` (+ `which`, `isexe`) | gap | 비-literal spawnSync 옵션, `process.chdir` 값 | Windows에서만 | adapter |
+| `diff` | gap | `formatPatch`의 필드 복합 대입 | 길이 0 hunk일 때 | 조사 중 |
+| `yaml` | gap | `delete this.directives` | `setSchema(null)`일 때 | 조사 중 |
+| `minimatch` | gap | 계산식을 extends하는 class (`defaults`) | `minimatch.defaults` 호출 시 | 조사 중 |
+| `ignore` | gap → 해결 | REPLACERS tuple 등 | 예 | ignore-lite adapter |
+
 native profile은 island를 하나도 쓰지 않는다. island가 필요한 코드는 위 표대로 profile에서 빼거나 대체했다.
 island 경계 자체의 동작(callback, Promise, Buffer, identity)은 probe C12에서 다룬다([probes.md](probes.md)).
