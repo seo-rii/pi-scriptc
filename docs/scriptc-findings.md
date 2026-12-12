@@ -37,12 +37,28 @@ Pi의 `Extension` interface 하나가 native 빌드 안에서 두 가지 layout�
 - 대응: patch 0017에서 `ToolRenderers`와 `ToolInfo`를 `Pick` 대신 필드를 직접 적은 타입으로 바꿈. 이후 해당 오류 31개가
   모두 사라졌다. 타입 검사(tsc) 결과는 그대로다.
 
+### 1.4 EventEmitter 이벤트 시그니처는 프로그램 전체에서 이름당 하나
+
+scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체에서 요구한다. 서로 다른 EventEmitter 하위 클래스라도
+`"data"`를 쓰면 모두 같은 인자 타입이어야 한다. **도달하지 않는 코드도 센다**: barrel로 import만 되고 한 번도 만들어지지
+않는 tui의 `StdinBuffer`(`"data"`에 string)가 컴파일러 자체 undici shim(`"data"`에 `Uint8Array`)과 충돌했다. 오류(SC2020
+"the event 'data' with conflicting argument types")는 shim 쪽에만 보고되고 원인 클래스를 가리키지 않는다.
+
+- 재현: `test/scriptc-repros/event-name-signature-program-wide.ts`
+- 대응: patch 0020. 대화형 터미널(`StdinBuffer`, `ProcessTerminal`)을 profile 치환으로 뺐다([architecture.md](architecture.md)).
+- 참고: child stdout, `process.stdin`, `Readable` 타입 값의 listener(string, `Uint8Array`)는 충돌하지 않았다.
+
 ## 2. 관찰 가능한 런타임 차이 (문서화한 divergence)
 
 | ID | 내용 | 영향 | 처리 |
 | --- | --- | --- | --- |
 | D1 | native `fetch` 오류에 `cause`가 없다. 스트림이 끊기면 Node는 `other side closed (UND_ERR_SOCKET)`, native는 `fetch failed`만 보고 | provider 오류 메시지 문구 | 허용 차이로 기록 (`experiments/probes/fetch-error-cause.ts`) |
 | D2 | `JSON.stringify` 키 순서: native는 선언된 멤버를 먼저 쓴다 | JSON 바이트열(의미는 같음) | conformance는 키를 정렬해 비교. 바이트 단위 동일성은 주장하지 않음 |
+| D3 | `spawnSync` 옵션 값이 `undefined`(`cwd: undefined`, 없는 선택 필드에서 읽은 `o.cwd`, `timeout`)면 native는 `TypeError: undefined is not representable ...`을 던진다. Node는 "없음"으로 취급 | 해당 호출 실패 | patch 0019의 `spawnProcessSync`는 호출자가 실제로 쓰는 `encoding`, `env`, `stdio`만 받고 `env`가 없으면 `process.env`를 넘긴다. 재현 `test/scriptc-repros/spawnsync-undefined-option.ts` |
+| D4 | 없는 명령의 `spawnSync`(ENOENT): Node는 `stdout`/`stderr`가 `null`, native는 `""` (`status`, `error.code`는 같음) | `null` 검사를 하는 호출자 | 기록만 함 |
+| D5 | `{ ...base, ...over } as U`(판별자 없는 record union)로 만든 값에서 다른 arm의 필드가 JSON에는 남지만 `"z" in v`는 native에서 `false` | `in` 검사 | 기록만 함. staged 소스에서 compat 객체에 `in`을 쓰는 곳은 찾지 못함(grep). 재현 `test/scriptc-repros/spread-union-in-operator.ts` |
+| D6 | `JSON.parse(text) as T`가 native에서는 **검사하는 변환**이다(모양이 다르면 실패) | 세션 파일의 오래된 줄 등 | probe C05, [probes.md](probes.md). 재현 `test/scriptc-repros/json-parse-as-checked-cast.ts` |
+| D7 | spawn 실패 시 `close` 이벤트 시점, `process.argv`/`import.meta.url` 모양, `WebAssembly.Memory.grow` 없음 | 해당 API를 쓰는 코드 | probe C09, C10, C11b, [probes.md](probes.md) |
 
 ## 3. 지원하지 않는 언어·런타임 기능 (빌드 거부)
 
@@ -65,6 +81,17 @@ Pi의 `Extension` interface 하나가 native 빌드 안에서 두 가지 layout�
 | `data` listener 인자가 `string \| Buffer` union | SC1090 (`Uint8Array` 또는 `string` 하나만) | 같은 곳 | `Uint8Array` listener + `StringDecoder` |
 | child stdio를 `net.Socket`으로 cast해 `ref`/`unref` | SC2003 (`Readable` → `Socket \| undefined`) | 확장 sidecar 연결 | child의 `ref`/`unref`만 사용, worker가 끝날 때 host를 명시적으로 종료 |
 | generic helper가 반환한 `readonly T[] \| undefined`를 `Array.isArray`로 좁혀 capture | SC1090 (runtime-optional capture) | sidecar ctx snapshot | helper 안에서 배열을 만들고 `!== undefined`로 좁힘 |
+| key를 바꾸는 mapped type으로 만든 generic 값의 rest binding (`const { open, ...rest } = options`) | SC1031, SC2008 | schema `obj`, `openObject` | patch 0018: destructuring에 generic이 아닌 타입을 붙임 |
+| `Record<string, V>`를 특정 record 타입으로 cast (`as unknown as T`도 꿰뚫어 봄) | SC2002 | compat schema 병합 | patch 0018: Record를 그대로 반환하고 런타임 모양이 없는 타입에서만 cast |
+| 서로 다른 literal record의 union에 `Object.entries`, `Record` 두 개의 spread | SC2020, SC1090 | 같은 곳 | patch 0018: 넓힌 타입으로 반복, 제자리 쓰기 |
+| class의 generic private method가 `<unknown>`으로 추가 인스턴스화됨 | SC1090 | schema compiler `dynamicLookup` | patch 0018: module 수준 generic 함수로 옮김 (작은 재현에서는 안 나옴) |
+| 해결되지 않은 generic 매개변수의 선택적 함수 멤버 호출 (`options.transformHeaders(...)`) | SC1090 | `models.ts` `applyAuth` | patch 0018: 타입을 명시한 local로 복사해 호출 |
+| 멤버 읽기 두 번째에 `Array.isArray` 좁히기가 적용되지 않음 (전체 프로그램에서만) | SC1090 | `streaming-json.ts` | patch 0018: local로 좁힘 |
+| `on`에 `() => void`가 넘어가는 프로그램에서 가변 인자 라이브러리 함수를 `() => void`로 저장 | SC1090 | proper-lockfile release | patch 0019: `() => release()`로 감쌈 |
+| `T = void`인 generic record를 destructuring | SC2001 | auth storage `withLock` | patch 0019: 멤버로 읽음 |
+| 하나의 record 값을 판별자 없는 record union으로 변환 (`as U`도 불가) | SC2003 | provider compat 병합, MCP 서버 설정 | patch 0019: spread literal로 만들거나 판별 arm별로 cast |
+| `spawnSync` 옵션 모양 (옵션은 inline literal, `env`는 `undefined`가 아닌 record, `stdio`는 literal·literal union·3-tuple) | SC1090 등 | `utils/child-process.ts` | patch 0019: 호출자가 쓰는 필드만 받는 `SpawnProcessSyncOptions` |
+| npm `ignore`@7.0.8 (replacer tuple 배열, union의 문자열 변환, `matcher.test` 호출) | SC8005 (gap island) | skills, package manager | `ignore-lite` adapter (차이 테스트 포함) |
 
 ## 4. 런타임 표현 오류
 
@@ -81,6 +108,12 @@ Pi의 `Extension` interface 하나가 native 빌드 안에서 두 가지 layout�
 - `scriptc coverage`를 `openai` SDK 전체에 돌리면 메모리가 부족해 끝나지 않았다. SDK 대신 필요한 표면만 구현한
   adapter를 쓰는 이유다.
 - 진단 문자열 일부(`partialRecordAssertion:cyclic`)는 문서에 없고 컴파일러 바이너리 안에서 찾아 의미를 확인했다.
+- SC8005(island 필요)는 다른 컴파일 오류가 모두 사라진 **뒤 단계**에서만 보고된다. 오류 수가 0에 가까워져도 island가
+  숨어 있을 수 있다.
+- 진단에 찍히는 타입 문자열은 4096자에서 잘린다. 큰 record 타입의 expected/got 차이는 전체 로그에서 두 문자열의 첫 차이
+  위치를 직접 비교해 찾았다.
+- 전체 프로그램에서만 나오고 같은 패턴의 작은 재현에서는 안 나오는 오류가 여럿 있었다(1.3, `dynamicLookup`,
+  `streaming-json`). 타입을 처음 만나는 경로에 따라 결과가 달라지는 것으로 보인다.
 
 ## 6. Node islands
 
