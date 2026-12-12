@@ -1,0 +1,53 @@
+diff -ruN a/packages/coding-agent/src/core/tools/find.ts b/packages/coding-agent/src/core/tools/find.ts
+--- a/packages/coding-agent/src/core/tools/find.ts	2026-12-12 18:03:25.088995786 +0000
++++ b/packages/coding-agent/src/core/tools/find.ts	2026-12-12 18:03:25.103592116 +0000
+@@ -1,4 +1,3 @@
+-import { createInterface } from "node:readline";
+ import { spawn } from "child_process";
+ import { Minimatch } from "minimatch";
+ import path from "path";
+@@ -9,6 +8,7 @@
+ import { findRenderers } from "./renderers/find.ts";
+ import { type TypeBoxAgentTool, wrapToolDefinition } from "./tool-definition-wrapper.ts";
+ import { DEFAULT_MAX_BYTES, formatSize, type TruncationResult, truncateHead } from "./truncate.ts";
++import { createLineReader } from "../../pi-scriptc/line-reader.ts";
+ 
+ /** Relativize a find result against the search root and normalize it to posix separators. */
+ export function relativizeFindResultPath(
+@@ -252,7 +252,8 @@
+ 						// child to stop yet. Do not start fd.
+ 						if (signal?.aborted) return;
+ 						const child = spawn(fdPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+-						const rl = createInterface({ input: child.stdout });
++						// pi-scriptc: readline over a child stream has no native lowering; same line events (patch 0011).
++						const rl = createLineReader(child.stdout);
+ 						let stderr = "";
+ 						// Results within the limit, stored only up to the first one past the byte cap:
+ 						// truncateHead drops the rest anyway, so they are counted but not kept.
+diff -ruN a/packages/coding-agent/src/core/tools/grep.ts b/packages/coding-agent/src/core/tools/grep.ts
+--- a/packages/coding-agent/src/core/tools/grep.ts	2026-12-12 18:03:25.064298423 +0000
++++ b/packages/coding-agent/src/core/tools/grep.ts	2026-12-12 18:03:25.080571043 +0000
+@@ -1,5 +1,4 @@
+ import { stat as fsStat } from "node:fs/promises";
+-import { createInterface } from "node:readline";
+ import { spawn } from "child_process";
+ import path from "path";
+ import { type Static, Type } from "typebox";
+@@ -16,6 +15,7 @@
+ 	truncateHead,
+ 	truncateLine,
+ } from "./truncate.ts";
++import { createLineReader } from "../../pi-scriptc/line-reader.ts";
+ 
+ const grepSchema = Type.Object({
+ 	pattern: Type.String({ description: "Search pattern (regex or literal string)" }),
+@@ -176,7 +176,8 @@
+ 							cwd: isDirectory ? searchPath : undefined,
+ 							stdio: ["ignore", "pipe", "pipe"],
+ 						});
+-						const rl = createInterface({ input: child.stdout });
++						// pi-scriptc: readline over a child stream has no native lowering; same line events (patch 0011).
++						const rl = createLineReader(child.stdout);
+ 						let stderr = "";
+ 						let matchCount = 0;
+ 						let matchLimitReached = false;

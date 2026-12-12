@@ -1,0 +1,152 @@
+diff -ruN a/packages/coding-agent/src/core/tools/bash.ts b/packages/coding-agent/src/core/tools/bash.ts
+--- a/packages/coding-agent/src/core/tools/bash.ts	2026-12-12 17:11:39.118749363 +0000
++++ b/packages/coding-agent/src/core/tools/bash.ts	2026-12-12 17:11:39.158863445 +0000
+@@ -492,12 +492,19 @@
+ 	return createShellToolDefinition(cwd, bashToolConfig, options);
+ }
+ 
++type ToolWithPromptHints = TypeBoxAgentTool<typeof bashSchema> & {
++	promptSnippet?: string;
++	promptGuidelines?: string[];
++};
++
+ export function createBashTool(cwd: string, options?: BashToolOptions): TypeBoxAgentTool<typeof bashSchema> {
+ 	const definition = createBashToolDefinition(cwd, options);
+-	const tool = wrapToolDefinition(definition);
+-	Object.assign(tool, {
++	// Built as one literal instead of Object.assign onto the wrapped tool (no native lowering). A native build keeps
++	// only the declared AgentTool members; nothing in Pi reads these two from the AgentTool.
++	const tool: ToolWithPromptHints = {
++		...wrapToolDefinition(definition),
+ 		promptSnippet: definition.promptSnippet,
+ 		promptGuidelines: definition.promptGuidelines,
+-	});
++	};
+ 	return tool;
+ }
+diff -ruN a/packages/coding-agent/src/core/tools/ls.ts b/packages/coding-agent/src/core/tools/ls.ts
+--- a/packages/coding-agent/src/core/tools/ls.ts	2026-12-12 17:11:39.133892944 +0000
++++ b/packages/coding-agent/src/core/tools/ls.ts	2026-12-12 17:16:36.782034673 +0000
+@@ -40,9 +40,13 @@
+ }
+ 
+ const defaultLsOperations: LsOperations = {
++	// Wrapped: a native build cannot take a library function (fs/promises) as a value.
+ 	exists: pathExists,
+-	stat: fsStat,
+-	readdir: fsReaddir,
++	stat: async (absolutePath) => {
++		const stats = await fsStat(absolutePath);
++		return { isDirectory: () => stats.isDirectory() };
++	},
++	readdir: (absolutePath) => fsReaddir(absolutePath),
+ };
+ 
+ export interface LsToolOptions {
+diff -ruN a/packages/coding-agent/src/core/tools/powershell.ts b/packages/coding-agent/src/core/tools/powershell.ts
+--- a/packages/coding-agent/src/core/tools/powershell.ts	2026-12-12 17:11:39.126296558 +0000
++++ b/packages/coding-agent/src/core/tools/powershell.ts	2026-12-12 17:11:39.159033345 +0000
+@@ -78,10 +78,12 @@
+ 
+ export function createPowerShellTool(cwd: string, options?: PowerShellToolOptions): ReturnType<typeof createBashTool> {
+ 	const definition = createPowerShellToolDefinition(cwd, options);
+-	const tool = wrapToolDefinition(definition);
+-	Object.assign(tool, {
++	// Built as one literal instead of Object.assign onto the wrapped tool (no native lowering). A native build keeps
++	// only the declared AgentTool members; nothing in Pi reads these two from the AgentTool.
++	const tool: ReturnType<typeof createBashTool> & { promptSnippet?: string; promptGuidelines?: string[] } = {
++		...wrapToolDefinition(definition),
+ 		promptSnippet: definition.promptSnippet,
+ 		promptGuidelines: definition.promptGuidelines,
+-	});
++	};
+ 	return tool;
+ }
+diff -ruN a/packages/coding-agent/src/core/tools/tool-definition-wrapper.ts b/packages/coding-agent/src/core/tools/tool-definition-wrapper.ts
+--- a/packages/coding-agent/src/core/tools/tool-definition-wrapper.ts	2026-12-12 18:19:19.290725570 +0000
++++ b/packages/coding-agent/src/core/tools/tool-definition-wrapper.ts	2026-12-12 18:19:19.314615781 +0000
+@@ -37,14 +37,19 @@
+ 		constrainedSampling: definition.constrainedSampling,
+ 		prepareArguments: definition.prepareArguments,
+ 		executionMode: definition.executionMode,
+-		execute: (toolCallId, params, signal, onUpdate, ctx?: ExtensionToolContext) =>
+-			definition.execute(
+-				toolCallId,
+-				params,
+-				signal,
+-				onUpdate,
+-				ctx ?? (ctxFactory?.(toolCallId, signal) as ExtensionToolContext),
+-			),
++		execute: (toolCallId, params, signal, onUpdate, ctx?: ExtensionToolContext) => {
++			// pi-scriptc: without a context factory the context is undefined, as before. It is passed through a
++			// signature that admits it instead of asserting undefined to ExtensionToolContext, which a native build
++			// refuses at run time. The built-in tools declare the parameter optional.
++			const run = definition.execute as (
++				toolCallId: string,
++				params: unknown,
++				signal: AbortSignal | undefined,
++				onUpdate: AgentToolUpdateCallback<TDetails> | undefined,
++				ctx: ExtensionToolContext | undefined,
++			) => Promise<AgentToolResult<TDetails>>;
++			return run(toolCallId, params, signal, onUpdate, ctx ?? ctxFactory?.(toolCallId, signal));
++		},
+ 	};
+ }
+ 
+diff -ruN a/packages/coding-agent/src/modes/interactive/theme/theme.ts b/packages/coding-agent/src/modes/interactive/theme/theme.ts
+--- a/packages/coding-agent/src/modes/interactive/theme/theme.ts	2026-12-12 17:11:39.141522872 +0000
++++ b/packages/coding-agent/src/modes/interactive/theme/theme.ts	2026-12-12 18:14:07.622685873 +0000
+@@ -510,8 +510,10 @@
+ 	fgColors: Record<ThemeColor, string | number>;
+ 	bgColors: Record<ThemeBg, string | number>;
+ } {
+-	const fgColors = {} as Record<ThemeColor, string | number>;
+-	const bgColors = {} as Record<ThemeBg, string | number>;
++	// pi-scriptc: collected as Partial records and asserted once complete. scriptc cannot complete an empty literal
++	// asserted to the full record in place (partialRecordAssertion).
++	const fgColors: Partial<Record<ThemeColor, string | number>> = {};
++	const bgColors: Partial<Record<ThemeBg, string | number>> = {};
+ 	for (const [key, value] of Object.entries(colors)) {
+ 		if (THEME_TOKENS[key as ThemeToken].slot === "background") {
+ 			bgColors[key as ThemeBg] = value;
+@@ -519,7 +521,10 @@
+ 			fgColors[key as ThemeColor] = value;
+ 		}
+ 	}
+-	return { fgColors, bgColors };
++	return {
++		fgColors: fgColors as Record<ThemeColor, string | number>,
++		bgColors: bgColors as Record<ThemeBg, string | number>,
++	};
+ }
+ 
+ function createTheme(themeJson: ThemeJson, mode?: TerminalColorMode, sourcePath?: string): Theme {
+@@ -648,15 +653,11 @@
+ const THEME_KEY = Symbol.for("@earendil-works/pi-coding-agent:theme");
+ const THEME_KEY_OLD = Symbol.for("@mariozechner/pi-coding-agent:theme");
+ 
+-// Export theme as a getter that reads from globalThis
+-// This ensures all module instances (node, jiti) see the same theme
+-export const theme: Theme = new Proxy({} as Theme, {
+-	get(_target, prop) {
+-		const t = (globalThis as Record<symbol, Theme>)[THEME_KEY];
+-		if (!t) throw new Error("Theme not initialized. Call initTheme() first.");
+-		return (t as unknown as Record<string | symbol, unknown>)[prop];
+-	},
+-});
++// pi-scriptc: a live binding replaces the Proxy over the global theme (a native build cannot proxy a class
++// instance). setGlobalTheme keeps it in step with globalThis; module instances that share one bundle (the native
++// binary, the extension host's virtual modules) see the same value. Before initTheme() reads fail with a TypeError
++// instead of "Theme not initialized".
++export let theme: Theme;
+ 
+ /** The theme instance behind the `theme` proxy, whose own identity never changes. */
+ function getGlobalTheme(): Theme | undefined {
+@@ -666,6 +667,7 @@
+ function setGlobalTheme(t: Theme): void {
+ 	(globalThis as Record<symbol, Theme>)[THEME_KEY] = t;
+ 	(globalThis as Record<symbol, Theme>)[THEME_KEY_OLD] = t;
++	theme = t;
+ }
+ 
+ let currentThemeName: string | undefined;

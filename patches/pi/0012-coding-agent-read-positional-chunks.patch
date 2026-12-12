@@ -1,0 +1,25 @@
+diff -ruN a/packages/coding-agent/src/core/tools/read.ts b/packages/coding-agent/src/core/tools/read.ts
+--- a/packages/coding-agent/src/core/tools/read.ts	2026-12-12 18:23:08.262795319 +0000
++++ b/packages/coding-agent/src/core/tools/read.ts	2026-12-12 18:23:08.277605599 +0000
+@@ -83,9 +83,18 @@
+ 	try {
+ 		const stats = await handle.stat();
+ 		const end = stats.isFile() && stats.size > 0 ? stats.size - 1 : undefined;
+-		// No signal for the stream: one that aborts before the stream's iterator attaches makes the stream
+-		// emit an 'error' no listener handles, which crashes the process (#11956).
+-		yield* handle.createReadStream({ end, autoClose: false });
++		// pi-scriptc: positional reads in 64 KiB chunks (fs.ReadStream's default highWaterMark) up to the same end,
++		// instead of iterating handle.createReadStream(), which never yields in a native build
++		// (test/scriptc-repros/filehandle-readstream-hang.ts). Same bytes, same end-of-file rule.
++		const buffer = new Uint8Array(64 * 1024);
++		let position = 0;
++		while (end === undefined || position <= end) {
++			const length = end === undefined ? buffer.length : Math.min(buffer.length, end - position + 1);
++			const { bytesRead } = await handle.read(buffer, 0, length, position);
++			if (bytesRead === 0) break;
++			yield buffer.slice(0, bytesRead);
++			position += bytesRead;
++		}
+ 	} finally {
+ 		await handle.close();
+ 	}

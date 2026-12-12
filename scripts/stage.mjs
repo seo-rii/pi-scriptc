@@ -124,11 +124,19 @@ for (const pkg of fs.readdirSync(path.join(stage, "packages")).sort()) {
 	}
 }
 paths["pi-src/*"] = ["./.stage/pi/packages/*"];
+// Without the adapter (tsconfig.upstream-sdk.json) the renamed highlight.js imports reach the real library.
+paths["pi-scriptc-highlight/*"] = ["./upstream/pi/node_modules/highlight.js/lib/*"];
 // Adapters that stand in for an npm package (see docs/architecture.md). tsconfig.upstream-sdk.json leaves them out,
 // so the Node baseline can also run against the real package.
 const adapters = {
 	openai: ["./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"],
 	"openai/resources/chat/completions.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-chat-types.ts"],
+	chalk: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/chalk-lite.ts"],
+	"@silvia-odwyer/photon-node": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/photon-lite.ts"],
+	// patch 0009 imports highlight.js through "pi-scriptc-highlight/*".
+	"pi-scriptc-highlight/core.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],
+	"pi-scriptc-highlight/index.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],
+	"pi-scriptc-highlight/languages/*": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite-language.ts"],
 };
 const tsconfig = {
 	extends: "./upstream/pi/tsconfig.base.json",
@@ -151,7 +159,14 @@ const tsconfig = {
 };
 fs.writeFileSync(
 	path.join(root, "tsconfig.json"),
-	`${JSON.stringify({ ...tsconfig, compilerOptions: { ...tsconfig.compilerOptions, paths: { ...paths, ...adapters } } }, null, "\t")}\n`,
+	`${JSON.stringify(
+		{
+			...tsconfig,
+			compilerOptions: { ...tsconfig.compilerOptions, paths: { ...paths, ...adapters } },
+		},
+		null,
+		"\t",
+	)}\n`,
 );
 fs.writeFileSync(path.join(root, "tsconfig.upstream-sdk.json"), `${JSON.stringify(tsconfig, null, "\t")}\n`);
 

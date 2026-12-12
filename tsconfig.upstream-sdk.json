@@ -257,6 +257,9 @@
 			],
 			"pi-src/*": [
 				"./.stage/pi/packages/*"
+			],
+			"pi-scriptc-highlight/*": [
+				"./upstream/pi/node_modules/highlight.js/lib/*"
 			]
 		}
 	},
