@@ -50,11 +50,22 @@ jobs:
         run: npm ci --prefix toolchain
 
       # scriptc links Windows executables with zig (glibc Linux uses the runner's clang); see scriptc.dev, Platform Support.
+      # 0.14.1 fails to link scriptc 0.5.2's runtime (undefined stat64i32); 0.15.2 and 0.16.0 were checked by
+      # cross-building test/fixtures/ignore-lite-native.ts for x86_64-windows-gnu.
       - name: Install zig (scriptc's linker driver on Windows)
         if: runner.os == 'Windows'
         uses: mlugg/setup-zig@v2
         with:
-          version: 0.14.1
+          version: 0.15.2
+
+      # Pi's grep and find tools run ripgrep and fd; without them Pi would download them, and the
+      # conformance harness runs Pi offline (PI_OFFLINE=1), so both tools would fail.
+      - name: Install ripgrep and fd (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ripgrep fd-find
+      - name: Install ripgrep and fd (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ripgrep fd -y --no-progress
 
       - name: Stage Pi (patches + overlays)
         run: node scripts/stage.mjs

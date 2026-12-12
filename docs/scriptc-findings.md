@@ -85,6 +85,11 @@ extension과 sidecar extension 모두). `turn_end`/`agent_before_settle`의 `eve
 | `openai-completions.ts` `addCacheControlToLastTextPart(content: ReadonlyArray<{ type: string }>)` | 역할별 content 배열이 helper 인자로 변환되며 복사됐다. 그래서 `cache_control` 표시가 복사본에만 쓰였다. compat `cacheControlFormat: "anthropic"`에서 이미 배열인 user/assistant/tool content의 마지막 text part에 표시가 빠진 채 요청이 나갔다(문자열 content와 tool 정의는 정상) | patch 0025: 표시한 part로 바꾼 새 배열을 content에 넣는다. 요청 body는 Node와 같다. conformance `provider-cache-control`이 고정 |
 | `agent-session.ts` `getSystemPromptOptions: () => this._currentBaseSystemPromptOptions()` | `NormalizedBuildSystemPromptOptions`를 `BuildSystemPromptOptions`로 돌려주며 얕게 복사한다. Node에서는 extension이 반환값의 최상위 필드를 바꾸면(`appendSystemPrompt = ...`) 살아 있는 기본 옵션이 바뀐다. native static extension에서는 그 쓰기가 사라진다(중첩 배열/객체 수정은 공유됨) | 기록만 함. 반환값 수정은 문서화된 API가 아니다. dynamic extension은 두 런타임 모두 snapshot을 받으므로 원래 닿지 않는다 |
 
+patch 0024 뒤 다시 뽑은 목록에는 728곳 대신 707곳이 남았다. `streamAssistantResponse`의 경고가 사라졌다. 남은 경고 중
+`finishTurn`과 `turn_end` event 사이의 경로에 있는 것은 없다. 그런데 native 전체 빌드에서 두 곳의 메시지 identity가 여전히
+달랐다(sidecar trace에서 turn_end handler가 turn마다 두 번 실행). 즉 **경고 없는 identity 차이**가 적어도 하나 있다. 원인은
+찾지 못했다. 그래서 identity에 기대는 native 경로에는 내용 기반 fallback(0023, 0026)을 두었다.
+
 남은 위험: 경고 목록은 도달한 코드 기준이다. extension이 새 경로로 같은 패턴을 만들면 다시 생길 수 있다. 작은 재현에서는
 경고가 정확히 그 줄을 가리키므로, 의심되는 곳은 `zz-*.ts` 진입점으로 몇 초 안에 확인할 수 있다.
 

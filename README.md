@@ -32,7 +32,9 @@ E3에서도 handler 순서, 차단, 결과 수정은 native 쪽 Pi 원본 runner
 
 ## 빌드
 
-필요한 것: git, Node 22 이상(비교군·테스트), 그리고 `toolchain`이 설치하는 Node 24 + scriptc 0.5.2.
+필요한 것: git, Node 22 이상(비교군·테스트), 그리고 `toolchain`이 설치하는 Node 24 + scriptc 0.5.2. native 링크에는
+Linux(glibc)에서 clang, Windows에서 zig 0.15.2 이상이 필요하다(0.14.1은 scriptc 0.5.2 runtime 링크에 실패). Pi의
+`grep`/`find` 도구는 `rg`와 `fd`(`fdfind`)를 쓴다. conformance는 offline으로 돌리므로 미리 설치해야 한다.
 
 ```bash
 git clone --recurse-submodules <this repo> pi-scriptc
