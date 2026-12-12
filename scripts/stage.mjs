@@ -185,6 +185,13 @@ const substitutions = [
 		real: ".stage/pi/packages/ai/src/providers/all.ts",
 		native: ".stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts",
 	},
+	{
+		// patch 0020: StdinBuffer and ProcessTerminal, the interactive terminal. Not in the headless profile; StdinBuffer's
+		// string "data" event would conflict with the Uint8Array "data" events of streams (docs/scriptc-findings.md).
+		specifier: "pi-scriptc-tui-terminal",
+		real: ".stage/pi/packages/tui/src/terminal-exports.ts",
+		native: ".stage/pi/packages/tui/src/pi-scriptc/terminal-native.ts",
+	},
 ];
 for (const substitution of substitutions) paths[substitution.specifier] = [`./${substitution.real}`];
 // Adapters that stand in for an npm package (see docs/architecture.md). tsconfig.upstream-sdk.json leaves them out,

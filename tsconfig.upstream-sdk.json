@@ -275,6 +275,9 @@
 			],
 			"@earendil-works/pi-ai/providers/all": [
 				"./.stage/pi/packages/ai/src/providers/all.ts"
+			],
+			"pi-scriptc-tui-terminal": [
+				"./.stage/pi/packages/tui/src/terminal-exports.ts"
 			]
 		}
 	},

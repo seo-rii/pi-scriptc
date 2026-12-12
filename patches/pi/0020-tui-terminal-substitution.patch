@@ -1,0 +1,33 @@
+diff -u a/packages/tui/src/index.ts b/packages/tui/src/index.ts
+--- a/packages/tui/src/index.ts
++++ b/packages/tui/src/index.ts
+@@ -123,10 +123,17 @@
+ } from "./program-resume.ts";
+ // Program status reporting (OSC 7501)
+ export { formatProgramStatus, type ProgramStatus } from "./program-status.ts";
+-// Input buffering for batch splitting
+-export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
+-// Terminal interface and implementations
+-export { isAppleTerminalSession, ProcessTerminal, type Terminal } from "./terminal.ts";
++// Input buffering for batch splitting, and the terminal interface and implementations.
++// pi-scriptc: through "pi-scriptc-tui-terminal" (./terminal-exports.ts), so that a profile without the interactive
++// terminal can leave StdinBuffer and ProcessTerminal out (see scripts/stage.mjs, substitutions).
++export {
++	isAppleTerminalSession,
++	ProcessTerminal,
++	StdinBuffer,
++	type StdinBufferEventMap,
++	type StdinBufferOptions,
++	type Terminal,
++} from "pi-scriptc-tui-terminal";
+ // Terminal colors
+ export {
+ 	parseTerminalColorSchemeReport,
+diff -u a/packages/tui/src/terminal-exports.ts b/packages/tui/src/terminal-exports.ts
+--- /dev/null
++++ b/packages/tui/src/terminal-exports.ts
+@@ -0,0 +1,4 @@
++// pi-scriptc: what index.ts re-exports from stdin-buffer.ts and terminal.ts, in one module that a build profile
++// can substitute (scripts/stage.mjs, "pi-scriptc-tui-terminal").
++export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
++export { isAppleTerminalSession, ProcessTerminal, type Terminal } from "./terminal.ts";
