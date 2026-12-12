@@ -11,10 +11,12 @@ import { fileURLToPath } from "node:url";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const isWindows = process.platform === "win32";
+// PI_SCRIPTC_OUT: a build-worker.mjs --out directory other than out/ (parallel work trees).
+const outDir = process.env.PI_SCRIPTC_OUT ? path.resolve(process.env.PI_SCRIPTC_OUT) : path.join(root, "out");
 export const binaries = {
-	node: path.join(root, "out", "node", "pi-worker.mjs"),
-	native: path.join(root, "out", "native", isWindows ? "pi-native.exe" : "pi-native"),
-	extHost: path.join(root, "out", "native", "pi-ext-host.mjs"),
+	node: path.join(outDir, "node", "pi-worker.mjs"),
+	native: path.join(outDir, "native", isWindows ? "pi-native.exe" : "pi-native"),
+	extHost: path.join(outDir, "native", "pi-ext-host.mjs"),
 };
 
 export function sha256File(file) {

@@ -11,7 +11,9 @@ import { test } from "node:test";
 import { binaries, comparable, firstDifference, root, runScenario, sha256File } from "./conformance/harness.mjs";
 import { scenarios } from "./conformance/scenarios.mjs";
 
-const workRoot = path.join(root, "out", "conformance");
+const workRoot = process.env.PI_SCRIPTC_OUT
+	? path.join(path.resolve(process.env.PI_SCRIPTC_OUT), "conformance")
+	: path.join(root, "out", "conformance");
 const wantedRuntimes = (process.env.PI_SCRIPTC_RUNTIMES ?? "node,native").split(",");
 const wantedScenarios = process.env.PI_SCRIPTC_SCENARIOS?.split(",");
 const nativeAvailable = fs.existsSync(binaries.native);

@@ -1,0 +1,55 @@
+diff -u a/packages/ai/src/compat-surface.ts b/packages/ai/src/compat-surface.ts
+--- /dev/null
++++ b/packages/ai/src/compat-surface.ts
+@@ -0,0 +1,20 @@
++/**
++ * The part of compat.ts's export surface that re-exports other modules: per-API lazy stream wrappers, image
++ * generation, legacy aliases. Moved out of compat.ts by pi-scriptc so a build profile can leave it out.
++ */
++export * from "./api/anthropic-messages.lazy.ts";
++export * from "./api/azure-openai-responses.lazy.ts";
++export * from "./api/bedrock-converse-stream.lazy.ts";
++export * from "./api/google-generative-ai.lazy.ts";
++export * from "./api/google-interactions.lazy.ts";
++export * from "./api/google-vertex.lazy.ts";
++export * from "./api/mistral-conversations.lazy.ts";
++export * from "./api/openai-codex-responses.lazy.ts";
++export * from "./api/openai-completions.lazy.ts";
++export * from "./api/openai-responses.lazy.ts";
++export * from "./api/pi-messages.lazy.ts";
++export * from "./image-models.ts";
++export * from "./images.ts";
++export * from "./images-api-registry.ts";
++export * from "./legacy-api-aliases.ts";
++export * from "./providers/images/register-builtins.ts";
+diff -u a/packages/ai/src/compat.ts b/packages/ai/src/compat.ts
+--- a/packages/ai/src/compat.ts
++++ b/packages/ai/src/compat.ts
+@@ -10,24 +10,11 @@
+  * ModelManager migration.
+  */
+ 
+-export * from "./api/anthropic-messages.lazy.ts";
+-export * from "./api/azure-openai-responses.lazy.ts";
+-export * from "./api/bedrock-converse-stream.lazy.ts";
+-export * from "./api/google-generative-ai.lazy.ts";
+-export * from "./api/google-interactions.lazy.ts";
+-export * from "./api/google-vertex.lazy.ts";
+-export * from "./api/mistral-conversations.lazy.ts";
+-export * from "./api/openai-codex-responses.lazy.ts";
+-export * from "./api/openai-completions.lazy.ts";
+-export * from "./api/openai-responses.lazy.ts";
+-export * from "./api/pi-messages.lazy.ts";
+ export * from "./env-api-keys.ts";
+-export * from "./image-models.ts";
+-export * from "./images.ts";
+-export * from "./images-api-registry.ts";
+ export * from "./index.ts";
+-export * from "./legacy-api-aliases.ts";
+-export * from "./providers/images/register-builtins.ts";
++// pi-scriptc: the per-API lazy wrappers, image generation and legacy aliases are re-exported from
++// ./compat-surface.ts, through a specifier a build profile can map (the native profile compiles none of them in).
++export * from "pi-scriptc-compat-surface";
+ 
+ // pi-scriptc: the built-in API list lives in ./api/builtin-apis.ts, imported through a specifier a build profile can map
+ // (the native profile registers only the APIs it compiles in).

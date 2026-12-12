@@ -267,6 +267,12 @@
 			"pi-scriptc-builtin-apis": [
 				"./.stage/pi/packages/ai/src/api/builtin-apis.ts"
 			],
+			"pi-scriptc-compat-surface": [
+				"./.stage/pi/packages/ai/src/compat-surface.ts"
+			],
+			"@earendil-works/pi-ai/providers/openrouter": [
+				"./.stage/pi/packages/ai/src/providers/openrouter.ts"
+			],
 			"@earendil-works/pi-ai/providers/all": [
 				"./.stage/pi/packages/ai/src/providers/all.ts"
 			]

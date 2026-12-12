@@ -161,6 +161,18 @@ const substitutions = [
 		native: ".stage/pi/packages/ai/src/pi-scriptc/builtin-apis-native.ts",
 	},
 	{
+		// patch 0016: compat.ts's re-exports of other APIs, image generation and legacy aliases.
+		specifier: "pi-scriptc-compat-surface",
+		real: ".stage/pi/packages/ai/src/compat-surface.ts",
+		native: ".stage/pi/packages/ai/src/pi-scriptc/compat-surface-native.ts",
+	},
+	{
+		// OpenRouter catalog personalization, used only for the built-in OpenRouter provider (not in the profile).
+		specifier: "@earendil-works/pi-ai/providers/openrouter",
+		real: ".stage/pi/packages/ai/src/providers/openrouter.ts",
+		native: ".stage/pi/packages/ai/src/pi-scriptc/openrouter-native.ts",
+	},
+	{
 		// The built-in provider catalog. The profile has none: models come from models.json and extensions.
 		specifier: "@earendil-works/pi-ai/providers/all",
 		real: ".stage/pi/packages/ai/src/providers/all.ts",
