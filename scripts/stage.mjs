@@ -201,6 +201,7 @@ const adapters = {
 	"openai/resources/chat/completions.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-chat-types.ts"],
 	chalk: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/chalk-lite.ts"],
 	"@silvia-odwyer/photon-node": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/photon-lite.ts"],
+	ignore: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/ignore-lite.ts"],
 	// patch 0009 imports highlight.js through "pi-scriptc-highlight/*".
 	"pi-scriptc-highlight/core.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],
 	"pi-scriptc-highlight/index.js": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"],

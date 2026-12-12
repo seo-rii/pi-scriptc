@@ -53,6 +53,7 @@ native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). islan
 | `highlight.js` | `highlight-lite` (escape만, 강조 없음) | CJS island |
 | Photon(이미지) | `photon-lite` (호출 시 오류), `loadPhoton()`은 null | WASM/CJS. 이미지 처리는 profile 밖 |
 | `readline` | `line-reader.ts` | child process stdout에 대한 `createInterface` 미지원 |
+| `ignore` (gitignore 규칙) | `ignore-lite` (ignore@7.0.8의 TS 이식, 쓰는 API만) | npm 패키지가 gap island(SC8005). Node에서 실제 패키지와, native에서 Node와 출력이 같은지 `test/ignore-lite.test.mjs`가 확인 |
 | 확장 import(jiti) | Node sidecar (`ext-sidecar.ts`) | jiti/Babel은 런타임 TS 컴파일러 |
 | 확장 모듈 해석 | `extension-resolution-sidecar.ts` (patch 0014) | `require.resolve`, 전체 패키지 가상 모듈 표 |
 | 등록된 API 구현 | `builtin-apis-native.ts` (patch 0015): `openai-completions` 하나 | 나머지 10개 API(Bedrock, Anthropic, Codex WebSocket 등)가 미지원 기능을 많이 씀 |

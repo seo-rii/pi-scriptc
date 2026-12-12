@@ -288,6 +288,9 @@
 			"@silvia-odwyer/photon-node": [
 				"./.stage/pi/packages/coding-agent/src/pi-scriptc/photon-lite.ts"
 			],
+			"ignore": [
+				"./.stage/pi/packages/coding-agent/src/pi-scriptc/ignore-lite.ts"
+			],
 			"pi-scriptc-highlight/core.js": [
 				"./.stage/pi/packages/coding-agent/src/pi-scriptc/highlight-lite.ts"
 			],
