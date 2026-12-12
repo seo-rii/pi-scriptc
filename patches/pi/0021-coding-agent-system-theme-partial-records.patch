@@ -1,0 +1,39 @@
+diff -u a/packages/coding-agent/src/modes/interactive/theme/system-theme.ts b/packages/coding-agent/src/modes/interactive/theme/system-theme.ts
+--- a/packages/coding-agent/src/modes/interactive/theme/system-theme.ts
++++ b/packages/coding-agent/src/modes/interactive/theme/system-theme.ts
+@@ -557,7 +557,8 @@
+ 			rule.on.map((surface) => solved.get(surface) ?? background),
+ 		);
+ 
+-	const result = {} as Record<ThemeToken, string | number>;
++	// pi-scriptc: collected as Partial and asserted once complete; scriptc cannot complete `{} as Record<...>` in place.
++	const result: Partial<Record<ThemeToken, string | number>> = {};
+ 	for (const token of Object.keys(TOKEN_FAMILIES) as ThemeToken[]) {
+ 		const color = solved.get(token);
+ 		result[token] = color ? hexOf(color) : "";
+@@ -583,7 +584,7 @@
+ 		// Body text keeps at least 4.5:1 on the surfaces it is drawn on, even on relaxed mid-gray backgrounds.
+ 		if (text) result[token] = hexOf(withTextContrast(text, surfaces, lighter));
+ 	}
+-	return { colors: result, dim: [], appearance };
++	return { colors: result as Record<ThemeToken, string | number>, dim: [], appearance };
+ }
+ 
+ function okhslOf({ r, g, b }: RgbColor): OkhslChannels {
+@@ -640,7 +641,8 @@
+  * instead of bright black, which some themes make nearly invisible. Panels have no background.
+  */
+ function indexedColors(saturation: number, appearance: ThemeAppearance | undefined): SystemThemeColors {
+-	const colors = {} as Record<ThemeToken, string | number>;
++	// pi-scriptc: collected as Partial and asserted once complete; scriptc cannot complete `{} as Record<...>` in place.
++	const colors: Partial<Record<ThemeToken, string | number>> = {};
+ 	const dim: ThemeColor[] = [];
+ 	for (const [token, familyName] of Object.entries(TOKEN_FAMILIES) as [ThemeToken, FamilyName][]) {
+ 		if (PANELS.includes(token as ThemeBg)) {
+@@ -651,5 +653,5 @@
+ 		colors[token] = !neutral && saturation > 0 ? (TOKEN_SLOTS[token] ?? FAMILIES[familyName].slot) : "";
+ 		if (neutral && !FOREGROUND_TOKENS.includes(token as ThemeColor)) dim.push(token as ThemeColor);
+ 	}
+-	return { colors, dim, appearance };
++	return { colors: colors as Record<ThemeToken, string | number>, dim, appearance };
+ }

@@ -110,6 +110,7 @@ scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체
 | --- | --- | --- |
 | `undefined is not representable in a Theme slot` | 초기화 전 theme 전역 | patch 0008 |
 | `undefined is not representable in the target union` | `tool-definition-wrapper.ts` ctx 인자 | patch 0008: 선택적 ctx 시그니처로 cast |
+| `expected object at $.~unsafe, got null` (시작 직후, `model-config.ts`의 `Type.Optional(ThinkingLevelMapSchema)`) | typebox `TUnsafe<T>`는 `'~unsafe': T`로 선언하지만 `Unsafe()`는 `null`을 저장한다. native는 선언된 field 타입을 런타임에 확인한다 | `patches/deps/declarations.json`: 설치된 typebox의 선언만 `T \| null`로 고친다(JS는 그대로). `scriptc types patch`의 selector 문법은 `~`가 든 멤버 이름을 표현하지 못해(`'TUnsafe.~unsafe' is not a selector`) 쓸 수 없었다 |
 
 ## 5. 진단과 도구 사용에서 알게 된 것
 
@@ -118,6 +119,8 @@ scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체
 - `--define`은 상수 치환만 하고 죽은 분기를 제거하지 않는다. 실행되지 않는 분기도 컴파일 가능해야 한다.
 - `scriptc coverage`를 `openai` SDK 전체에 돌리면 메모리가 부족해 끝나지 않았다. SDK 대신 필요한 표면만 구현한
   adapter를 쓰는 이유다.
+- `scriptc types patch <pkg> <selector> <type>`의 selector는 `Name.member` 꼴만 받는다. `TUnsafe.~unsafe`,
+  `TUnsafe['~unsafe']`, `TUnsafe["~unsafe"]`는 모두 거부되었다. 그런 멤버는 선언 파일을 직접 고쳐야 한다(4절).
 - 진단 문자열 일부(`partialRecordAssertion:cyclic`)는 문서에 없고 컴파일러 바이너리 안에서 찾아 의미를 확인했다.
 - SC8005(island 필요)는 다른 컴파일 오류가 모두 사라진 **뒤 단계**에서만 보고된다. 오류 수가 0에 가까워져도 island가
   숨어 있을 수 있다.

@@ -36,10 +36,13 @@ Pi의 최소 Node(22.19)와 scriptc 개발 도구가 요구하는 Node(24)를 �
 1. `upstream/pi/packages/*`의 `src`, `examples`, `docs`, `package.json`을 `.stage/pi.next`로 복사한다.
    Pi가 생성 파일로 두는 모델 데이터(`packages/ai/src/providers/data`, upstream git에 없음, 네트워크에서 받아 생성)는
    `vendor/pi-model-data`의 고정 사본으로 바꾼다. 그래서 어느 checkout에서든 같은 카탈로그로 빌드된다.
+   설치된 의존성의 **선언 파일**(`.d.mts`)만 고치는 수정은 `patches/deps/declarations.json`에 둔다. 지금은 typebox
+   `TUnsafe`의 `'~unsafe'` 필드 하나다(JS는 바뀌지 않으므로 Node 기준선의 실행 코드는 같다). 원문도 수정문도 없으면
+   stage가 실패해서, 의존성이 바뀌었을 때 모르고 지나가지 않는다.
 2. `patches/pi/*.patch`를 이름 순서대로 `git apply`로 적용한다. 적용되지 않거나 건너뛴 hunk가 있으면 stage 전체가 실패한다.
 3. `overlays/pi/**`를 덮어쓴다(원본 파일을 통째로 바꾸는 것과 새 파일을 추가하는 것을 manifest에서 구분한다).
 4. `tsconfig.json`(native profile: adapter 경로 포함)과 `tsconfig.upstream-sdk.json`(adapter 없음: 원래 의존성)을 만든다.
-5. `.stage/stage-manifest.json`(upstream sha, patch·overlay 해시, 모델 데이터 manifest 해시)과 `src/generated/build-info.ts`를 쓴다.
+5. `.stage/stage-manifest.json`(upstream sha, patch·overlay 해시, 의존성 선언 수정, 모델 데이터 manifest 해시)과 `src/generated/build-info.ts`를 쓴다.
 
 ## native profile의 경계
 

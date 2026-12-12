@@ -102,6 +102,24 @@ try {
 } catch {}
 if (!rootModulesExists) linkDir(path.join(upstream, "node_modules"), rootModules);
 
+// Declaration-only fixes to installed dependencies (patches/deps/declarations.json). Idempotent: a file that already
+// holds the fixed text is left alone; one that holds neither text fails the stage, so an upgraded dependency is
+// noticed instead of silently unpatched.
+const depDeclarationPatches = JSON.parse(
+	fs.readFileSync(path.join(root, "patches", "deps", "declarations.json"), "utf8"),
+).patches;
+const depDeclarationRecords = [];
+for (const patch of depDeclarationPatches) {
+	const file = path.join(upstream, "node_modules", patch.package, patch.file);
+	const text = fs.readFileSync(file, "utf8");
+	if (!text.includes(patch.to)) {
+		if (!text.includes(patch.from)) throw new Error(`patches/deps: ${patch.package}/${patch.file} holds neither the original nor the fixed text`);
+		fs.writeFileSync(file, text.replace(patch.from, patch.to));
+	}
+	const version = JSON.parse(fs.readFileSync(path.join(upstream, "node_modules", patch.package, "package.json"), "utf8")).version;
+	depDeclarationRecords.push({ package: patch.package, version, file: patch.file });
+}
+
 const patches = fs.existsSync(patchesDir)
 	? fs
 			.readdirSync(patchesDir)
@@ -251,6 +269,7 @@ const upstreamSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: upstream, 
 const stageManifest = {
 	upstream: { repo: "https://github.com/earendil-works/pi", sha: upstreamSha },
 	patches: patches.map((p) => ({ file: `patches/pi/${p}`, sha256: sha256(path.join(patchesDir, p)) })),
+	dependencyDeclarationPatches: depDeclarationRecords,
 	modelData: {
 		dir: "vendor/pi-model-data",
 		generatedAt: modelDataManifest.generatedAt,

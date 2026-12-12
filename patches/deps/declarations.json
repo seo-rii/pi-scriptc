@@ -1,0 +1,12 @@
+{
+	"comment": "Declaration-only fixes to Pi's installed dependencies, applied by scripts/stage.mjs to upstream/pi/node_modules. They change no JavaScript, so the Node profile runs the same code; they correct declarations that disagree with what the package's JavaScript stores, which scriptc checks at run time natively. Use 'scriptc types patch' instead when its selector can name the member. See docs/scriptc-findings.md, section 4.",
+	"patches": [
+		{
+			"package": "typebox",
+			"file": "build/type/types/unsafe.d.mts",
+			"from": "    '~unsafe': Type;\n",
+			"to": "    '~unsafe': Type | null;\n",
+			"why": "Unsafe() stores { '~unsafe': null } (build/type/types/unsafe.mjs); the field is a phantom that carries the static type. 'scriptc types patch' cannot select it: its selector grammar has no form for a member name containing '~'. TUnsafe<infer T> still infers T, because TypeScript drops the matching null when inferring from T | null."
+		}
+	]
+}
