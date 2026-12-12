@@ -162,6 +162,10 @@ export interface CtxSnapshot {
 	allTools?: unknown[];
 	commands?: unknown[];
 	settings?: unknown;
+	/** ModelRegistry.getAll(), sent when the catalog changes (see SidecarConnection.modelCatalog). */
+	models?: unknown[];
+	/** provider/id of each model in ModelRegistry.getAvailable() (models with configured auth). */
+	availableModels?: string[];
 	flags?: Record<string, boolean | string>;
 	session?: SessionSnapshot;
 }

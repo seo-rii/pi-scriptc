@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 
 const probeExtension = "{root}/test/fixtures/extensions/probe.ts";
+const edgeExtension = "{root}/test/fixtures/extensions/edge.js";
 const toolResults = (run) =>
 	run.records.filter((record) => record.type === "tool_execution_end").map((record) => ({
 		name: record.toolName,
@@ -180,6 +181,37 @@ export const scenarios = [
 			// Extension console output goes to stderr, never into the JSON stream.
 			assert.ok(run.records.every((r) => !("unparsedLine" in r)));
 			assert.match(run.stderr, /probe: console\.log during load/);
+		},
+	},
+	{
+		name: "dynamic-edge-cases",
+		level: "E3",
+		// Loose values an untyped extension may hand Pi (see test/fixtures/extensions/edge.js and ext-wire.ts).
+		args: ["--mode", "json", "--no-session", "-e", edgeExtension, "go"],
+		turns: [
+			{ text: ["Bare."], toolCalls: [{ id: "e1", name: "bare_tool", arguments: {} }] },
+			{ text: ["Asking."], toolCalls: [{ id: "e2", name: "ask_model", arguments: { q: "ping" } }] },
+			// Served to the ask_model tool's ctx.modelRegistry.complete() call.
+			{ text: ["pong"] },
+			{ text: ["State."], toolCalls: [{ id: "e3", name: "edge_state", arguments: {} }] },
+			{ text: ["Done."] },
+		],
+		ignoreEventTypes: ["tool_execution_update"],
+		check(result) {
+			const [run] = result.runs;
+			assert.equal(run.exitCode, 0, run.stderr);
+			const results = Object.fromEntries(toolResults(run).map((r) => [r.name, r]));
+			assert.deepEqual([results.bare_tool.isError, results.bare_tool.text], [false, ""], "a missing content is empty");
+			assert.equal(results.ask_model.text, "model said: pong");
+			// tool_call returned true (no block); tool_result kept the content (null) and replaced details.
+			const end = run.records.find((r) => r.type === "tool_execution_end" && r.toolName === "edge_state");
+			assert.equal(end.isError, false);
+			assert.deepEqual(end.result.details, { patched: true });
+			const state = JSON.parse(results.edge_state.text);
+			assert.equal(state.catalogHasEdgeModel, true, "the provider registered without its oauth functions");
+			assert.equal(state.allCount, true);
+			assert.deepEqual(state.signals, [{ defaulted: true }], "emit(undefined) reaches the listener as undefined");
+			assert.match(run.stderr, /oauth left out/);
 		},
 	},
 	{

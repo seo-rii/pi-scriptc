@@ -57,6 +57,7 @@ import {
 	type ToolDescriptor,
 	type ToolParams,
 } from "./ext-host-protocol.ts";
+import { normalizeCompletions, normalizeHandlerValue, normalizeToolResult } from "./ext-wire.ts";
 
 // ============================================================================
 // jiti stand-in
@@ -204,7 +205,7 @@ function replaceRecord(target: Record<string, unknown>, source: Record<string, u
  * Write a handler's in-place event mutations back into the native event, keeping the identity of the
  * objects and arrays the native caller still holds (e.g. `event.input` of tool_call, `event.headers`).
  */
-function applyEventPatch(target: unknown, patched: unknown): void {
+function applyEventPatch(target: unknown, patched: unknown, failures: string[]): void {
 	if (!isRecord(target) || !isRecord(patched)) return;
 	for (const key of Object.keys(patched)) {
 		const next = patched[key];
@@ -226,7 +227,7 @@ function applyEventPatch(target: unknown, patched: unknown): void {
 			}
 		} catch (error) {
 			// Read-only (getter) properties keep their native value.
-			debugLog(`event patch: writing ${key} failed: ${error instanceof Error ? error.message : String(error)}`);
+			failures.push(`${key}: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}
 	for (const key of Object.keys(target)) {
@@ -328,6 +329,18 @@ function optionalArg(args: unknown[], index: number): unknown {
 	return value === null ? undefined : value;
 }
 
+/**
+ * Options with the action's AbortSignal: the host cannot send the extension's signal, so it sends `action_cancel`
+ * when that signal aborts, and the dialog or completion here gets a signal of its own that aborts then.
+ */
+function withSignal(options: unknown, signal: AbortSignal | undefined): unknown {
+	if (!signal) return options;
+	const out: Record<string, unknown> = {};
+	if (isRecord(options)) for (const key of Object.keys(options)) out[key] = options[key];
+	out.signal = signal;
+	return out;
+}
+
 function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
@@ -342,6 +355,7 @@ export async function runSidecarAction(
 	args: unknown[],
 	ctx: ExtensionContext | undefined,
 	pi: ExtensionAPI | undefined,
+	signal?: AbortSignal,
 ): Promise<unknown> {
 	if (!name.startsWith("ctx.") && !name.startsWith("modelRegistry.")) {
 		if (!pi) throw new Error(`Action ${name} has no extension API to run on`);
@@ -416,19 +430,19 @@ export async function runSidecarAction(
 			return context.ui.select(
 				String(arg(args, 0)),
 				stringList(arg(args, 1)),
-				optionalArg(args, 2) as Parameters<ExtensionContext["ui"]["select"]>[2],
+				withSignal(optionalArg(args, 2), signal) as Parameters<ExtensionContext["ui"]["select"]>[2],
 			);
 		case "ctx.ui.confirm":
 			return context.ui.confirm(
 				String(arg(args, 0)),
 				String(arg(args, 1)),
-				optionalArg(args, 2) as Parameters<ExtensionContext["ui"]["confirm"]>[2],
+				withSignal(optionalArg(args, 2), signal) as Parameters<ExtensionContext["ui"]["confirm"]>[2],
 			);
 		case "ctx.ui.input":
 			return context.ui.input(
 				String(arg(args, 0)),
 				optionalString(arg(args, 1)),
-				optionalArg(args, 2) as Parameters<ExtensionContext["ui"]["input"]>[2],
+				withSignal(optionalArg(args, 2), signal) as Parameters<ExtensionContext["ui"]["input"]>[2],
 			);
 		case "ctx.ui.editor":
 			return context.ui.editor(String(arg(args, 0)), optionalString(arg(args, 1)));
@@ -510,7 +524,7 @@ export async function runSidecarAction(
 			return context.modelRegistry.complete(
 				arg(args, 0) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[0],
 				arg(args, 1) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[1],
-				optionalArg(args, 2) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[2],
+				withSignal(optionalArg(args, 2), signal) as Parameters<ExtensionContext["modelRegistry"]["complete"]>[2],
 			);
 		case "modelRegistry.getApiKeyAndHeaders":
 			return context.modelRegistry.getApiKeyAndHeaders(
@@ -576,6 +590,8 @@ class SidecarConnection {
 	private sentEntryCount = 0;
 	private sentLeafId: string | null | undefined = undefined;
 	private sentSessionFile: string | undefined = undefined;
+	private sentModelCatalog = "";
+	private readonly actionControllers = new Map<string, AbortController>();
 
 	constructor(nodePath: string, hostScript: string) {
 		this.nodePath = nodePath;
@@ -737,7 +753,13 @@ class SidecarConnection {
 		while (newline >= 0) {
 			const line = this.stdoutBuffer.slice(0, newline);
 			this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
-			this.onLine(line);
+			// The wire is input this process does not control: a message that does not fit the protocol types (a
+			// checked conversion natively) is reported, never allowed to end the process from a stream listener.
+			try {
+				this.onLine(line);
+			} catch (error) {
+				this.emitStderr(`(protocol) ${error instanceof Error ? error.message : String(error)}: ${line.slice(0, 200)}`);
+			}
 			newline = this.stdoutBuffer.indexOf("\n");
 		}
 	}
@@ -813,6 +835,12 @@ class SidecarConnection {
 				if (call && call.onUpdate) call.onUpdate(message.partial);
 				return;
 			}
+			case "action_cancel": {
+				const id = message.id;
+				const controller = typeof id === "string" ? this.actionControllers.get(id) : undefined;
+				if (controller) controller.abort();
+				return;
+			}
 			case "extensions_changed":
 				for (const item of readArray(message, "extensions")) {
 					if (!isRecord(item)) continue;
@@ -859,12 +887,17 @@ class SidecarConnection {
 		let ctx = pendingCall ? pendingCall.ctx : undefined;
 		if (!ctx && binding) ctx = binding.lastCtx;
 		if (!ctx) ctx = this.lastCtx;
+		// The host forwards its extension's AbortSignal as `action_cancel` for this id (dialogs, complete).
+		const controller = new AbortController();
+		this.actionControllers.set(id, controller);
 		// Started synchronously, so actions take effect in the order the host issued them.
-		runSidecarAction(name, args, ctx, binding ? binding.pi : undefined).then(
+		runSidecarAction(name, args, ctx, binding ? binding.pi : undefined, controller.signal).then(
 			(result: unknown) => {
+				this.actionControllers.delete(id);
 				this.write({ id, result: result === undefined ? null : result });
 			},
 			(error: unknown) => {
+				this.actionControllers.delete(id);
 				this.write({ id, error: errorToWire(error) });
 			},
 		);
@@ -959,9 +992,32 @@ class SidecarConnection {
 		// Flag values belong to one extension's runtime in the host.
 		if (full.flags !== undefined && this.fieldChanged(`flags:${String(binding.ext)}`, full.flags))
 			delta.flags = full.flags;
+		this.modelCatalog(ctx, delta);
 		const session = this.sessionSnapshot(ctx);
 		if (session) delta.session = session;
 		return delta;
+	}
+
+	/**
+	 * The model catalog for the host's ctx.modelRegistry (getAll, getAvailable, find, hasConfiguredAuth). It changes
+	 * rarely and is large, so a cheap key (the provider/id lists) decides whether to send it, not its JSON.
+	 */
+	private modelCatalog(ctx: ExtensionContext | undefined, delta: CtxSnapshot): void {
+		if (!ctx) return;
+		const registry = attempt(() => ctx.modelRegistry);
+		if (!registry) return;
+		const all = attempt(() => registry.getAll()) ?? [];
+		const available = attempt(() => registry.getAvailable()) ?? [];
+		const availableKeys: string[] = [];
+		for (const model of available) availableKeys.push(`${model.provider}/${model.id}`);
+		let key = `${String(all.length)}|${availableKeys.join(",")}|`;
+		for (const model of all) key += `${model.provider}/${model.id},`;
+		if (key === this.sentModelCatalog) return;
+		this.sentModelCatalog = key;
+		const models: unknown[] = [];
+		for (const model of all) models.push(model);
+		delta.models = models;
+		delta.availableModels = availableKeys;
 	}
 
 	private sessionSnapshot(ctx: ExtensionContext | undefined): SessionSnapshot | undefined {
@@ -1018,6 +1074,7 @@ class ExtensionBinding {
 	private readonly handlerOffs = new Map<number, () => void>();
 	private readonly toolTexts = new Map<string, string>();
 	private readonly commandTexts = new Map<string, string>();
+	private readonly reportedPatchFailures = new Set<string>();
 	private readonly flags: string[] = [];
 	private readonly busChannels = new Set<string>();
 	private readonly reported = new Set<string>();
@@ -1181,12 +1238,21 @@ class ExtensionBinding {
 		);
 		if (!isRecord(result)) return undefined;
 		if (result.event !== undefined) {
-			applyEventPatch(event, result.event);
+			const failures: string[] = [];
+			applyEventPatch(event, result.event, failures);
+			// In-process these writes cannot fail, so a failure is a difference from Pi: always report it (once per
+			// event and member), not only under PI_SCRIPTC_SIDECAR_DEBUG.
+			for (const failure of failures) {
+				const key = `${eventName}.${failure.split(":")[0]}`;
+				if (this.reportedPatchFailures.has(key)) continue;
+				this.reportedPatchFailures.add(key);
+				this.connection.emitStderr(`[pi-ext-host] ${this.path}: ${eventName} handler's change to ${failure} (not applied)`);
+			}
 			if (sidecarDebug) {
 				debugLog(`event patch: ${eventName} sent ${jsonKey(result.event).length} chars, now ${jsonKey(event).length} chars`);
 			}
 		}
-		const value = result.value;
+		const value = normalizeHandlerValue(eventName, result.value);
 		return value === null ? undefined : value;
 	}
 
@@ -1239,7 +1305,7 @@ class ExtensionBinding {
 		const context = asContext(ctx);
 		const forwardUpdate = onUpdate
 			? (partial: unknown) => {
-					if (isRecord(partial)) onUpdate(partial as unknown as AgentToolResult<unknown>);
+					onUpdate(normalizeToolResult(partial) as unknown as AgentToolResult<unknown>);
 				}
 			: undefined;
 		const result = await this.connection.requestWithSignals(
@@ -1259,10 +1325,8 @@ class ExtensionBinding {
 			forwardUpdate,
 			context,
 		);
-		if (!isRecord(result) || !Array.isArray(result.content)) {
-			throw new Error(`Tool ${name} returned a malformed result from the extension host`);
-		}
-		return result as unknown as AgentToolResult<unknown>;
+		// As upstream agent-loop does for an untyped tool: a missing content is an empty one (see ext-wire.ts).
+		return normalizeToolResult(result) as unknown as AgentToolResult<unknown>;
 	}
 
 	private registerCommand(descriptor: CommandDescriptor): void {
@@ -1296,9 +1360,7 @@ class ExtensionBinding {
 					undefined,
 					undefined,
 				);
-				return Array.isArray(items)
-					? (items as NonNullable<Awaited<ReturnType<NonNullable<RegisteredCommand["getArgumentCompletions"]>>>>)
-					: null;
+				return normalizeCompletions(items);
 			};
 		}
 		this.pi.registerCommand(name, options);

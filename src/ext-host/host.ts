@@ -53,6 +53,12 @@ import {
 	type ToolParams,
 	type WireError,
 } from "pi-src/coding-agent/src/pi-scriptc/ext-host-protocol.ts";
+import {
+	normalizeCompletions,
+	normalizeHandlerValue,
+	normalizeToolResult,
+	stringOr,
+} from "pi-src/coding-agent/src/pi-scriptc/ext-wire.ts";
 
 // ============================================================================
 // stdout discipline
@@ -128,7 +134,13 @@ function jsonText(value: unknown): string {
 let nextHostRequest = 1;
 const pendingActions = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
-function callAction(name: string, args: unknown[], ext: number, call?: string): Promise<unknown> {
+function callAction(
+	name: string,
+	args: unknown[],
+	ext: number,
+	call?: string,
+	signal?: AbortSignal,
+): Promise<unknown> {
 	const id = `h${nextHostRequest++}`;
 	// Trailing undefined arguments are left out, not sent: JSON turns an undefined array element into null, and the
 	// native side checks an optional parameter (`opts?: {...}`) against its declared type, where null is not allowed.
@@ -139,6 +151,19 @@ function callAction(name: string, args: unknown[], ext: number, call?: string): 
 	return new Promise((resolve, reject) => {
 		if (closed) {
 			reject(new Error("Extension host is shutting down"));
+			return;
+		}
+		if (signal) {
+			// An AbortSignal cannot cross; its abort does, and the native side aborts the dialog or request.
+			const onAbort = () => notify("action_cancel", { id });
+			const settle = <T>(fn: (value: T) => void) => (value: T) => {
+				signal.removeEventListener("abort", onAbort);
+				fn(value);
+			};
+			pendingActions.set(id, { resolve: settle(resolve), reject: settle(reject) });
+			send({ id, method: "action", params });
+			if (signal.aborted) onAbort();
+			else signal.addEventListener("abort", onAbort, { once: true });
 			return;
 		}
 		pendingActions.set(id, { resolve, reject });
@@ -195,6 +220,9 @@ interface HostState {
 	allTools: unknown[];
 	commands: unknown[];
 	settings: unknown;
+	/** The native model catalog (ModelRegistry.getAll()) and the provider/id keys of getAvailable(). */
+	models: unknown[];
+	availableModels: Set<string>;
 }
 
 const state: HostState = {
@@ -214,6 +242,8 @@ const state: HostState = {
 	allTools: [],
 	commands: [],
 	settings: {},
+	models: [],
+	availableModels: new Set(),
 };
 
 interface SessionMirror {
@@ -277,6 +307,8 @@ function applySnapshot(snapshot: CtxSnapshot | undefined, ext: number): void {
 	if (snapshot.allTools !== undefined) state.allTools = snapshot.allTools;
 	if (snapshot.commands !== undefined) state.commands = snapshot.commands;
 	if (snapshot.settings !== undefined) state.settings = snapshot.settings;
+	if (snapshot.models !== undefined) state.models = snapshot.models;
+	if (snapshot.availableModels !== undefined) state.availableModels = new Set(snapshot.availableModels);
 	const runtime = hostExtensions[ext]?.runtime;
 	if (snapshot.flags !== undefined && runtime) {
 		for (const [name, value] of Object.entries(snapshot.flags)) runtime.flagValues.set(name, value);
@@ -323,6 +355,10 @@ const sessionView = {
 // Contexts handed to handlers, tools and commands
 // ============================================================================
 
+function optionsSignal(options: unknown): AbortSignal | undefined {
+	return isRecord(options) && options.signal instanceof AbortSignal ? options.signal : undefined;
+}
+
 function stripDialogOptions(options: unknown): unknown {
 	if (!isRecord(options)) return undefined;
 	const { signal: _signal, ...rest } = options;
@@ -332,11 +368,11 @@ function stripDialogOptions(options: unknown): unknown {
 function makeUI(ext: number, call: string | undefined): ExtensionUIContext {
 	const ui = {
 		select: (title: string, options: string[], opts?: unknown) =>
-			callAction("ctx.ui.select", [title, options, stripDialogOptions(opts)], ext, call),
+			callAction("ctx.ui.select", [title, options, stripDialogOptions(opts)], ext, call, optionsSignal(opts)),
 		confirm: async (title: string, message: string, opts?: unknown) =>
-			(await callAction("ctx.ui.confirm", [title, message, stripDialogOptions(opts)], ext, call)) === true,
+			(await callAction("ctx.ui.confirm", [title, message, stripDialogOptions(opts)], ext, call, optionsSignal(opts))) === true,
 		input: (title: string, placeholder?: string, opts?: unknown) =>
-			callAction("ctx.ui.input", [title, placeholder, stripDialogOptions(opts)], ext, call),
+			callAction("ctx.ui.input", [title, placeholder, stripDialogOptions(opts)], ext, call, optionsSignal(opts)),
 		editor: (title: string, prefill?: string) => callAction("ctx.ui.editor", [title, prefill], ext, call),
 		notify: (message: string, type?: string) => fireAction("ctx.ui.notify", [message, type], ext, call),
 		onTerminalInput: () => {
@@ -386,22 +422,76 @@ function makeUI(ext: number, call: string | undefined): ExtensionUIContext {
 	return ui as unknown as ExtensionUIContext;
 }
 
+function modelKey(model: unknown): string | undefined {
+	return isRecord(model) && typeof model.provider === "string" && typeof model.id === "string"
+		? `${model.provider}/${model.id}`
+		: undefined;
+}
+
+/**
+ * Messages passed to modelRegistry.complete() in the shape Pi's Context declares. Providers read only role and
+ * content, so in-process a hand-built message without timestamp (or an assistant message without api/usage/...)
+ * works; the native side checks the Context type, so the members Pi requires get the values Pi would give them.
+ */
+function completeContextForWire(model: unknown, context: unknown): unknown {
+	const json = toJson(context);
+	if (!isRecord(json) || !Array.isArray(json.messages)) return json;
+	const now = Date.now();
+	const api = isRecord(model) && typeof model.api === "string" ? model.api : "";
+	const provider = isRecord(model) && typeof model.provider === "string" ? model.provider : "";
+	const modelId = isRecord(model) && typeof model.id === "string" ? model.id : "";
+	json.messages = json.messages.map((message: unknown) => {
+		if (!isRecord(message)) return message;
+		const out: Record<string, unknown> = { ...message };
+		if (typeof out.timestamp !== "number") out.timestamp = now;
+		if (out.role === "assistant") {
+			if (typeof out.content === "string") out.content = [{ type: "text", text: out.content }];
+			if (typeof out.api !== "string") out.api = api;
+			if (typeof out.provider !== "string") out.provider = provider;
+			if (typeof out.model !== "string") out.model = modelId;
+			if (!isRecord(out.usage)) {
+				out.usage = {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				};
+			}
+			if (typeof out.stopReason !== "string") out.stopReason = "stop";
+		} else if (out.role === "toolResult") {
+			if (typeof out.isError !== "boolean") out.isError = false;
+		}
+		return out;
+	});
+	return json;
+}
+
 function makeModelRegistry(ext: number, call: string | undefined): ModelRegistry {
 	const sameModel = (provider: string, id: string, model: unknown) =>
 		isRecord(model) && model.provider === provider && model.id === id;
 	const registry = {
 		find: (provider: string, id: string) => {
+			for (const model of state.models) if (sameModel(provider, id, model)) return model;
 			if (sameModel(provider, id, state.model)) return state.model;
 			for (const scoped of state.scopedModels) {
 				if (isRecord(scoped) && sameModel(provider, id, scoped.model)) return scoped.model;
 			}
 			return undefined;
 		},
-		getAll: () => [],
-		getAvailable: () => [],
+		getAll: () => state.models.slice(),
+		getAvailable: () => state.models.filter((model) => state.availableModels.has(modelKey(model) ?? "")),
+		hasConfiguredAuth: (model: unknown) => state.availableModels.has(modelKey(model) ?? ""),
 		getError: () => undefined,
 		complete: (model: unknown, context: unknown, options?: unknown) =>
-			callAction("modelRegistry.complete", [model, context, stripDialogOptions(options)], ext, call),
+			callAction(
+				"modelRegistry.complete",
+				[model, completeContextForWire(model, context), stripDialogOptions(options)],
+				ext,
+				call,
+				optionsSignal(options),
+			),
 		getApiKeyAndHeaders: (model: unknown) => callAction("modelRegistry.getApiKeyAndHeaders", [model], ext, call),
 		getApiKeyForProvider: (provider: string) => callAction("modelRegistry.getApiKeyForProvider", [provider], ext, call),
 	};
@@ -535,7 +625,9 @@ function getHostExtension(index: number): HostExtension {
 function makeExtensionBus(entry: HostExtension): EventBus {
 	return {
 		emit(channel, data) {
-			notify("bus_emit", { ext: entry.index, channel, data: toJson(data) });
+			// No data member for undefined: JSON would carry null, and listeners (default parameters, `=== undefined`)
+			// must see undefined, as in-process.
+			notify("bus_emit", data === undefined ? { ext: entry.index, channel } : { ext: entry.index, channel, data: toJson(data) });
 		},
 		on(channel, handler) {
 			let list = entry.listeners.get(channel);
@@ -576,6 +668,38 @@ async function deliverBus(params: BusDeliverParams): Promise<BusDeliverResult> {
 // ============================================================================
 // Runtime binding (what runner.bindCore() does in-process), per extension
 // ============================================================================
+
+/**
+ * A provider config as JSON. Function-valued parts cannot cross: a top-level member that holds a function anywhere
+ * (oauth with its login/refreshToken/getApiKey, streamSimple, images and classifiers implementations, ...) is left out
+ * whole, because a function-less shell (`oauth: { name }`) is not a valid value of its declared type and the native
+ * side would reject the whole provider. In `models`, only the function leaves are dropped. Returns the names left out.
+ */
+function providerConfigForWire(config: unknown): { json: unknown; dropped: string[] } {
+	const dropped: string[] = [];
+	if (!isRecord(config)) return { json: toJson(config), dropped };
+	const out: Record<string, unknown> = {};
+	for (const key of Object.keys(config)) {
+		const value = config[key];
+		if (value === undefined) continue;
+		if (key !== "models" && containsFunction(value)) {
+			dropped.push(key);
+			continue;
+		}
+		const { json, hadFunctions } = stripFunctions(value);
+		if (hadFunctions) dropped.push(`${key} (functions)`);
+		out[key] = json;
+	}
+	return { json: out, dropped };
+}
+
+function containsFunction(value: unknown, seen: Set<unknown> = new Set()): boolean {
+	if (typeof value === "function") return true;
+	if (value === null || typeof value !== "object" || seen.has(value)) return false;
+	seen.add(value);
+	for (const member of Object.values(value)) if (containsFunction(member, seen)) return true;
+	return false;
+}
 
 function stripFunctions(value: unknown): { json: unknown; hadFunctions: boolean } {
 	let hadFunctions = false;
@@ -624,8 +748,8 @@ function bindRuntime(entry: HostExtension): void {
 		else log(`${error.extensionPath} (${error.event}): ${error.error}`);
 	};
 	rt.registerProvider = (name: string, config: ProviderConfig) => {
-		const { json, hadFunctions } = stripFunctions(config);
-		if (hadFunctions) unsupported(`registerProvider("${name}") with function-valued config (streamSimple, oauth, ...)`);
+		const { json, dropped } = providerConfigForWire(config);
+		if (dropped.length > 0) unsupported(`registerProvider("${name}") function-valued config: ${dropped.join(", ")} left out`);
 		fireAction("registerProvider", [name, json], ext);
 	};
 	rt.registerNativeProvider = (provider) => unsupported(`registerProvider(<native provider ${provider.id}>)`);
@@ -655,8 +779,9 @@ function bindRuntime(entry: HostExtension): void {
 function describeTool(definition: ToolDefinition): ToolDescriptor {
 	const tool: ToolDescriptor = {
 		name: definition.name,
-		label: definition.label,
-		description: definition.description,
+		// Required members of the descriptor; an untyped extension may leave them out (the UI then shows the name).
+		label: stringOr(definition.label, definition.name),
+		description: stringOr(definition.description, ""),
 		parameters: toJson(definition.parameters),
 	};
 	if (definition.promptSnippet !== undefined) tool.promptSnippet = definition.promptSnippet;
@@ -712,14 +837,14 @@ function describeExtension(entry: HostExtension, extension: Extension): Extensio
 		tools,
 		commands: [...extension.commands.values()].map((command) => ({
 			name: command.name,
-			...(command.description !== undefined ? { description: command.description } : {}),
+			...(typeof command.description === "string" ? { description: command.description } : {}),
 			hasCompletions: typeof command.getArgumentCompletions === "function",
 		})),
 		flags: [...extension.flags.values()].map((flag) => ({
 			name: flag.name,
-			type: flag.type,
-			...(flag.description !== undefined ? { description: flag.description } : {}),
-			...(flag.default !== undefined ? { default: flag.default } : {}),
+			type: stringOr(flag.type, "boolean"),
+			...(typeof flag.description === "string" ? { description: flag.description } : {}),
+			...(typeof flag.default === "boolean" || typeof flag.default === "string" ? { default: flag.default } : {}),
 		})),
 		providers: entry.providers,
 		mcpServers: entry.mcpServers,
@@ -795,8 +920,8 @@ async function doImport(params: ImportParams): Promise<ImportResult> {
 	// Registrations queued during loading (runner.bindCore() flushes these in-process); the native factory replays
 	// them through its pi.
 	for (const { name, config } of rt.pendingProviderRegistrations) {
-		const { json, hadFunctions } = stripFunctions(config);
-		if (hadFunctions) entry.unsupported.push(`registerProvider(${name}) function-valued config`);
+		const { json, dropped } = providerConfigForWire(config);
+		if (dropped.length > 0) entry.unsupported.push(`registerProvider(${name}) function-valued config: ${dropped.join(", ")} left out`);
 		entry.providers.push({ name, config: json });
 	}
 	rt.pendingProviderRegistrations = [];
@@ -832,7 +957,7 @@ async function runHandler(id: string, params: HandlerParams): Promise<HandlerRes
 	const before = jsonText(event);
 	const ctx = makeContext(params.ext, id, signal);
 	const value = await entry.fn(event, ctx);
-	const result: HandlerResult = { value: toJson(value) };
+	const result: HandlerResult = { value: normalizeHandlerValue(params.event, toJson(value)) };
 	const after = jsonText(event);
 	if (after !== before && after !== "") result.event = JSON.parse(after);
 	return result;
@@ -845,7 +970,7 @@ async function runTool(id: string, params: ToolParams): Promise<unknown> {
 	if (!registered) throw new Error(`Tool ${params.name} is not registered by extension ${params.ext}`);
 	const signal = controllerFor(id, params.signal)?.signal;
 	const ctx = makeToolContext(params.ext, id, signal);
-	const onUpdate = (partial: unknown) => notify("tool_update", { id, partial: toJson(partial) });
+	const onUpdate = (partial: unknown) => notify("tool_update", { id, partial: normalizeToolResult(toJson(partial)) });
 	const result = await registered.definition.execute(
 		params.toolCallId,
 		params.params as never,
@@ -853,7 +978,7 @@ async function runTool(id: string, params: ToolParams): Promise<unknown> {
 		onUpdate as never,
 		ctx,
 	);
-	return toJson(result);
+	return normalizeToolResult(toJson(result));
 }
 
 function getCommand(ext: number, name: string): RegisteredCommand {
@@ -871,7 +996,7 @@ async function runCommand(id: string, params: CommandParams): Promise<null> {
 async function runCompletions(params: CompletionsParams): Promise<unknown> {
 	const command = getCommand(params.ext, params.name);
 	if (!command.getArgumentCompletions) return null;
-	return toJson(await command.getArgumentCompletions(params.prefix));
+	return normalizeCompletions(toJson(await command.getArgumentCompletions(params.prefix)));
 }
 
 async function dispatchRequest(id: string, method: string, params: unknown): Promise<unknown> {
