@@ -1,0 +1,271 @@
+{
+	"extends": "./upstream/pi/tsconfig.base.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"rewriteRelativeImportExtensions": false,
+		"typeRoots": [
+			"./upstream/pi/node_modules/@types"
+		],
+		"paths": {
+			"@earendil-works/pi-agent-core": [
+				"./.stage/pi/packages/agent/src/index.ts"
+			],
+			"@earendil-works/pi-ai": [
+				"./.stage/pi/packages/ai/src/index.ts"
+			],
+			"@earendil-works/pi-ai/models": [
+				"./.stage/pi/packages/ai/src/models.ts"
+			],
+			"@earendil-works/pi-ai/session-resources": [
+				"./.stage/pi/packages/ai/src/session-resources.ts"
+			],
+			"@earendil-works/pi-ai/compat": [
+				"./.stage/pi/packages/ai/src/compat.ts"
+			],
+			"@earendil-works/pi-ai/providers/*": [
+				"./.stage/pi/packages/ai/src/providers/*.ts"
+			],
+			"@earendil-works/pi-ai/api/*": [
+				"./.stage/pi/packages/ai/src/api/*.ts"
+			],
+			"@earendil-works/pi-ai/utils/*": [
+				"./.stage/pi/packages/ai/src/utils/*.ts"
+			],
+			"@earendil-works/pi-ai/oauth": [
+				"./.stage/pi/packages/ai/src/oauth.ts"
+			],
+			"@earendil-works/pi-ai/bedrock-provider": [
+				"./.stage/pi/packages/ai/src/bedrock-provider.ts"
+			],
+			"@earendil-works/pi-ai/bun-oauth": [
+				"./.stage/pi/packages/ai/src/bun-oauth.ts"
+			],
+			"@earendil-works/pi-ai/lazy-bedrock-provider": [
+				"./.stage/pi/packages/ai/src/lazy-bedrock-provider.ts"
+			],
+			"@earendil-works/pi-ai/lazy-oauth": [
+				"./.stage/pi/packages/ai/src/lazy-oauth.ts"
+			],
+			"@earendil-works/chord": [
+				"./.stage/pi/packages/chord/src/index.ts"
+			],
+			"@earendil-works/chord/context": [
+				"./.stage/pi/packages/chord/src/context/index.ts"
+			],
+			"@earendil-works/chord/delta": [
+				"./.stage/pi/packages/chord/src/delta/index.ts"
+			],
+			"@earendil-works/chord/json": [
+				"./.stage/pi/packages/chord/src/json.ts"
+			],
+			"@earendil-works/chord/watch": [
+				"./.stage/pi/packages/chord/src/watch.ts"
+			],
+			"@earendil-works/chord/output": [
+				"./.stage/pi/packages/chord/src/output.ts"
+			],
+			"@earendil-works/chord/sqlite": [
+				"./.stage/pi/packages/chord/src/sqlite/index.ts"
+			],
+			"@earendil-works/chord/sqlite/node": [
+				"./.stage/pi/packages/chord/src/sqlite/node.ts"
+			],
+			"@earendil-works/chord/sqlite/cloudflare": [
+				"./.stage/pi/packages/chord/src/sqlite/cloudflare.ts"
+			],
+			"@earendil-works/chord/telemetry-sqlite": [
+				"./.stage/pi/packages/chord/src/telemetry-sqlite/index.ts"
+			],
+			"@earendil-works/chord/telemetry-sqlite/node": [
+				"./.stage/pi/packages/chord/src/telemetry-sqlite/node.ts"
+			],
+			"@earendil-works/chord/telemetry-ingest": [
+				"./.stage/pi/packages/chord/src/telemetry-ingest/index.ts"
+			],
+			"@earendil-works/chord/http": [
+				"./.stage/pi/packages/chord/src/node/http/index.ts"
+			],
+			"@earendil-works/chord/workers": [
+				"./.stage/pi/packages/chord/src/node/workers/index.ts"
+			],
+			"@earendil-works/chord/compression": [
+				"./.stage/pi/packages/chord/src/node/compression.ts"
+			],
+			"@earendil-works/chord/workers/child": [
+				"./.stage/pi/packages/chord/src/node/workers/child.ts"
+			],
+			"@earendil-works/chord/plugins": [
+				"./.stage/pi/packages/chord/src/node/plugins/index.ts"
+			],
+			"@earendil-works/chord/plugins/runtime": [
+				"./.stage/pi/packages/chord/src/node/plugins/runtime.ts"
+			],
+			"@earendil-works/chord/app": [
+				"./.stage/pi/packages/chord/src/node/app/index.ts"
+			],
+			"@earendil-works/chord/app/files": [
+				"./.stage/pi/packages/chord/src/node/app/files-entry.ts"
+			],
+			"@earendil-works/chord/web": [
+				"./.stage/pi/packages/chord/src/web/index.ts"
+			],
+			"@earendil-works/chord/surfaces": [
+				"./.stage/pi/packages/chord/src/node/surfaces/index.ts"
+			],
+			"@earendil-works/chord/react": [
+				"./.stage/pi/packages/chord/src/react/index.ts"
+			],
+			"@earendil-works/chord/tui": [
+				"./.stage/pi/packages/chord/src/tui/index.ts"
+			],
+			"@earendil-works/chord/tui/launcher": [
+				"./.stage/pi/packages/chord/src/node/tui/index.ts"
+			],
+			"@earendil-works/chord/sync": [
+				"./.stage/pi/packages/chord/src/sync/index.ts"
+			],
+			"@earendil-works/pi-codemode": [
+				"./.stage/pi/packages/codemode/src/index.ts"
+			],
+			"@earendil-works/pi-codemode/declarations": [
+				"./.stage/pi/packages/codemode/src/declarations.ts"
+			],
+			"@earendil-works/pi-codemode/names": [
+				"./.stage/pi/packages/codemode/src/names.ts"
+			],
+			"@earendil-works/pi-codemode/discovery": [
+				"./.stage/pi/packages/codemode/src/discovery.ts"
+			],
+			"@earendil-works/pi-codemode/source": [
+				"./.stage/pi/packages/codemode/src/source.ts"
+			],
+			"@earendil-works/pi-codemode/portable": [
+				"./.stage/pi/packages/codemode/src/portable.ts"
+			],
+			"@earendil-works/pi-codemode/cloudflare": [
+				"./.stage/pi/packages/codemode/src/cloudflare.ts"
+			],
+			"@earendil-works/pi-codemode/worker": [
+				"./.stage/pi/packages/codemode/src/runtime/worker.ts"
+			],
+			"@earendil-works/pi-coding-agent": [
+				"./.stage/pi/packages/coding-agent/src/index.ts"
+			],
+			"@earendil-works/pi-coding-agent/rpc-entry": [
+				"./.stage/pi/packages/coding-agent/src/bundle/rpc-entry.ts"
+			],
+			"@earendil-works/pi-durable": [
+				"./.stage/pi/packages/durable/src/index.ts"
+			],
+			"@earendil-works/pi-durable/env": [
+				"./.stage/pi/packages/durable/src/env/index.ts"
+			],
+			"@earendil-works/pi-durable/env/node": [
+				"./.stage/pi/packages/durable/src/env/node.ts"
+			],
+			"@earendil-works/pi-durable/codemode": [
+				"./.stage/pi/packages/durable/src/codemode/index.ts"
+			],
+			"@earendil-works/pi-durable/tool-search": [
+				"./.stage/pi/packages/durable/src/tool-search/index.ts"
+			],
+			"@earendil-works/pi-durable/tools": [
+				"./.stage/pi/packages/durable/src/tools/index.ts"
+			],
+			"@earendil-works/pi-durable/images": [
+				"./.stage/pi/packages/durable/src/images/index.ts"
+			],
+			"@earendil-works/pi-durable/images/fit": [
+				"./.stage/pi/packages/durable/src/images/fit.ts"
+			],
+			"@earendil-works/pi-durable/images/node": [
+				"./.stage/pi/packages/durable/src/images/node.ts"
+			],
+			"@earendil-works/pi-durable/images/cloudflare": [
+				"./.stage/pi/packages/durable/src/images/cloudflare.ts"
+			],
+			"@earendil-works/pi-durable/images/pi-images": [
+				"./.stage/pi/packages/durable/src/images/pi-images/index.ts"
+			],
+			"@earendil-works/pi-durable/images/pi-images/node": [
+				"./.stage/pi/packages/durable/src/images/pi-images/node.ts"
+			],
+			"@earendil-works/pi-durable/images/pi-images/cloudflare": [
+				"./.stage/pi/packages/durable/src/images/pi-images/cloudflare.ts"
+			],
+			"@earendil-works/pi-durable/storage/memory": [
+				"./.stage/pi/packages/durable/src/storage/memory.ts"
+			],
+			"@earendil-works/pi-durable/storage/indexeddb": [
+				"./.stage/pi/packages/durable/src/storage/indexeddb.ts"
+			],
+			"@earendil-works/pi-durable/storage/jsonl": [
+				"./.stage/pi/packages/durable/src/storage/jsonl/index.ts"
+			],
+			"@earendil-works/pi-durable/storage/jsonl/node": [
+				"./.stage/pi/packages/durable/src/storage/jsonl/node.ts"
+			],
+			"@earendil-works/pi-durable/storage/store": [
+				"./.stage/pi/packages/durable/src/storage/store/index.ts"
+			],
+			"@earendil-works/pi-durable/storage/sqlite": [
+				"./.stage/pi/packages/durable/src/storage/sqlite/index.ts"
+			],
+			"@earendil-works/pi-durable/storage/sqlite/cloudflare": [
+				"./.stage/pi/packages/durable/src/storage/sqlite/cloudflare.ts"
+			],
+			"@earendil-works/pi-durable/storage/sqlite/node": [
+				"./.stage/pi/packages/durable/src/storage/sqlite/node.ts"
+			],
+			"@earendil-works/pi-durable/testing": [
+				"./.stage/pi/packages/durable/src/testing/index.ts"
+			],
+			"@earendil-works/pi-env": [
+				"./.stage/pi/packages/env/src/index.ts"
+			],
+			"@earendil-works/pi-mcp": [
+				"./.stage/pi/packages/mcp/src/index.ts"
+			],
+			"@earendil-works/pi-mcp/config-schema": [
+				"./.stage/pi/packages/mcp/src/config-schema.ts"
+			],
+			"@earendil-works/pi-mcp/oauth": [
+				"./.stage/pi/packages/mcp/src/oauth/index.ts"
+			],
+			"@earendil-works/pi-mcp/testing": [
+				"./.stage/pi/packages/mcp/src/testing/index.ts"
+			],
+			"@earendil-works/pi-schema": [
+				"./.stage/pi/packages/schema/src/index.ts"
+			],
+			"@earendil-works/pi-schema/formats": [
+				"./.stage/pi/packages/schema/src/formats/index.ts"
+			],
+			"@earendil-works/pi-telemetry": [
+				"./.stage/pi/packages/telemetry/src/index.ts"
+			],
+			"@earendil-works/pi-telemetry/render": [
+				"./.stage/pi/packages/telemetry/src/render.ts"
+			],
+			"@earendil-works/pi-telemetry/testing": [
+				"./.stage/pi/packages/telemetry/src/testing/index.ts"
+			],
+			"@earendil-works/pi-tui": [
+				"./.stage/pi/packages/tui/src/index.ts"
+			],
+			"pi-src/*": [
+				"./.stage/pi/packages/*"
+			]
+		}
+	},
+	"include": [
+		"experiments",
+		"src",
+		"extensions",
+		"test",
+		".stage/pi/packages/coding-agent/src/utils/highlight-js.d.ts",
+		".stage/pi/packages/coding-agent/src/bun/quickjs-wasm.d.ts"
+	]
+}

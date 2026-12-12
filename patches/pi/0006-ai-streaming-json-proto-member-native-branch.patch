@@ -1,0 +1,19 @@
+--- a/packages/ai/src/utils/streaming-json.ts
++++ b/packages/ai/src/utils/streaming-json.ts
+@@ -552,7 +552,15 @@
+ function setMember(members: { [key: string]: JsonValue }, key: string, value: JsonValue): void {
+ 	// `__proto__` must become an own member, as in JSON.parse(), not the prototype.
+ 	if (key === "__proto__") {
+-		Object.defineProperty(members, key, { value, writable: true, enumerable: true, configurable: true });
++		// pi-scriptc: native records have no prototype slot, so a plain store already makes an own member there.
++		// Node keeps the original defineProperty, reached through an untyped value so scriptc does not need to lower
++		// it (the native build never runs that branch; PI_SCRIPTC_NATIVE is set by the native launcher at build time).
++		if (process.env.PI_SCRIPTC_NATIVE === "1") {
++			members[key] = value;
++		} else {
++			const reflect: any = Object;
++			reflect.defineProperty(members, key, { value, writable: true, enumerable: true, configurable: true });
++		}
+ 	} else {
+ 		members[key] = value;
+ 	}

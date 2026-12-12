@@ -1,0 +1,46 @@
+--- a/packages/coding-agent/src/core/http-dispatcher.ts
++++ b/packages/coding-agent/src/core/http-dispatcher.ts
+@@ -83,19 +83,22 @@
+ 	if (normalizedTimeoutMs === undefined) {
+ 		throw new Error(`Invalid HTTP idle timeout: ${String(timeoutMs)}`);
+ 	}
++	// pi-scriptc: the options are a separate object, so the compiler's (older) undici declarations do not reject
++	// the options newer undici versions accept through an excess-property check. Same object at run time.
++	const agentOptions = {
++		allowH2: false,
++		// Keep HTTP origins on CONNECT tunnels as they were before Undici 8.7.
++		proxyTunnel: true,
++		bodyTimeout: normalizedTimeoutMs,
++		connect: {
++			autoSelectFamilyAttemptTimeout: DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS,
++		},
++		headersTimeout: normalizedTimeoutMs,
++		clientFactory: createUndiciClient,
++		factory: createUndiciOriginDispatcher,
++	};
+ 	const dispatcher = withUndiciErrorListener(
+-		new undici.EnvHttpProxyAgent({
+-			allowH2: false,
+-			// Keep HTTP origins on CONNECT tunnels as they were before Undici 8.7.
+-			proxyTunnel: true,
+-			bodyTimeout: normalizedTimeoutMs,
+-			connect: {
+-				autoSelectFamilyAttemptTimeout: DEFAULT_AUTO_SELECT_FAMILY_ATTEMPT_TIMEOUT_MS,
+-			},
+-			headersTimeout: normalizedTimeoutMs,
+-			clientFactory: createUndiciClient,
+-			factory: createUndiciOriginDispatcher,
+-		}),
++		new undici.EnvHttpProxyAgent(agentOptions as ConstructorParameters<typeof undici.EnvHttpProxyAgent>[0]),
+ 	);
+ 	undici.setGlobalDispatcher(dispatcher);
+ 	// Keep fetch and the dispatcher on the same undici implementation. Node 26.0's
+@@ -107,7 +110,7 @@
+ 			? globalThis.fetch === originalGlobalFetch
+ 			: globalThis.fetch === installedGlobalFetch;
+ 	if (shouldInstallGlobals) {
+-		undici.install?.();
++		(undici as { install?: () => void }).install?.();
+ 		installedGlobalFetch = globalThis.fetch;
+ 	}
+ }

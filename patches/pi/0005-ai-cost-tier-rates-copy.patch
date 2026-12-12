@@ -1,0 +1,13 @@
+--- a/packages/ai/src/models.ts
++++ b/packages/ai/src/models.ts
+@@ -1292,7 +1292,9 @@
+ 	let matchedThreshold = -1;
+ 	for (const tier of model.cost.tiers ?? []) {
+ 		if (inputTokens > tier.inputTokensAbove && tier.inputTokensAbove > matchedThreshold) {
+-			rates = tier;
++			// pi-scriptc: copy the rates the cost reads (a tier is a wider record; scriptc refuses the aliasing
++			// assignment, SC2021). The rates are only read below, so the copy is not observable.
++			rates = { input: tier.input, output: tier.output, cacheRead: tier.cacheRead, cacheWrite: tier.cacheWrite };
+ 			matchedThreshold = tier.inputTokensAbove;
+ 		}
+ 	}

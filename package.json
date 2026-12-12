@@ -1,0 +1,10 @@
+{
+	"name": "pi-scriptc",
+	"private": true,
+	"type": "module",
+	"description": "Pi coding agent compiled natively with scriptc (research harness)",
+	"scripts": {
+		"stage": "node scripts/stage.mjs",
+		"typecheck": "upstream/pi/node_modules/.bin/tsc --noEmit -p tsconfig.json"
+	}
+}

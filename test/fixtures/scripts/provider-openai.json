@@ -1,0 +1,8 @@
+[
+  { "text": ["Hel", "lo ", "from ", "the ", "fixture"] },
+  { "text": ["calling add"], "toolCalls": [{ "id": "call_1", "name": "add", "arguments": { "a": 2, "b": 40 } }] },
+  { "text": ["한국어 ", "テキスト ", "emoji 😀🎉 ", "done"], "chunkSplit": 5 },
+  { "status": 500, "error": "fixture upstream exploded" },
+  { "text": ["partial ", "never-finishes"], "dropAfter": "never-finishes" },
+  { "text": ["The sum ", "is 42."] }
+]

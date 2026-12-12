@@ -16,7 +16,9 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const upstream = path.join(root, "upstream", "pi");
-const stage = path.join(root, ".stage", "pi");
+const finalStage = path.join(root, ".stage", "pi");
+// Built next to the live tree and swapped in at the end, so a build reading .stage/pi never sees a half-staged tree.
+const stage = `${finalStage}.next`;
 const patchesDir = path.join(root, "patches", "pi");
 const overlaysDir = path.join(root, "overlays", "pi");
 const checkOnly = process.argv.includes("--check");
@@ -78,6 +80,10 @@ for (const pkg of fs.readdirSync(packagesDir)) {
 	if (fs.existsSync(pkgModules)) fs.symlinkSync(pkgModules, path.join(dst, "node_modules"));
 }
 fs.symlinkSync(path.join(upstream, "node_modules"), path.join(stage, "node_modules"));
+// The repository's own sources (experiments, src, test fixtures such as extensions importing "typebox") resolve
+// bare dependencies from Pi's install too.
+const rootModules = path.join(root, "node_modules");
+if (!fs.existsSync(rootModules)) fs.symlinkSync(path.relative(root, path.join(upstream, "node_modules")), rootModules);
 
 const patches = fs.existsSync(patchesDir)
 	? fs
@@ -100,6 +106,55 @@ for (const rel of overlayFiles) {
 	fs.copyFileSync(path.join(overlaysDir, rel), dst);
 }
 
+// tsconfig.json maps every package export of the staged workspace to its TypeScript source, so scriptc, esbuild
+// and tsc resolve "@earendil-works/*" exactly as the published packages do, but from staged sources.
+const paths = {};
+for (const pkg of fs.readdirSync(path.join(stage, "packages")).sort()) {
+	const manifestPath = path.join(stage, "packages", pkg, "package.json");
+	if (!fs.existsSync(manifestPath)) continue;
+	const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+	if (manifest.exports === undefined && fs.existsSync(path.join(stage, "packages", pkg, "src", "index.ts"))) {
+		paths[manifest.name] = [`./.stage/pi/packages/${pkg}/src/index.ts`];
+	}
+	for (const [key, value] of Object.entries(manifest.exports ?? {})) {
+		const target = typeof value === "string" ? value : (value.import ?? value.default);
+		if (typeof target !== "string" || !target.startsWith("./dist/")) continue;
+		const source = target.replace("./dist/", "src/").replace(/\.js$/, ".ts");
+		paths[manifest.name + (key === "." ? "" : key.slice(1))] = [`./.stage/pi/packages/${pkg}/${source}`];
+	}
+}
+paths["pi-src/*"] = ["./.stage/pi/packages/*"];
+// Adapters that stand in for an npm package (see docs/architecture.md). tsconfig.upstream-sdk.json leaves them out,
+// so the Node baseline can also run against the real package.
+const adapters = {
+	openai: ["./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"],
+	"openai/resources/chat/completions.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-chat-types.ts"],
+};
+const tsconfig = {
+	extends: "./upstream/pi/tsconfig.base.json",
+	compilerOptions: {
+		noEmit: true,
+		module: "NodeNext",
+		moduleResolution: "NodeNext",
+		rewriteRelativeImportExtensions: false,
+		typeRoots: ["./upstream/pi/node_modules/@types"],
+		paths,
+	},
+	include: [
+		"experiments",
+		"src",
+		"extensions",
+		"test",
+		".stage/pi/packages/coding-agent/src/utils/highlight-js.d.ts",
+		".stage/pi/packages/coding-agent/src/bun/quickjs-wasm.d.ts",
+	],
+};
+fs.writeFileSync(
+	path.join(root, "tsconfig.json"),
+	`${JSON.stringify({ ...tsconfig, compilerOptions: { ...tsconfig.compilerOptions, paths: { ...paths, ...adapters } } }, null, "\t")}\n`,
+);
+fs.writeFileSync(path.join(root, "tsconfig.upstream-sdk.json"), `${JSON.stringify(tsconfig, null, "\t")}\n`);
+
 const upstreamSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: upstream, encoding: "utf8" }).trim();
 const stageManifest = {
 	upstream: { repo: "https://github.com/earendil-works/pi", sha: upstreamSha },
@@ -111,6 +166,8 @@ const stageManifest = {
 	})),
 };
 fs.writeFileSync(path.join(root, ".stage", "stage-manifest.json"), `${JSON.stringify(stageManifest, null, 2)}\n`);
+fs.rmSync(finalStage, { recursive: true, force: true });
+fs.renameSync(stage, finalStage);
 console.log(
 	`staged Pi ${upstreamSha.slice(0, 12)}: ${patches.length} patches, ${overlayFiles.length} overlay files -> .stage/pi`,
 );

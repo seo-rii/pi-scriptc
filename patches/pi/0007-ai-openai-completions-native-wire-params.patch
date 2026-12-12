@@ -1,0 +1,313 @@
+--- a/packages/ai/src/api/openai-completions.ts
++++ b/packages/ai/src/api/openai-completions.ts
+@@ -181,6 +181,13 @@
+ 
+ type ChatCompletionInstructionMessageParam = ChatCompletionDeveloperMessageParam | ChatCompletionSystemMessageParam;
+ 
++// The request body is the SDK's params plus provider-specific members written by name (thinking,
++// chat_template_kwargs, routing, sampling parameters). Declaring them as an index signature instead of writing
++// through `as any` keeps one record layout for every write, which a native build needs.
++interface ChatCompletionWireParams extends OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming {
++	[key: string]: unknown;
++}
++
+ type KimiToolSystemMessageParam = {
+ 	role: "system";
+ 	tools: OpenAI.Chat.Completions.ChatCompletionTool[];
+@@ -478,8 +485,9 @@
+ 
+ 				// Fallback: some providers (e.g., Moonshot) return usage
+ 				// in choice.usage instead of the standard chunk.usage
+-				if (!chunk.usage && (choice as any).usage) {
+-					output.usage = parseChunkUsage((choice as any).usage, model);
++				const choiceUsage = (choice as { usage?: ChatCompletionChunk["usage"] }).usage;
++				if (!chunk.usage && choiceUsage) {
++					output.usage = parseChunkUsage(choiceUsage, model);
+ 				}
+ 
+ 				if (isOpenRouter) {
+@@ -744,7 +752,7 @@
+ 			(model.baseUrl.includes("api.openai.com") ||
+ 				(cacheRetention === "long" && compat.supportsLongCacheRetention)));
+ 
+-	const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
++	const params: ChatCompletionWireParams = {
+ 		model: model.id,
+ 		messages,
+ 		stream: true,
+@@ -766,7 +774,7 @@
+ 	if (options?.maxTokens) {
+ 		if (compat.maxTokensField === "max_tokens") {
+ 			// Deprecated by OpenAI, but some OpenAI-compatible providers only accept max_tokens.
+-			(params as { max_tokens?: number }).max_tokens = options.maxTokens;
++			params.max_tokens = options.maxTokens;
+ 		} else {
+ 			params.max_completion_tokens = options.maxTokens;
+ 		}
+@@ -779,7 +787,7 @@
+ 	if (transcriptTools.requestTools.length > 0) {
+ 		params.tools = convertTools(transcriptTools.requestTools, compat);
+ 		if (compat.zaiToolStream) {
+-			(params as any).tool_stream = true;
++			params.tool_stream = true;
+ 		}
+ 	} else if (compat.requiresToolsWithToolHistory && hasToolHistory(context.messages)) {
+ 		params.tools = [];
+@@ -794,17 +802,14 @@
+ 	}
+ 
+ 	if (compat.vllmPriority !== undefined) {
+-		(params as any).priority = compat.vllmPriority;
++		params.priority = compat.vllmPriority;
+ 	}
+ 
+ 	const thinkingTokenBudgetField = resolveThinkingTokenBudgetField(compat);
+ 	const thinkingBudget = resolveClampedThinkingBudget(model, options, params);
+ 
+ 	if (compat.thinkingFormat === "zai" && model.reasoning) {
+-		const zaiParams = params as Omit<typeof params, "reasoning_effort"> & {
+-			thinking?: { type: "enabled" | "disabled"; clear_thinking?: boolean };
+-			reasoning_effort?: string;
+-		};
++		const zaiParams = params;
+ 		zaiParams.thinking = options?.reasoningEffort ? { type: "enabled", clear_thinking: false } : { type: "disabled" };
+ 		if (options?.reasoningEffort && compat.supportsReasoningEffort) {
+ 			const mappedEffort = model.thinkingLevelMap?.[options.reasoningEffort];
+@@ -814,28 +819,25 @@
+ 			}
+ 		}
+ 	} else if (compat.thinkingFormat === "qwen" && model.reasoning) {
+-		(params as any).enable_thinking = !!options?.reasoningEffort;
++		params.enable_thinking = !!options?.reasoningEffort;
+ 		if (options?.reasoningEffort && compat.supportsReasoningEffort) {
+ 			const effort = model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
+ 			if (typeof effort === "string") {
+-				(params as any).reasoning_effort = effort;
++				params.reasoning_effort = effort;
+ 			}
+ 		}
+ 	} else if (compat.thinkingFormat === "qwen-chat-template" && model.reasoning) {
+-		(params as any).chat_template_kwargs = {
++		params.chat_template_kwargs = {
+ 			enable_thinking: !!options?.reasoningEffort,
+ 			preserve_thinking: true,
+ 		};
+ 	} else if (compat.thinkingFormat === "chat-template" && model.reasoning) {
+ 		const chatTemplateKwargs = buildChatTemplateValues(model, options, compat.chatTemplateKwargs, thinkingBudget);
+ 		if (chatTemplateKwargs) {
+-			(params as any).chat_template_kwargs = chatTemplateKwargs;
++			params.chat_template_kwargs = chatTemplateKwargs;
+ 		}
+ 	} else if (compat.thinkingFormat === "baseten" && model.reasoning) {
+-		const basetenParams = params as Omit<typeof params, "reasoning_effort"> & {
+-			chat_template_args?: Record<string, ResolvedChatTemplateKwargValue>;
+-			reasoning_effort?: string;
+-		};
++		const basetenParams = params;
+ 		const chatTemplateArgs = buildChatTemplateValues(model, options, compat.chatTemplateArgs, thinkingBudget);
+ 		if (chatTemplateArgs) {
+ 			basetenParams.chat_template_args = chatTemplateArgs;
+@@ -850,17 +852,17 @@
+ 		}
+ 	} else if (compat.thinkingFormat === "deepseek" && model.reasoning) {
+ 		if (options?.reasoningEffort) {
+-			(params as any).thinking = { type: "enabled" };
++			params.thinking = { type: "enabled" };
+ 		} else if (model.thinkingLevelMap?.off !== null) {
+-			(params as any).thinking = { type: "disabled" };
++			params.thinking = { type: "disabled" };
+ 		}
+ 		if (options?.reasoningEffort && compat.supportsReasoningEffort) {
+-			(params as any).reasoning_effort =
++			params.reasoning_effort =
+ 				model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
+ 		}
+ 	} else if (compat.thinkingFormat === "openrouter" && model.reasoning) {
+ 		// OpenRouter normalizes reasoning across providers via a nested reasoning object.
+-		const openRouterParams = params as typeof params & { reasoning?: { effort?: string } };
++		const openRouterParams = params;
+ 		if (options?.reasoningEffort) {
+ 			openRouterParams.reasoning = {
+ 				effort: model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort,
+@@ -869,16 +871,13 @@
+ 			openRouterParams.reasoning = { effort: model.thinkingLevelMap?.off ?? "none" };
+ 		}
+ 	} else if (compat.thinkingFormat === "together" && model.reasoning) {
+-		const togetherParams = params as Omit<typeof params, "reasoning_effort"> & {
+-			reasoning?: { enabled: boolean };
+-			reasoning_effort?: string;
+-		};
++		const togetherParams = params;
+ 		togetherParams.reasoning = { enabled: !!options?.reasoningEffort };
+ 		if (options?.reasoningEffort && compat.supportsReasoningEffort) {
+ 			togetherParams.reasoning_effort = model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
+ 		}
+ 	} else if (compat.thinkingFormat === "string-thinking" && model.reasoning) {
+-		const stringThinkingParams = params as typeof params & { thinking?: string };
++		const stringThinkingParams = params;
+ 		if (options?.reasoningEffort) {
+ 			stringThinkingParams.thinking = model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
+ 		} else if (model.thinkingLevelMap?.off !== null) {
+@@ -886,11 +885,11 @@
+ 		}
+ 	} else if (options?.reasoningEffort && model.reasoning && compat.supportsReasoningEffort) {
+ 		// OpenAI-style reasoning_effort
+-		(params as any).reasoning_effort = model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
++		params.reasoning_effort = model.thinkingLevelMap?.[options.reasoningEffort] ?? options.reasoningEffort;
+ 	} else if (!options?.reasoningEffort && model.reasoning && compat.supportsReasoningEffort) {
+ 		const offValue = model.thinkingLevelMap?.off;
+ 		if (typeof offValue === "string") {
+-			(params as any).reasoning_effort = offValue;
++			params.reasoning_effort = offValue;
+ 		}
+ 	}
+ 
+@@ -899,12 +898,12 @@
+ 	// share max_tokens here, so an uncapped reasoning phase can consume the whole
+ 	// response and leave no answer and no tool call.
+ 	if (thinkingTokenBudgetField && thinkingBudget !== undefined) {
+-		Object.assign(params, { [thinkingTokenBudgetField]: thinkingBudget });
++		params[thinkingTokenBudgetField] = thinkingBudget;
+ 	}
+ 
+ 	// OpenRouter provider routing preferences
+ 	if (model.compat?.openRouterRouting) {
+-		(params as any).provider = model.compat.openRouterRouting;
++		params.provider = model.compat.openRouterRouting;
+ 	}
+ 
+ 	// Vercel AI Gateway provider routing preferences
+@@ -914,14 +913,16 @@
+ 			const gatewayOptions: Record<string, string[]> = {};
+ 			if (routing.only) gatewayOptions.only = routing.only;
+ 			if (routing.order) gatewayOptions.order = routing.order;
+-			(params as any).providerOptions = { gateway: gatewayOptions };
++			params.providerOptions = { gateway: gatewayOptions };
+ 		}
+ 	}
+ 
+ 	// Last so model and request sampling parameters override named request fields.
+ 	const samplingParams = resolveSamplingParams(model, options?.reasoningEffort ?? "off", options?.samplingParams);
+ 	if (samplingParams) {
+-		Object.assign(params, samplingParams);
++		for (const [key, value] of Object.entries(samplingParams)) {
++			params[key] = value;
++		}
+ 	}
+ 
+ 	return params;
+@@ -1077,25 +1078,70 @@
+ 		| Extract<ChatCompletionMessageParam, { role: "user" }>,
+ 	cacheControl: OpenAICompatCacheControl,
+ ): boolean {
+-	const content = message.content;
+-	if (typeof content === "string") {
+-		if (content.length === 0) {
+-			return false;
+-		}
+-		message.content = [
+-			{
+-				type: "text",
+-				text: content,
+-				cache_control: cacheControl,
+-			},
+-		] as ChatCompletionTextPartWithCacheControl[];
+-		return true;
++	// Narrowed per role so every read and write goes through one concrete message type: a native build keeps one
++	// record layout per type and cannot write through the union or through an assertion to a wider part type.
++	switch (message.role) {
++		case "user": {
++			const content = message.content;
++			if (typeof content === "string") {
++				if (content.length === 0) return false;
++				message.content = [cacheControlledTextPart(content, cacheControl)];
++				return true;
++			}
++			return addCacheControlToLastTextPart(content, cacheControl);
++		}
++		case "assistant": {
++			const content = message.content;
++			if (typeof content === "string") {
++				if (content.length === 0) return false;
++				message.content = [cacheControlledTextPart(content, cacheControl)];
++				return true;
++			}
++			if (content === null || content === undefined) return false;
++			return addCacheControlToLastTextPart(content, cacheControl);
++		}
++		case "tool": {
++			const content = message.content;
++			if (typeof content === "string") {
++				if (content.length === 0) return false;
++				message.content = [cacheControlledTextPart(content, cacheControl)];
++				return true;
++			}
++			return addCacheControlToLastTextPart(content, cacheControl);
++		}
++		case "system": {
++			const content = message.content;
++			if (typeof content === "string") {
++				if (content.length === 0) return false;
++				message.content = [cacheControlledTextPart(content, cacheControl)];
++				return true;
++			}
++			return addCacheControlToLastTextPart(content, cacheControl);
++		}
++		case "developer": {
++			const content = message.content;
++			if (typeof content === "string") {
++				if (content.length === 0) return false;
++				message.content = [cacheControlledTextPart(content, cacheControl)];
++				return true;
++			}
++			return addCacheControlToLastTextPart(content, cacheControl);
++		}
+ 	}
++	return false;
++}
+ 
+-	if (!Array.isArray(content)) {
+-		return false;
+-	}
++function cacheControlledTextPart(
++	text: string,
++	cacheControl: OpenAICompatCacheControl,
++): ChatCompletionTextPartWithCacheControl {
++	return { type: "text", text, cache_control: cacheControl };
++}
+ 
++function addCacheControlToLastTextPart(
++	content: ReadonlyArray<{ type: string }>,
++	cacheControl: OpenAICompatCacheControl,
++): boolean {
+ 	for (let i = content.length - 1; i >= 0; i--) {
+ 		const part = content[i];
+ 		if (part?.type === "text") {
+@@ -1104,7 +1150,6 @@
+ 			return true;
+ 		}
+ 	}
+-
+ 	return false;
+ }
+ 
+@@ -1343,7 +1388,7 @@
+ 					tool_call_id: toolMsg.toolCallId,
+ 				};
+ 				if (compat.requiresToolResultName && toolMsg.toolName) {
+-					(toolResultMsg as any).name = toolMsg.toolName;
++					(toolResultMsg as ChatCompletionToolMessageParam & { name?: string }).name = toolMsg.toolName;
+ 				}
+ 				params.push(toolResultMsg);
+ 
+@@ -1421,7 +1466,9 @@
+ 	tools: Tool[],
+ 	compat: ResolvedOpenAICompletionsCompat,
+ ): OpenAI.Chat.Completions.ChatCompletionTool[] {
+-	return tools.map((tool) => {
++	// The callback's return type is spelled out: with an inferred one, scriptc keeps the elements in the literals'
++	// own layout, and the later cache_control write (addCacheControlToLastTool) is silently dropped.
++	return tools.map((tool): OpenAI.Chat.Completions.ChatCompletionTool => {
+ 		const grammar = resolveGrammarConstrainedSampling(tool, compat.supportsOpenAIGrammarTools);
+ 		if (grammar) {
+ 			return {
