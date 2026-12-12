@@ -1,0 +1,41 @@
+diff -u a/packages/coding-agent/src/core/agent-session.ts b/packages/coding-agent/src/core/agent-session.ts
+--- a/packages/coding-agent/src/core/agent-session.ts
++++ b/packages/coding-agent/src/core/agent-session.ts
+@@ -429,6 +429,17 @@
+ 	return direction === "forward" ? (currentIndex + 1) % length : (currentIndex - 1 + length) % length;
+ }
+ 
++/** pi-scriptc: a message's content as JSON with sorted keys, so two copies of one message compare equal. */
++function canonicalMessageKey(message: unknown): string {
++	return JSON.stringify(message, (_key, value: unknown) => {
++		if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
++		const record = value as Record<string, unknown>;
++		const sorted: Record<string, unknown> = {};
++		for (const key of Object.keys(record).sort()) sorted[key] = record[key];
++		return sorted;
++	});
++}
++
+ export class AgentSession {
+ 	readonly agent: Agent;
+ 	readonly sessionManager: SessionManager;
+@@ -1311,6 +1322,19 @@
+ 		for (const entry of [...this.sessionManager.getBranch()].reverse()) {
+ 			if (entry.type === "message" && entry.message === message) return entry.id;
+ 		}
++		// pi-scriptc: natively a message can reach here as a copy of the persisted one (a conversion between the
++		// layouts of AgentMessage and its members builds a new object, scriptc SC6001), so identity finds nothing and
++		// turn_end could not resolve its entry. The native build also matches by content, newest entry first. Under
++		// Node the identity checks above already answer, so this branch is native-only.
++		if (process.env.PI_SCRIPTC_NATIVE === "1") {
++			const wanted = canonicalMessageKey(message);
++			for (const entry of [...this.sessionManager.getBranch()].reverse()) {
++				if (entry.type === "message" && canonicalMessageKey(entry.message) === wanted) {
++					this._entryIdsByMessage.set(message, entry.id);
++					return entry.id;
++				}
++			}
++		}
+ 
+ 		const messageIndex = this.agent.state.messages.indexOf(message);
+ 		if (messageIndex < 0) return undefined;

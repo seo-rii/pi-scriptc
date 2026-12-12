@@ -749,7 +749,7 @@ function bindRuntime(entry: HostExtension): void {
 	};
 	rt.registerProvider = (name: string, config: ProviderConfig) => {
 		const { json, dropped } = providerConfigForWire(config);
-		if (dropped.length > 0) unsupported(`registerProvider("${name}") function-valued config: ${dropped.join(", ")} left out`);
+		if (dropped.length > 0) unsupported(`registerProvider("${name}") config members holding functions (${dropped.join(", ")})`);
 		fireAction("registerProvider", [name, json], ext);
 	};
 	rt.registerNativeProvider = (provider) => unsupported(`registerProvider(<native provider ${provider.id}>)`);
@@ -921,7 +921,7 @@ async function doImport(params: ImportParams): Promise<ImportResult> {
 	// them through its pi.
 	for (const { name, config } of rt.pendingProviderRegistrations) {
 		const { json, dropped } = providerConfigForWire(config);
-		if (dropped.length > 0) entry.unsupported.push(`registerProvider(${name}) function-valued config: ${dropped.join(", ")} left out`);
+		if (dropped.length > 0) entry.unsupported.push(`registerProvider(${name}) config members holding functions (${dropped.join(", ")})`);
 		entry.providers.push({ name, config: json });
 	}
 	rt.pendingProviderRegistrations = [];

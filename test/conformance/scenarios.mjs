@@ -211,7 +211,8 @@ export const scenarios = [
 			assert.equal(state.catalogHasEdgeModel, true, "the provider registered without its oauth functions");
 			assert.equal(state.allCount, true);
 			assert.deepEqual(state.signals, [{ defaulted: true }], "emit(undefined) reaches the listener as undefined");
-			assert.match(run.stderr, /oauth left out/);
+			assert.match(run.stderr, /registerProvider\(edge-provider\) config members holding functions \(oauth\) is not supported/);
+			assert.doesNotMatch(run.stderr, /could not resolve/);
 		},
 	},
 	{
