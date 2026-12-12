@@ -39,6 +39,7 @@ import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnost
 import { runPrintMode } from "pi-src/coding-agent/src/modes/print-mode.ts";
 import { runRpcMode } from "pi-src/coding-agent/src/modes/rpc/rpc-mode.ts";
 import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
+import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { type StaticExtension, selectStaticExtensions, staticExtensionNames } from "../../extensions/registry.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
@@ -401,5 +402,8 @@ export async function main(cliArgs: string[]): Promise<void> {
 		initialImages,
 	});
 	restoreStdout();
+	// The runtime is disposed (session_shutdown has run), so the extension host has nothing left to do. Under Node
+	// its pipes would otherwise keep this process alive.
+	await shutdownExtensionSidecar();
 	if (exitCode !== 0) process.exitCode = exitCode;
 }

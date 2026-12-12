@@ -21,8 +21,7 @@
  * values, no getters/setters, no generic classes, no dynamic import or eval.
  */
 
-import { spawn } from "node:child_process";
-import type { Socket } from "node:net";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import * as path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type {
@@ -263,8 +262,8 @@ export function buildCtxSnapshot(
 		const hasUI = attempt(() => ctx.hasUI);
 		if (typeof hasUI === "boolean") snapshot.hasUI = hasUI;
 		snapshot.model = attempt(() => ctx.model) ?? null;
-		const scoped = attempt(() => ctx.scopedModels);
-		if (Array.isArray(scoped)) snapshot.scopedModels = scoped.slice();
+		const scoped = attempt((): unknown[] => ctx.scopedModels.map((model): unknown => model));
+		if (scoped !== undefined) snapshot.scopedModels = scoped;
 		const thinkingLevel = attempt(() => ctx.thinkingLevel);
 		if (typeof thinkingLevel === "string") snapshot.thinkingLevel = thinkingLevel;
 		const isIdle = attempt(() => ctx.isIdle());
@@ -539,7 +538,7 @@ class SidecarConnection {
 	private readonly nodePath: string;
 	private readonly hostScript: string;
 	private stdin: Writable | undefined;
-	private stdoutSocket: Socket | undefined;
+	private child: ChildProcessWithoutNullStreams | undefined;
 	private referenced = false;
 	private running = false;
 	private exitCode: number | null = null;
@@ -574,7 +573,7 @@ class SidecarConnection {
 		const stdout: Readable = child.stdout;
 		const stderr: Readable = child.stderr;
 		this.stdin = child.stdin;
-		this.stdoutSocket = child.stdout as unknown as Socket;
+		this.child = child;
 		this.running = true;
 		this.exitPromise = new Promise<void>((resolve) => {
 			this.resolveExit = resolve;
@@ -600,10 +599,10 @@ class SidecarConnection {
 			this.onExit(code, signal ? `killed by ${signal}` : `exited with code ${String(code)}`);
 		});
 		// The host must not keep this process alive on its own: it is referenced only while a request waits.
+		// Only the child itself is unreferenced, not its pipes: the native runtime has no per-pipe ref/unref
+		// (the child's reference covers its pipes there). Under Node the open pipes still keep the process
+		// alive, so the worker shuts the host down explicitly (shutdownExtensionSidecar()) when it is done.
 		child.unref();
-		(child.stdin as unknown as Socket).unref();
-		(child.stderr as unknown as Socket).unref();
-		this.stdoutSocket.unref();
 	}
 
 	isRunning(): boolean {
@@ -654,11 +653,11 @@ class SidecarConnection {
 	}
 
 	private updateReference(): void {
-		const socket = this.stdoutSocket;
-		if (!socket) return;
+		const child = this.child;
+		if (!child) return;
 		const wanted = this.running && this.pending.size > 0;
-		if (wanted && !this.referenced) socket.ref();
-		if (!wanted && this.referenced) socket.unref();
+		if (wanted && !this.referenced) child.ref();
+		if (!wanted && this.referenced) child.unref();
 		this.referenced = wanted;
 	}
 

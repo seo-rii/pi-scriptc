@@ -53,6 +53,25 @@ native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). islan
 | `readline` | `line-reader.ts` | child process stdout에 대한 `createInterface` 미지원 |
 | 확장 import(jiti) | Node sidecar (`ext-sidecar.ts`) | jiti/Babel은 런타임 TS 컴파일러 |
 | 확장 모듈 해석 | `extension-resolution-sidecar.ts` (patch 0014) | `require.resolve`, 전체 패키지 가상 모듈 표 |
+| 등록된 API 구현 | `builtin-apis-native.ts` (patch 0015): `openai-completions` 하나 | 나머지 10개 API(Bedrock, Anthropic, Codex WebSocket 등)가 미지원 기능을 많이 씀 |
+| 내장 provider 카탈로그 | `providers-all-native.ts`: 빈 카탈로그 | 모델은 `models.json`과 확장에서 온다. 카탈로그 전체가 OAuth 동적 import를 끌어들임 |
+| `compat.ts`의 재수출(이미지 생성, legacy alias) | `compat-surface-native.ts` (patch 0016) | 위와 같음 |
+| OpenRouter 카탈로그 개인화 | `openrouter-native.ts`: 카탈로그를 그대로 반환 | 내장 OpenRouter provider가 profile에 없음 |
+
+### profile 치환(substitution)
+
+위 표에서 "patch 00NN"으로 표시한 항목은 **specifier 치환**으로 구현한다. patch는 upstream의 import 하나를 가상 specifier
+(`pi-scriptc-builtin-apis` 등)로 바꾸기만 하고, `scripts/stage.mjs`의 `substitutions` 표가 그 specifier를 어느 파일로 연결할지
+정한다.
+
+| 설정 | 연결 대상 | 쓰는 곳 |
+| --- | --- | --- |
+| `tsconfig.json` | `native` (profile 구현) | scriptc native 빌드, 그리고 그와 비교하는 Node 번들 |
+| `tsconfig.upstream-sdk.json` | `real` (upstream 원래 코드를 옮긴 모듈) | 원래 의존성으로 도는 Node 기준선 |
+| `.stage/profile-substitutions.json` | `real` | `pi-ext-host.mjs` 빌드 (sidecar는 실제 jiti와 전체 카탈로그를 씀) |
+
+그래서 native와 비교 대상 Node 번들은 **같은 profile**을 컴파일한다. 비교에서 나온 차이는 profile 차이가 아니라 컴파일러·런타임 차이다.
+profile 덕분에 Node 번들은 13 MB에서 4.2 MB로, native 빌드가 보는 모듈은 1666개에서 약 1280개로 줄었다.
 
 각 patch가 무엇을 왜 바꾸는지는 patch 파일 이름과 본문, 그리고 [scriptc-findings.md](scriptc-findings.md)에 있다.
 
@@ -63,6 +82,10 @@ native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). islan
 
 - `--static-extensions all|none|a,b` : 빌드에 넣은 정적 확장 중 무엇을 켤지 (기본 `none`).
 - `--run-manifest <file>` : 실행 manifest(JSON) 기록. API 키 인자는 `<redacted>`로 바뀐다.
+
+print·json 모드는 끝날 때 동적 확장 host를 명시적으로 종료한다(`shutdownExtensionSidecar()`). native 런타임에는 pipe 단위
+`ref`/`unref`가 없어서, host가 프로세스를 붙잡지 않게 하는 일을 child 하나의 `ref`/`unref`로만 한다. Node에서는 열린 pipe가
+프로세스를 붙잡으므로 명시적 종료가 필요하다. rpc 모드는 입력이 끝나면 Pi 원본 `shutdown()`이 `process.exit`로 끝낸다.
 
 interactive TUI, `--resume` 선택기, `--export`, `--fork`는 포함하지 않았고 요청하면 명시적으로 거부한다.
 

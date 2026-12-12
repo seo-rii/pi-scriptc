@@ -3,8 +3,9 @@
 //
 //   node scripts/capture-stage-edits.mjs snapshot          copy .stage/pi to .stage/pi.base (before editing)
 //   node scripts/capture-stage-edits.mjs status            list files that differ from the snapshot
-//   node scripts/capture-stage-edits.mjs write <NNNN> <name> [--package <pkg>]...
-//        write the differences as patches/pi/<NNNN>-<name>.patch (only files under the given packages, if any);
+//   node scripts/capture-stage-edits.mjs write <NNNN> <name> [--package <pkg>]... [--path <prefix>]...
+//        write the differences as patches/pi/<NNNN>-<name>.patch (only files under the given packages or path
+//        prefixes, relative to the staged tree, if any are given);
 //        files that come from overlays/pi are copied back to the overlay instead of being patched.
 //
 // Patches are written relative to the staged tree (a/packages/..., b/packages/...), like the existing ones, and
@@ -52,11 +53,15 @@ if (command === "snapshot") {
 	for (const change of changedFiles()) console.log(`${change.added ? "A" : change.removed ? "D" : "M"} ${change.file}`);
 } else if (command === "write") {
 	const [number, name] = args;
-	if (!/^\d{4}$/.test(number ?? "") || !name) throw new Error("usage: write <NNNN> <name> [--package <pkg>]...");
-	const packages = [];
-	for (let i = 2; i < args.length; i++) if (args[i] === "--package") packages.push(args[++i]);
+	if (!/^\d{4}$/.test(number ?? "") || !name) throw new Error("usage: write <NNNN> <name> [--package <pkg>]... [--path <prefix>]...");
+	const prefixes = [];
+	for (let i = 2; i < args.length; i++) {
+		if (args[i] === "--package") prefixes.push(`packages/${args[++i]}/`);
+		else if (args[i] === "--path") prefixes.push(args[++i]);
+		else throw new Error(`unknown option: ${args[i]}`);
+	}
 	const selected = changedFiles().filter(
-		(change) => packages.length === 0 || packages.some((pkg) => change.file.startsWith(`packages/${pkg}/`)),
+		(change) => prefixes.length === 0 || prefixes.some((prefix) => change.file.startsWith(prefix)),
 	);
 	let patch = "";
 	for (const change of selected) {
@@ -80,6 +85,6 @@ if (command === "snapshot") {
 		console.log(`wrote ${path.relative(root, out)}`);
 	}
 } else {
-	console.error("usage: capture-stage-edits.mjs snapshot | status | write <NNNN> <name> [--package <pkg>]...");
+	console.error("usage: capture-stage-edits.mjs snapshot | status | write <NNNN> <name> [--package <pkg>]... [--path <prefix>]...");
 	process.exit(2);
 }

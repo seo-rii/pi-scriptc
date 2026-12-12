@@ -1,0 +1,256 @@
+diff -u a/packages/coding-agent/src/core/extensions/types.ts b/packages/coding-agent/src/core/extensions/types.ts
+--- a/packages/coding-agent/src/core/extensions/types.ts
++++ b/packages/coding-agent/src/core/extensions/types.ts
+@@ -715,7 +715,19 @@
+ 
+ type AnyToolDefinition = ToolDefinition<any, any, any>;
+ 
+-export type ToolRenderers = Pick<AnyToolDefinition, "renderShell" | "renderCall" | "renderResult">;
++// pi-scriptc: spelled out instead of Pick<AnyToolDefinition, ...>. With the Pick, scriptc 0.5.2 laid out
++// `Extension` two different ways (once with the renderers cut to `unknown`, once with `execute`'s onUpdate
++// cut), and refused the conversions between them (docs/scriptc-findings.md).
++export interface ToolRenderers {
++	renderShell?: "default" | "self";
++	renderCall?: (args: any, theme: Theme, context: ToolRenderContext<any, any>) => Component;
++	renderResult?: (
++		result: AgentToolResult<any>,
++		options: ToolRenderResultOptions,
++		theme: Theme,
++		context: ToolRenderContext<any, any>,
++	) => Component;
++}
+ 
+ /**
+  * Chooses how calls to a tool are drawn, including tools that are not registered. `next()` returns
+@@ -2171,10 +2183,14 @@
+ export type GetActiveToolsHandler = () => string[];
+ 
+ /** Tool info with name, description, parameter schema, prompt guidelines, and source metadata. */
+-export type ToolInfo = Pick<
+-	ToolDefinition,
+-	"name" | "description" | "parameters" | "outputSchema" | "promptGuidelines" | "reachesTools"
+-> & {
++// pi-scriptc: spelled out instead of Pick<ToolDefinition, ...> (see ToolRenderers).
++export type ToolInfo = {
++	name: string;
++	description: string;
++	parameters: TSchema;
++	outputSchema?: TSchema;
++	promptGuidelines?: string[];
++	reachesTools?: (input: Record<string, unknown>) => "all" | readonly string[];
+ 	exposure: ToolExposure;
+ 	namespace?: ToolNamespace;
+ 	annotations?: ToolAnnotations;
+diff -u a/packages/coding-agent/src/modes/rpc/jsonl.ts b/packages/coding-agent/src/modes/rpc/jsonl.ts
+--- a/packages/coding-agent/src/modes/rpc/jsonl.ts
++++ b/packages/coding-agent/src/modes/rpc/jsonl.ts
+@@ -53,3 +53,45 @@
+ 		stream.off("end", onEnd);
+ 	};
+ }
++
++/**
++ * pi-scriptc: {@link attachJsonlLineReader} for `process.stdin`.
++ *
++ * The native build cannot pass `process.stdin` where a `Readable` is expected, and only accepts
++ * `data` listeners typed with a single chunk type, so stdin gets its own reader with the same
++ * LF-only framing.
++ */
++export function attachJsonlStdinReader(onLine: (line: string) => void): () => void {
++	const decoder = new StringDecoder("utf8");
++	let buffer = "";
++
++	const emitLine = (line: string) => {
++		onLine(line.endsWith("\r") ? line.slice(0, -1) : line);
++	};
++
++	const onData = (chunk: Uint8Array) => {
++		const text = decoder.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
++		let start = 0;
++		for (let newlineIndex = text.indexOf("\n"); newlineIndex !== -1; newlineIndex = text.indexOf("\n", start)) {
++			const line = buffer + text.slice(start, newlineIndex);
++			buffer = "";
++			start = newlineIndex + 1;
++			emitLine(line);
++		}
++		buffer += text.slice(start);
++	};
++
++	const onEnd = () => {
++		const line = buffer + decoder.end();
++		buffer = "";
++		if (line.length > 0) emitLine(line);
++	};
++
++	process.stdin.on("data", onData);
++	process.stdin.on("end", onEnd);
++
++	return () => {
++		process.stdin.off("data", onData);
++		process.stdin.off("end", onEnd);
++	};
++}
+diff -u a/packages/coding-agent/src/modes/rpc/rpc-mode.ts b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
+--- a/packages/coding-agent/src/modes/rpc/rpc-mode.ts
++++ b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
+@@ -29,7 +29,7 @@
+ import { writeDiagnosticsToStderr } from "../diagnostics-stderr.ts";
+ import { type Theme, theme } from "../interactive/theme/theme.ts";
+ import { toJsonEvent } from "../json-event.ts";
+-import { attachJsonlLineReader, serializeJsonLine } from "./jsonl.ts";
++import { attachJsonlStdinReader, serializeJsonLine } from "./jsonl.ts";
+ import type {
+ 	RpcCommand,
+ 	RpcExtensionUIRequest,
+@@ -52,6 +52,61 @@
+  * Run in RPC mode.
+  * Listens for JSON commands on stdin, outputs events and responses on stdout.
+  */
++type PendingExtensionRequests = Map<
++	string,
++	{ resolve: (value: any) => void; reject: (error: Error) => void }
++>;
++
++/**
++ * Helper for dialog methods with signal/timeout support.
++ *
++ * pi-scriptc: top-level instead of nested in runRpcMode(), because the native build only supports
++ * top-level generic function declarations.
++ */
++function createDialogPromise<T>(
++	pendingExtensionRequests: PendingExtensionRequests,
++	output: (obj: RpcResponse | RpcExtensionUIRequest | object) => void,
++	opts: ExtensionUIDialogOptions | undefined,
++	defaultValue: T,
++	request: Record<string, unknown>,
++	parseResponse: (response: RpcExtensionUIResponse) => T,
++): Promise<T> {
++	if (opts?.signal?.aborted) return Promise.resolve(defaultValue);
++
++	const id = crypto.randomUUID();
++	return new Promise((resolve, reject) => {
++		let timeoutId: ReturnType<typeof setTimeout> | undefined;
++
++		const cleanup = () => {
++			if (timeoutId) clearTimeout(timeoutId);
++			opts?.signal?.removeEventListener("abort", onAbort);
++			pendingExtensionRequests.delete(id);
++		};
++
++		const onAbort = () => {
++			cleanup();
++			resolve(defaultValue);
++		};
++		opts?.signal?.addEventListener("abort", onAbort, { once: true });
++
++		if (opts?.timeout) {
++			timeoutId = setTimeout(() => {
++				cleanup();
++				resolve(defaultValue);
++			}, opts.timeout);
++		}
++
++		pendingExtensionRequests.set(id, {
++			resolve: (response: RpcExtensionUIResponse) => {
++				cleanup();
++				resolve(parseResponse(response));
++			},
++			reject,
++		});
++		output({ type: "extension_ui_request", id, ...request } as RpcExtensionUIRequest);
++	});
++}
++
+ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<never> {
+ 	takeOverStdout();
+ 	let session = runtimeHost.session;
+@@ -78,10 +133,7 @@
+ 	};
+ 
+ 	// Pending extension UI requests waiting for response
+-	const pendingExtensionRequests = new Map<
+-		string,
+-		{ resolve: (value: any) => void; reject: (error: Error) => void }
+-	>();
++	const pendingExtensionRequests: PendingExtensionRequests = new Map();
+ 
+ 	// Extension shutdown requests (ctx.shutdown()) wait until input is attached, no command is
+ 	// being handled, and the session is idle. See checkShutdownRequested().
+@@ -92,65 +144,22 @@
+ 	// SIGTERM/SIGHUP received so far. Only a repeated signal forces exit during shutdown.
+ 	let signalCount = 0;
+ 
+-	/** Helper for dialog methods with signal/timeout support */
+-	function createDialogPromise<T>(
+-		opts: ExtensionUIDialogOptions | undefined,
+-		defaultValue: T,
+-		request: Record<string, unknown>,
+-		parseResponse: (response: RpcExtensionUIResponse) => T,
+-	): Promise<T> {
+-		if (opts?.signal?.aborted) return Promise.resolve(defaultValue);
+-
+-		const id = crypto.randomUUID();
+-		return new Promise((resolve, reject) => {
+-			let timeoutId: ReturnType<typeof setTimeout> | undefined;
+-
+-			const cleanup = () => {
+-				if (timeoutId) clearTimeout(timeoutId);
+-				opts?.signal?.removeEventListener("abort", onAbort);
+-				pendingExtensionRequests.delete(id);
+-			};
+-
+-			const onAbort = () => {
+-				cleanup();
+-				resolve(defaultValue);
+-			};
+-			opts?.signal?.addEventListener("abort", onAbort, { once: true });
+-
+-			if (opts?.timeout) {
+-				timeoutId = setTimeout(() => {
+-					cleanup();
+-					resolve(defaultValue);
+-				}, opts.timeout);
+-			}
+-
+-			pendingExtensionRequests.set(id, {
+-				resolve: (response: RpcExtensionUIResponse) => {
+-					cleanup();
+-					resolve(parseResponse(response));
+-				},
+-				reject,
+-			});
+-			output({ type: "extension_ui_request", id, ...request } as RpcExtensionUIRequest);
+-		});
+-	}
+-
+ 	/**
+ 	 * Create an extension UI context that uses the RPC protocol.
+ 	 */
+ 	const createExtensionUIContext = (): ExtensionUIContext => ({
+ 		select: (title, options, opts) =>
+-			createDialogPromise(opts, undefined, { method: "select", title, options, timeout: opts?.timeout }, (r) =>
++			createDialogPromise(pendingExtensionRequests, output, opts, undefined, { method: "select", title, options, timeout: opts?.timeout }, (r) =>
+ 				"cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined,
+ 			),
+ 
+ 		confirm: (title, message, opts) =>
+-			createDialogPromise(opts, false, { method: "confirm", title, message, timeout: opts?.timeout }, (r) =>
++			createDialogPromise(pendingExtensionRequests, output, opts, false, { method: "confirm", title, message, timeout: opts?.timeout }, (r) =>
+ 				"cancelled" in r && r.cancelled ? false : "confirmed" in r ? r.confirmed : false,
+ 			),
+ 
+ 		input: (title, placeholder, opts) =>
+-			createDialogPromise(opts, undefined, { method: "input", title, placeholder, timeout: opts?.timeout }, (r) =>
++			createDialogPromise(pendingExtensionRequests, output, opts, undefined, { method: "input", title, placeholder, timeout: opts?.timeout }, (r) =>
+ 				"cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined,
+ 			),
+ 
+@@ -820,7 +829,7 @@
+ 	process.stdin.on("end", onInputEnd);
+ 
+ 	detachInput = (() => {
+-		const detachJsonl = attachJsonlLineReader(process.stdin, (line) => {
++		const detachJsonl = attachJsonlStdinReader((line) => {
+ 			void handleInputLine(line);
+ 		});
+ 		return () => {

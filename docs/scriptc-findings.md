@@ -3,7 +3,7 @@
 Pi를 islands-off native profile로 컴파일하면서 실제로 만난 문제를 기록한다. 각 항목에 재현 위치와 pi-scriptc의 대응을 적는다.
 여기 적지 않은 문제가 없다는 뜻은 아니다. 이 목록은 이 저장소가 지나간 경로에서 관찰한 것만 담는다.
 
-## 1. 잘못된 컴파일(조용한 결과 차이)
+## 1. 잘못된 컴파일과 layout 문제 (1.1, 1.2는 오류 없이 결과가 달라짐)
 
 ### 1.1 `Array.map` callback의 여러 object literal 모양 → 이후 멤버 쓰기 소실
 
@@ -21,6 +21,21 @@ native에서만 빠졌다. 요청 본문 비교로 발견했다.
 
 - 재현: `test/scriptc-repros/filehandle-readstream-hang.ts`
 - 대응: patch 0012에서 `handle.read` 반복(64 KiB)으로 바꿈. 작은 파일, 200 KB, 1바이트, `/proc` 파일에서 Node와 같음을 확인.
+
+### 1.3 같은 interface가 문맥에 따라 다른 layout을 받음 (빌드 오류로 드러남)
+
+Pi의 `Extension` interface 하나가 native 빌드 안에서 두 가지 layout으로 펼쳐졌다. 한쪽은 `toolRenderers`의 resolver
+반환형이 `unknown`으로 잘렸고, 다른 쪽은 도구 `execute`의 `onUpdate` 인자가 `(unknown) => void`로 잘렸다. 같은 파일에서
+둘 다 `Promise<Extension>`으로 선언한 두 함수 사이의 `return`조차 SC2002("record shapes must match exactly")로 거부됐다
+(`loader.ts`, `runner.ts`의 `emit` 인스턴스 27곳, `resource-loader.ts`). 진단의 타입 문자열은 4096자에서 잘려서 갈라지는
+지점을 직접 찾아야 했다(전체 로그에서 expected/got 문자열의 첫 차이 위치를 비교).
+
+- 공통점: 잘린 두 곳 모두 `ToolDefinition<any, any, any>`를 `Pick`으로 다시 쓰는 타입(`ToolRenderers`, `ToolInfo`)과
+  `any` 기본값 generic(`AgentToolUpdateCallback<T = any>`)에 걸려 있었다. 원인을 컴파일러 안에서 확인하지는 못했다.
+- 작은 재현(같은 타입을 import해 같은 패턴을 쓰는 파일)에서는 재현되지 않았다. 전체 그래프에서 타입을 처음 만나는 경로에
+  따라 달라지는 것으로 보인다.
+- 대응: patch 0017에서 `ToolRenderers`와 `ToolInfo`를 `Pick` 대신 필드를 직접 적은 타입으로 바꿈. 이후 해당 오류 31개가
+  모두 사라졌다. 타입 검사(tsc) 결과는 그대로다.
 
 ## 2. 관찰 가능한 런타임 차이 (문서화한 divergence)
 
@@ -45,6 +60,11 @@ native에서만 빠졌다. 요청 본문 비교로 발견했다.
 | `readline.createInterface`(child stdout) | island 필요 | grep/find | patch 0011 + `line-reader.ts` |
 | CJS `require`/`createRequire` | SC8005 (island 필요) | provider-env, 확장 loader | patch 0010, 0014 |
 | `worker_threads` | island 필요 | 이미지 resize worker | overlay `image-resize.ts`(in-process) |
+| 중첩된 generic 함수 선언 | SC1090 (top-level generic 함수 선언만 지원) | rpc 모드 `createDialogPromise<T>` | 의존 값을 인자로 받는 top-level 함수로 옮김 |
+| `process.stdin`을 `Readable` 인자로 전달 | SC1090 (`'WriteStream' values where 'Readable' is expected`) | rpc 모드 JSONL reader | stdin 전용 reader `attachJsonlStdinReader` |
+| `data` listener 인자가 `string \| Buffer` union | SC1090 (`Uint8Array` 또는 `string` 하나만) | 같은 곳 | `Uint8Array` listener + `StringDecoder` |
+| child stdio를 `net.Socket`으로 cast해 `ref`/`unref` | SC2003 (`Readable` → `Socket \| undefined`) | 확장 sidecar 연결 | child의 `ref`/`unref`만 사용, worker가 끝날 때 host를 명시적으로 종료 |
+| generic helper가 반환한 `readonly T[] \| undefined`를 `Array.isArray`로 좁혀 capture | SC1090 (runtime-optional capture) | sidecar ctx snapshot | helper 안에서 배열을 만들고 `!== undefined`로 좁힘 |
 
 ## 4. 런타임 표현 오류
 
