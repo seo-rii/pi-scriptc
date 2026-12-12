@@ -1,0 +1,38 @@
+diff -u a/packages/coding-agent/src/core/extensions/runner.ts b/packages/coding-agent/src/core/extensions/runner.ts
+--- a/packages/coding-agent/src/core/extensions/runner.ts
++++ b/packages/coding-agent/src/core/extensions/runner.ts
+@@ -1066,7 +1066,10 @@
+ 				} as TurnEndEvent | AgentBeforeSettleEvent;
+ 				try {
+ 					const handlerResult = (await handler(event, ctx)) as BoundaryResult | undefined;
++					// pi-scriptc: in-place edits of event.entries are read from the event; natively the spread literal
++					// holds a converted copy of `entries` (see emitContext). Under Node both are one array.
+ 					if (handlerResult?.entries !== undefined) entries = handlerResult.entries;
++					else entries = event.entries;
+ 					if (handlerResult?.continue !== undefined) shouldContinue = handlerResult.continue;
+ 				} catch (err) {
+ 					this.emitError({
+@@ -1328,9 +1331,12 @@
+ 					const handlerResult = (await handler(event, ctx)) as ContextEventResult | undefined;
+ 
+ 					// Handlers may return a new list or edit event.messages in place.
++					// pi-scriptc: read the in-place edit from event.messages, not from visibleMessages. Natively, storing
++					// the filter() result in the event literal converts it to ContextEvent's layout, which copies it
++					// (scriptc SC6001), so the two are different arrays; under Node they are one and this is the same.
+ 					const returned =
+ 						handlerResult?.messages ??
+-						(sameMessages(visibleMessages, visibleSnapshot) ? undefined : visibleMessages);
++						(sameMessages(event.messages, visibleSnapshot) ? undefined : event.messages);
+ 					if (!returned) continue;
+ 					currentMessages = restoreSystemMessages(currentMessages, visibleSnapshot, returned);
+ 				} catch (err) {
+@@ -1352,7 +1358,8 @@
+ 					const hadLeadingSystemMessage = currentMessages[0]?.role === "system";
+ 					const event: ContextWithSystemEvent = { type: "context_with_system", messages: currentMessages };
+ 					const handlerResult = (await handler(event, ctx)) as ContextEventResult | undefined;
+-					currentMessages = handlerResult?.messages ?? currentMessages;
++					// pi-scriptc: in-place edits are read from the event (see emitContext).
++					currentMessages = handlerResult?.messages ?? event.messages;
+ 					// Providers read the prompt and initial tools from the leading system message.
+ 					// Losing it is never intended; report it but honor the handler's output.
+ 					if (hadLeadingSystemMessage && currentMessages[0]?.role !== "system") {
