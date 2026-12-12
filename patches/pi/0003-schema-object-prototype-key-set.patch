@@ -1,0 +1,37 @@
+diff --git a/packages/schema/src/compiler.ts b/packages/schema/src/compiler.ts
+index eb4492977..63e0f82e9 100644
+--- a/packages/schema/src/compiler.ts
++++ b/packages/schema/src/compiler.ts
+@@ -71,6 +71,23 @@ import type { Check, CompileOptions, FormatCheck, JsonSchema, SchemaObject } fro
+ /** Thrown when a compile without dynamic scope tracking meets a bookended `$dynamicRef`: compile again with it. */
+ export const RESTART = Symbol("restart");
+ 
++// The names `k in Object.prototype` is true for: Object.prototype's own properties (its prototype is null). Spelled
++// out, so the check needs no prototype reflection (pi-scriptc: scriptc does not lower `in Object.prototype`).
++const OBJECT_PROTOTYPE_KEYS: ReadonlySet<string> = new Set([
++	"constructor",
++	"__defineGetter__",
++	"__defineSetter__",
++	"hasOwnProperty",
++	"__lookupGetter__",
++	"__lookupSetter__",
++	"isPrototypeOf",
++	"propertyIsEnumerable",
++	"toString",
++	"valueOf",
++	"__proto__",
++	"toLocaleString",
++]);
++
+ /** One compile of a schema. Its caches and indexes are garbage once the root check is built. */
+ export class Compiler {
+ 	readonly r: Resolver;
+@@ -345,7 +362,7 @@ export class Compiler {
+ 			const check = this.check(properties[k], base);
+ 			const leaf = leafOf(check);
+ 			const flags =
+-				(leaf?.[0] ?? 0) | (required.includes(k) ? REQUIRED : 0) | (k in Object.prototype ? INHERITED : 0);
++				(leaf?.[0] ?? 0) | (required.includes(k) ? REQUIRED : 0) | (OBJECT_PROTOTYPE_KEYS.has(k) ? INHERITED : 0);
+ 			entries.push(k, leaf === undefined ? check : leaf[1], flags);
+ 		}
+ 		const extraRequired = required.filter((k) => !Object.hasOwn(properties, k));

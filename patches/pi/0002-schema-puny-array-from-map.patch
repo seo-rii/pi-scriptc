@@ -1,0 +1,13 @@
+diff --git a/packages/schema/src/formats/typebox/idna/format/puny.ts b/packages/schema/src/formats/typebox/idna/format/puny.ts
+index c1409ffac..e1e9fbb58 100644
+--- a/packages/schema/src/formats/typebox/idna/format/puny.ts
++++ b/packages/schema/src/formats/typebox/idna/format/puny.ts
+@@ -131,7 +131,7 @@ export function Encode(input: string): string {
+ 	const basicLength = basic.length;
+ 	const result = basicLength > 0 ? [basic, "-"] : [];
+ 	// Extract unicode codepoints
+-	const codePoints = Array.from(input, (char) => char.codePointAt(0)!);
++	const codePoints = Array.from(input).map((char) => char.codePointAt(0)!);
+ 	let n = PUNYCODE_INITIAL_N;
+ 	let delta = 0;
+ 	let bias = PUNYCODE_INITIAL_BIAS;

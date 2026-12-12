@@ -1,0 +1,31 @@
+{
+	"extends": "./upstream/pi/tsconfig.base.json",
+	"compilerOptions": {
+		"noEmit": true,
+		"baseUrl": ".",
+		"paths": {
+			"@earendil-works/pi-ai": [".stage/pi/packages/ai/src/index.ts"],
+			"@earendil-works/pi-ai/*": [".stage/pi/packages/ai/src/*.ts"],
+			"@earendil-works/pi-agent-core": [".stage/pi/packages/agent/src/index.ts"],
+			"@earendil-works/pi-schema": [".stage/pi/packages/schema/src/index.ts"],
+			"@earendil-works/pi-schema/formats": [".stage/pi/packages/schema/src/formats/index.ts"],
+			"@earendil-works/pi-schema/*": [".stage/pi/packages/schema/src/*.ts"],
+			"@earendil-works/pi-telemetry": [".stage/pi/packages/telemetry/src/index.ts"],
+			"@earendil-works/pi-telemetry/*": [".stage/pi/packages/telemetry/src/*.ts"],
+			"@earendil-works/pi-tui": [".stage/pi/packages/tui/src/index.ts"],
+			"@earendil-works/pi-mcp": [".stage/pi/packages/mcp/src/index.ts"],
+			"@earendil-works/pi-mcp/*": [".stage/pi/packages/mcp/src/*.ts"],
+			"@earendil-works/pi-codemode": [".stage/pi/packages/codemode/src/index.ts"],
+			"@earendil-works/pi-codemode/*": [".stage/pi/packages/codemode/src/*.ts"],
+			"@earendil-works/pi-coding-agent": [".stage/pi/packages/coding-agent/src/index.ts"],
+			"pi-src/*": [".stage/pi/packages/*"]
+		}
+	},
+	"include": [
+		"experiments",
+		"src",
+		"extensions",
+		".stage/pi/packages/coding-agent/src/utils/highlight-js.d.ts",
+		".stage/pi/packages/coding-agent/src/bun/quickjs-wasm.d.ts"
+	]
+}

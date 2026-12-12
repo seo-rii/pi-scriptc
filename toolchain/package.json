@@ -1,0 +1,11 @@
+{
+  "name": "pi-scriptc-toolchain",
+  "version": "1.0.0",
+  "description": "Pinned build toolchain: scriptc compiler and the Node it requires",
+  "license": "MIT",
+  "dependencies": {
+    "node": "24.24.0",
+    "scriptc": "0.5.2"
+  },
+  "private": true
+}
