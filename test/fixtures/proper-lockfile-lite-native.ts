@@ -301,7 +301,15 @@ async function pathScenarios(dir: string, out: string[]): Promise<void> {
 	fs.mkdirSync(trustDir);
 	const trustFile = path.join(trustDir, "trusted.json");
 	const trustLock = `${trustFile}.lock`;
-	const releaseTrust = lockfile.lockSync(trustDir, { realpath: false, lockfilePath: trustLock });
+	// The "default path while held" step below locks trustDir again, which replaces this lock's entry in the module's
+	// lock map (proper-lockfile@4.1.2 does the same), so this lock's update timer is never cleared. When the whole run
+	// takes longer than the update interval (5 s, seen on windows-latest), that timer fires after the temp directory is
+	// gone and reports ECOMPROMISED, which the default handler throws. Ignore it here, for the package and the adapter.
+	const releaseTrust = lockfile.lockSync(trustDir, {
+		realpath: false,
+		lockfilePath: trustLock,
+		onCompromised: () => {},
+	});
 	out.push(`path lockfilePath: ${exists(trustLock)} ${exists(`${trustDir}.lock`)}`);
 	out.push(`path lockfilePath check: ${lockfile.checkSync(trustDir, { realpath: false, lockfilePath: trustLock })}`);
 	out.push(`path lockfilePath check default path: ${lockfile.checkSync(trustDir, { realpath: false })}`);
