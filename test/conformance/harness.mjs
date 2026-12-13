@@ -211,7 +211,8 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
 
 const HEX_ID = /^[0-9a-f]{8}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const VOLATILE_NUMBER_KEYS = new Set(["timestamp", "durationMs", "delayMs", "wallMs"]);
+// wall_time_seconds: the bash tool's measured run time (structuredContent), rounded to 0.1 s, so it differs by run.
+const VOLATILE_NUMBER_KEYS = new Set(["timestamp", "durationMs", "delayMs", "wallMs", "wall_time_seconds"]);
 
 /**
  * Make two runs comparable: sorted keys (native JSON.stringify writes declared members first, see divergence D2),
