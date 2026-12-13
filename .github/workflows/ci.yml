@@ -19,11 +19,12 @@ jobs:
         include:
           - os: ubuntu-latest
             experimental: false
-          # Windows is the plan's primary target, but scriptc 0.5.2 cannot build the worker there: its windows-x64
-          # runtime pack carries no ICU, so a program that uses Intl fails with SC3002 (Pi does: localeCompare,
-          # toLocaleString, normalize, Intl.Segmenter). This job runs the Node worker and its conformance on Windows,
-          # the adapters' native halves where they build, and checks that the native blocker still holds.
-          # Reported, not gated. See docs/scriptc-findings.md, section 7.
+          # Windows is the plan's primary target, but scriptc 0.5.2 cannot build the worker on a Windows host (the
+          # compiler crashes), and its windows-x64 runtime pack carries no ICU, so a program that uses Intl fails with
+          # SC3002 (Pi does: localeCompare, toLocaleString, normalize, Intl.Segmenter). This job runs the Node worker
+          # and its conformance on Windows, the adapters' native halves where they build, and checks that the native
+          # blocker still holds. The native Windows worker is cross-built on Linux with the Intl overlay and tested
+          # by the windows-native-* jobs below. Reported, not gated. See docs/scriptc-findings.md, section 7.
           - os: windows-latest
             experimental: true
     runs-on: ${{ matrix.os }}
@@ -169,3 +170,160 @@ jobs:
             out/native/pi-package
             out/native/pi-native.build.txt
             .stage/stage-manifest.json
+
+  # The native Windows worker, built the way that works: cross-compiled on Linux against the win32 runtime pack with
+  # the Intl overlay from seo-rii/scriptc-intl-windows installed (SC3002 otherwise), then run on Windows by the next
+  # job. Building on a Windows host still crashes scriptc 0.5.2 (see build-and-conform). The overlay repository is
+  # private: the job needs a token that can read it in the SCRIPTC_INTL_WINDOWS_TOKEN secret, and without one it
+  # reports that and builds nothing. See docs/scriptc-findings.md, section 7.
+  windows-native-cross:
+    name: windows native worker (cross-built on Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      built: ${{ steps.build.outcome == 'success' }}
+    env:
+      # The overlay commit this worker is built and tested with.
+      OVERLAY_REF: ebed22efda86af17c988d6d83ffb49354f3e3ede
+    steps:
+      # The token is given only to this check and to the checkout below (not kept in its git config), so Pi's npm
+      # install scripts and the build never see it.
+      - name: Overlay available?
+        id: overlay
+        env:
+          OVERLAY_TOKEN: ${{ secrets.SCRIPTC_INTL_WINDOWS_TOKEN }}
+        run: |
+          if [ -z "$OVERLAY_TOKEN" ]; then
+            echo "::warning::SCRIPTC_INTL_WINDOWS_TOKEN is not set; the native Windows worker is not built"
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Keep LF line endings (patches must match upstream byte for byte)
+        if: steps.overlay.outputs.available == 'true'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        if: steps.overlay.outputs.available == 'true'
+        with:
+          submodules: true
+
+      - name: Check out scriptc-intl-windows
+        if: steps.overlay.outputs.available == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/scriptc-intl-windows
+          ref: ${{ env.OVERLAY_REF }}
+          token: ${{ secrets.SCRIPTC_INTL_WINDOWS_TOKEN }}
+          persist-credentials: false
+          path: .scriptc-intl-windows
+
+      - uses: actions/setup-node@v4
+        if: steps.overlay.outputs.available == 'true'
+        with:
+          node-version: 22
+
+      # The overlay was built and checked with zig 0.16.0 (its ICU objects and libunwind come from that toolchain).
+      - uses: mlugg/setup-zig@v2
+        if: steps.overlay.outputs.available == 'true'
+        with:
+          version: 0.16.0
+
+      - name: Install Pi's dependencies, the toolchain and the win32 runtime pack
+        if: steps.overlay.outputs.available == 'true'
+        run: |
+          (cd upstream/pi && npm ci)
+          npm ci --prefix toolchain
+          # npm skips the pack on Linux (its os field says win32); --force installs it for cross-compiling.
+          npm install --prefix toolchain --no-save --force @scriptc/runtime-win32-x64-msvc@0.5.2
+
+      - name: Install the Intl overlay into the win32 pack
+        if: steps.overlay.outputs.available == 'true'
+        run: |
+          node .scriptc-intl-windows/bin/scriptc-intl-windows.mjs install --pack toolchain/node_modules/@scriptc/runtime-win32-x64-msvc
+          node .scriptc-intl-windows/bin/scriptc-intl-windows.mjs status --pack toolchain/node_modules/@scriptc/runtime-win32-x64-msvc
+
+      - name: Stage Pi (patches + overlays)
+        if: steps.overlay.outputs.available == 'true'
+        run: node scripts/stage.mjs
+
+      - name: Cross-build the native worker for x86_64-windows-gnu
+        id: build
+        if: steps.overlay.outputs.available == 'true'
+        env:
+          SCRIPTC_TARGET: x86_64-windows-gnu
+        run: node scripts/build-worker.mjs --native-only
+
+      - name: The executable has no export table (scriptc-intl-windows check)
+        if: steps.build.outcome == 'success'
+        run: node .scriptc-intl-windows/test/pe-exports.mjs out/native
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.overlay.outputs.available == 'true' }}
+        with:
+          name: pi-native-windows
+          if-no-files-found: ignore
+          path: |
+            out/native/pi-native.exe
+            out/native/icudt*.dat
+            out/native/pi-native.build.txt
+
+  windows-native-conformance:
+    name: windows native worker conformance (windows-latest)
+    needs: windows-native-cross
+    if: needs.windows-native-cross.outputs.built == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep LF line endings (patches must match upstream byte for byte)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Pi's dependencies (pinned submodule, its own lockfile)
+        working-directory: upstream/pi
+        run: npm ci
+
+      - name: Install ripgrep and fd
+        run: choco install ripgrep fd -y --no-progress
+
+      - name: Stage Pi and build the Node worker and extension host
+        run: |
+          node scripts/stage.mjs
+          node scripts/build-worker.mjs --node-only
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pi-native-windows
+          path: out/native
+
+      - name: The native worker starts
+        run: out/native/pi-native.exe --help
+
+      - name: Conformance (Node vs native)
+        env:
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: node --test test/conformance.test.mjs
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-scriptc-windows-native-conformance
+          if-no-files-found: ignore
+          path: |
+            out/conformance/report.json
+            out/conformance/*/*.normalized.json

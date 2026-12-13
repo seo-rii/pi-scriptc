@@ -20,6 +20,9 @@ const nativeOnly = args.includes("--native-only");
 const outIndex = args.indexOf("--out");
 const out = outIndex >= 0 ? resolve(args[outIndex + 1]) : join(root, "out");
 const isWindows = process.platform === "win32";
+// SCRIPTC_TARGET (scriptc's cross-compilation target, e.g. x86_64-windows-gnu) decides the native binary's name: a
+// Windows worker cross-built on Linux is pi-native.exe, as the conformance harness looks for it on Windows.
+const targetsWindows = process.env.SCRIPTC_TARGET ? /windows/.test(process.env.SCRIPTC_TARGET) : isWindows;
 
 execFileSync(process.execPath, [join(root, "scripts", "gen-static-registry.mjs")], { stdio: "inherit" });
 fs.mkdirSync(join(out, "node"), { recursive: true });
@@ -80,7 +83,7 @@ if (!nodeOnly) {
 	// The compiler executable itself (the package's bin is bin/scriptc.exe on every platform), run without a shell:
 	// through cmd.exe (.bin/scriptc.cmd) the quotes of --define=...="1" are stripped and scriptc refuses the value.
 	const bin = join(root, "toolchain", "node_modules", "scriptc", "bin", "scriptc.exe");
-	const output = join(out, "native", isWindows ? "pi-native.exe" : "pi-native");
+	const output = join(out, "native", targetsWindows ? "pi-native.exe" : "pi-native");
 	const started = Date.now();
 	const log = join(out, "native", "pi-native.build.txt");
 	try {

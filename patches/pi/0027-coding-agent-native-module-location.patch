@@ -1,0 +1,29 @@
+diff -u a/packages/coding-agent/src/config.ts b/packages/coding-agent/src/config.ts
+--- a/packages/coding-agent/src/config.ts
++++ b/packages/coding-agent/src/config.ts
+@@ -11,7 +11,10 @@
+ // Package Detection
+ // =============================================================================
+ 
+-const __filename = fileURLToPath(import.meta.url);
++// pi-scriptc: the native binary's import.meta.url is the build machine's source path. A binary cross-built on Linux
++// for Windows carries file:///home/..., which fileURLToPath rejects on Windows (no drive letter), and this runs when
++// the module is first evaluated. Like Pi's Bun binary, the native build locates itself by its executable instead.
++const __filename = process.env.PI_SCRIPTC_NATIVE === "1" ? process.execPath : fileURLToPath(import.meta.url);
+ const __dirname = dirname(__filename);
+ 
+ /**
+diff -u a/packages/coding-agent/src/core/extensions/loader.ts b/packages/coding-agent/src/core/extensions/loader.ts
+--- a/packages/coding-agent/src/core/extensions/loader.ts
++++ b/packages/coding-agent/src/core/extensions/loader.ts
+@@ -51,7 +51,9 @@
+ const isNodeSeaBinary =
+ 	("sea" in process.features && process.features.sea === true) ||
+ 	process.getBuiltinModule("node:sea")?.isSea() === true;
+-const isTypeScriptSourceRuntime = !isBunBinary && path.extname(fileURLToPath(import.meta.url)) === ".ts";
++// pi-scriptc: read the extension from the URL itself. fileURLToPath rejects a cross-built Windows binary's
++// file:///home/... URL when this module is first evaluated; the answer is the same on every platform.
++const isTypeScriptSourceRuntime = !isBunBinary && path.posix.extname(new URL(import.meta.url).pathname) === ".ts";
+ const usesEmbeddedModules = isBunBinary || isNodeSeaBinary || isBundledNode;
+ 
+ /**

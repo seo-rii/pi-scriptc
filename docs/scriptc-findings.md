@@ -220,16 +220,56 @@ island 경계 자체의 동작(callback, Promise, Buffer, identity)은 probe C12
 
 ## 7. Windows (계획의 주 대상)
 
-scriptc 0.5.2로는 Windows용 native worker를 **만들 수 없다**. 확인한 것:
+### 7.1 막힌 것과 우회 방법
 
-| 현상 | 어디서 | 근거 |
+scriptc 0.5.2 그대로는 Windows용 native worker를 만들 수 없다. 공식 windows-x64 runtime pack에 ICU가 없어서다.
+[scriptc-intl-windows](https://github.com/seo-rii/scriptc-intl-windows)(같은 계정의 비공개 저장소)가 이 pack에 ICU
+78.3 기반 Intl을 더하는 overlay다. 이것을 설치하고 **Linux에서 cross-build**하면 worker가 만들어진다(아래 7.2).
+Windows host에서 직접 빌드하는 길은 여전히 막혀 있다.
+
+| 현상 | 어디서 | 근거 / 지금 상태 |
 | --- | --- | --- |
-| `error SC3002: the windows-x64-msvc runtime pack has no Intl support: it carries no ICU, and only the linux-x64-gnu and macos-arm64 packs ... provide Intl` | Linux에서 `SCRIPTC_TARGET=x86_64-windows-gnu`로 worker 전체를 cross-build (zig 0.15.2, `@scriptc/runtime-win32-x64-msvc@0.5.2`) | Pi는 도달 코드에서 Intl을 쓴다: `localeCompare` 25곳, `toLocaleString` 16곳, `String.prototype.normalize` 11곳, `toLocaleTimeString`, `Intl.Segmenter`(staged 소스 grep, 21개 파일). 이것들을 바꾸면 정렬·숫자 표기·grapheme 처리가 Node와 달라지므로 patch로 덮지 않았다 |
-| Windows host에서 `diff`, `yaml`을 Node island 모듈로 분류 (`SC8010 re-exporting the Node island module 'diff/lib/index.js'`, `SC8005 ... no libnode pack is installed for windows-x64-msvc`) | GitHub Actions `windows-latest`의 어댑터 테스트 | 같은 fixture를 Linux에서 Windows 대상으로 cross-build하면 둘 다 정적으로 컴파일된다(`yaml-minimatch-native.ts`는 링크까지 성공). host에 따라 분류가 달라지는 scriptc 문제로 보인다. 원인은 확인하지 못했다 |
-| `diff-lite-native.ts`, `cross-spawn-lite-native.ts`의 Windows 대상 링크에서 `scr_rl_*`, `scr_sym_new`, `scr_sym_release`, `scr_stream_from_dyn_iter`가 정의되지 않음 | Linux에서 cross-build, `windows-latest`(cross-spawn-lite) | windows-x64 runtime pack에 readline/Symbol/stream 일부 object가 빠진 것으로 보인다. `proper-lockfile-lite`, `hosted-git-info-lite`, `ignore-lite` fixture는 링크된다 |
-| `windows-latest`에서 worker를 빌드하면 scriptc 자체가 약 3분 뒤 아무 출력 없이 죽는다. 종료 코드는 실행마다 3221225725(0xC00000FD, `STATUS_STACK_OVERFLOW`) 또는 3221225477(0xC0000005, `ACCESS_VIOLATION`)이었다 | `windows-latest` (CI의 native worker 단계) | 컴파일러 프로세스의 crash다. 같은 프로그램을 Linux에서 cross-build하면 SC3002에서 멈춘다. Windows의 기본 thread stack이 Linux보다 작아서로 보이지만 확인하지 않았다 |
-| zig 0.14.1로 링크하면 `undefined symbol: stat64i32`, `__chkstk` | `windows-latest`, cross-build 모두 | zig 0.15.2, 0.16.0, 0.17.1은 작은 프로그램과 `ignore-lite-native.ts`를 링크한다. CI는 0.15.2로 고정 |
+| `error SC3002: the windows-x64-msvc runtime pack has no Intl support: it carries no ICU, and only the linux-x64-gnu and macos-arm64 packs ... provide Intl` | Linux에서 `SCRIPTC_TARGET=x86_64-windows-gnu`로 worker 전체를 cross-build (`@scriptc/runtime-win32-x64-msvc@0.5.2`) | Pi는 도달 코드에서 Intl을 쓴다: `localeCompare` 25곳, `toLocaleString` 16곳, `String.prototype.normalize` 11곳, `toLocaleTimeString`, `Intl.Segmenter`(staged 소스 grep, 21개 파일). 이것들을 바꾸면 정렬·숫자 표기·grapheme 처리가 Node와 달라지므로 patch로 덮지 않았다. **scriptc-intl-windows overlay를 설치하면 해결된다** |
+| 빌드된 Windows worker가 시작하자마자 `ERR_INVALID_FILE_URL_PATH`로 끝남 (`config.ts`) | overlay로 cross-build한 worker를 Wine에서 실행 | native binary의 `import.meta.url`은 빌드한 기계의 소스 경로다. Linux에서 만든 Windows binary에는 `file:///home/...`이 들어가고, Windows의 `fileURLToPath`는 드라이브 문자가 없는 이 URL을 거부한다. patch 0027: native 빌드는 Pi의 Bun binary처럼 실행 파일 위치(`process.execPath`)로 자기 위치를 찾는다. 확장 loader의 `.ts` 판정도 URL의 pathname으로 바꿨다 |
+| `process.on("SIGHUP", …)`이 `uv_signal_start EINVAL`을 던짐 (print·rpc·interactive mode의 종료 처리) | 같은 worker를 Wine에서 실행 | scriptc의 Windows runtime은 C runtime의 `signal()`이 받는 신호(SIGINT, SIGTERM, SIGBREAK 등)만 등록한다(`scr_events.c`의 `scr_signal_on`). Windows의 Node는 콘솔 창 닫힘을 SIGHUP으로 흉내 내지만 scriptc는 그렇지 않다. patch 0028: native Windows 빌드는 SIGHUP을 등록하지 않는다. 그래서 콘솔 창을 닫을 때의 정리(세션 종료 처리)는 native Windows worker에서 돌지 않는다 |
+| Windows host에서 `diff`, `yaml`을 Node island 모듈로 분류 (`SC8010 re-exporting the Node island module 'diff/lib/index.js'`, `SC8005 ... no libnode pack is installed for windows-x64-msvc`) | GitHub Actions `windows-latest`의 어댑터 테스트 | 같은 fixture를 Linux에서 Windows 대상으로 cross-build하면 둘 다 정적으로 컴파일된다(`yaml-minimatch-native.ts`는 링크까지 성공). host에 따라 분류가 달라지는 scriptc 문제로 보인다. 원인은 확인하지 못했다. cross-build에는 영향이 없다 |
+| `diff-lite-native.ts`, `cross-spawn-lite-native.ts`의 Windows 대상 링크에서 `scr_rl_*`, `scr_sym_new`, `scr_sym_release`, `scr_stream_from_dyn_iter`가 정의되지 않음. 작은 프로그램에서는 `scr_warning_new`, `scr_warning_emit_deferred`도 | Linux에서 cross-build, `windows-latest`(cross-spawn-lite) | 정의는 pack에 있다(예: `scr_warning_new`는 `scr_async_dyn.o`). 쓰는 쪽 object(`scr_events.o` 등)만 링크에 들어가고 정의한 object는 그 프로그램의 기능 조건에 걸리지 않아 빠진다. Linux 링커는 쓰이지 않는 section의 미정의 참조를 넘기지만 `lld-link`는 오류로 낸다. Pi worker는 정의한 object들도 함께 끌어오므로 걸리지 않는다 |
+| `windows-latest`에서 worker를 빌드하면 scriptc 자체가 약 3분 뒤 아무 출력 없이 죽는다. 종료 코드는 실행마다 3221225725(0xC00000FD, `STATUS_STACK_OVERFLOW`) 또는 3221225477(0xC0000005, `ACCESS_VIOLATION`)이었다 | `windows-latest` (CI의 native worker 단계) | 컴파일러 프로세스의 crash다. Windows의 기본 thread stack이 Linux보다 작아서로 보이지만 확인하지 않았다. 그래서 Windows worker는 Linux에서 cross-build한다 |
+| zig 0.14.1로 링크하면 `undefined symbol: stat64i32`, `__chkstk` | `windows-latest`, cross-build 모두 | zig 0.15.2, 0.16.0, 0.17.1은 작은 프로그램과 `ignore-lite-native.ts`를 링크한다. 어댑터 CI는 0.15.2, Windows worker cross-build는 overlay를 만든 0.16.0을 쓴다 |
 
-Windows에서 되는 것: Node 번들 worker와 Node sidecar(확장 E0–E3), Node 쪽 conformance, 어댑터 테스트의 Node 부분,
-그리고 `ignore-lite`의 native 빌드. CI의 Windows job은 native worker 빌드가 위의 알려진 오류로만 실패하는지 확인한다.
-toolchain이 바뀌어 빌드가 성공하거나 새 오류가 나면 그 step이 실패해 드러난다.
+### 7.2 Windows native worker 만들기 (Linux에서)
+
+zig 0.16.0이 `PATH`에 있어야 한다(overlay를 만든 버전이고, 이 조합으로 확인했다).
+
+```bash
+npm install --prefix toolchain --no-save --force @scriptc/runtime-win32-x64-msvc@0.5.2
+node <scriptc-intl-windows>/bin/scriptc-intl-windows.mjs install --pack toolchain/node_modules/@scriptc/runtime-win32-x64-msvc
+SCRIPTC_TARGET=x86_64-windows-gnu node scripts/build-worker.mjs --native-only
+```
+
+결과는 `out/native/pi-native.exe`(약 79 MiB, PE32+, export table 없음)와 그 옆의 `icudt78l.dat`(ICU 데이터,
+실행 파일과 같은 디렉터리에 있어야 한다)다. 빌드에 약 5분 걸린다. Windows에서 conformance를 돌리려면 Windows에서
+`node scripts/build-worker.mjs --node-only`로 Node worker와 확장 host를 만들고, 이 두 파일을 `out/native/`에 넣는다.
+CI의 `windows-native-cross`, `windows-native-conformance` job이 이 순서대로 한다. overlay 저장소가 비공개이므로 그것을
+읽을 수 있는 token이 `SCRIPTC_INTL_WINDOWS_TOKEN` secret에 있어야 하고, 없으면 두 job은 경고만 남기고 건너뛴다.
+
+### 7.3 확인한 것
+
+- **Wine 9.0(Linux)에서 conformance가 Node와 native를 비교하는 10개 시나리오 모두 정규화된 출력이 같다**(11번째인
+  `rpc-abort`는 `compare: false`라 비교하지 않고 각 runtime의 확인만 한다. 둘 다 통과).
+  test runner, 모의 서버, Node worker는 Windows용 Node 24.24.0(`node.exe`)이 Wine에서 돌린다. 테스트 43개 중 40개가
+  통과했다. 실패한 3개는 모두 `static-guards-print` 한 시나리오(시나리오 자체와 그 안의 Node·native 확인)다. Wine에서 Git for Windows의 bash(MSYS2)가 출력 앞에 Cygwin 경고
+  (`Couldn't compute FAST_CWD pointer`)를 붙이기 때문이고, Node와 native가 똑같이 실패한다.
+  `scripts/wine/conformance.sh`가 이 방법을 스크립트로 둔 것이다. 필요한 것: Windows `node.exe`, Wine prefix의
+  `C:\Program Files\Git`(PortableGit), `PATH`의 `rg.exe`, `fd.exe`. Wine에 맞춘 우회 두 가지도 들어 있다:
+  `XDG_RUNTIME_DIR`가 없으면 Wine이 시작하다 죽는 것, 그리고 연결 전에 keep-alive를 설정하면 Wine에서 TCP 연결이
+  실패해 Node의 `fetch`가 안 되는 것(`scripts/wine/keepalive-after-connect.mjs`).
+- conformance 정규화가 JSON 안에 escape된 Windows 경로(백슬래시 두 개)를 가리지 못해 `dynamic-extension`이 실행
+  디렉터리 차이로 실패했다. 하네스를 고쳤다(Windows에서도 같은 문제가 났을 것이다).
+- 실제 Windows에서는 아직 돌리지 않았다. Wine은 Windows가 아니다. CI job이 준비되어 있지만 이 계정의 GitHub
+  Actions가 결제 문제로 job을 시작하지 않는 상태다(2026-12-13 기준).
+
+Windows에서 확인된 것(`windows-latest` CI, overlay 이전): Node 번들 worker와 Node sidecar(확장 E0–E3), Node 쪽
+conformance, 어댑터 테스트의 Node 부분, 그리고 `ignore-lite`의 native 빌드. CI의 Windows matrix job은 여전히
+Windows host에서의 native worker 빌드가 위의 알려진 오류로만 실패하는지 확인한다. toolchain이 바뀌어 빌드가
+성공하거나 새 오류가 나면 그 step이 실패해 드러난다.

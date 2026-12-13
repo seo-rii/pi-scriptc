@@ -220,11 +220,19 @@ const VOLATILE_NUMBER_KEYS = new Set(["timestamp", "durationMs", "delayMs", "wal
  */
 export function createNormalizer(work) {
 	const ids = new Map();
-	const workForms = [work, work.split(path.sep).join("/"), fs.realpathSync(work)];
-	const packageForms = ["node", "native"].flatMap((runtime) => {
-		const dir = path.join(outDir, runtime, "pi-package");
-		return [dir, dir.split(path.sep).join("/")];
-	});
+	// A path also appears JSON-escaped inside a string (a tool result that is itself JSON): on Windows that doubles
+	// its backslashes. The escaped forms go first, so the plain form cannot match inside one of them.
+	const withEscaped = (forms) => {
+		const escaped = forms.map((form) => JSON.stringify(form).slice(1, -1)).filter((form) => !forms.includes(form));
+		return [...new Set([...escaped, ...forms])];
+	};
+	const workForms = withEscaped([work, work.split(path.sep).join("/"), fs.realpathSync(work)]);
+	const packageForms = withEscaped(
+		["node", "native"].flatMap((runtime) => {
+			const dir = path.join(outDir, runtime, "pi-package");
+			return [dir, dir.split(path.sep).join("/")];
+		}),
+	);
 	const normalizeString = (value) => {
 		if (UUID.test(value) || HEX_ID.test(value)) {
 			if (!ids.has(value)) ids.set(value, `<id${ids.size}>`);
