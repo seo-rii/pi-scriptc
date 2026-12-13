@@ -206,7 +206,8 @@ test("scenarios: the adapter does what proper-lockfile@4.1.2 does", async () => 
 	const real = realOutput.split("\n");
 	const lite = adapterOutput.split("\n");
 	assert.equal(lite.length, real.length);
-	assert.ok(real.length > 1300, `${real.length} lines`);
+	// win32 skips the symlink and signal scenarios (the fixture's IS_WINDOWS branches): 1299 lines on windows-latest.
+	assert.ok(real.length > (process.platform === "win32" ? 1250 : 1300), `${real.length} lines`);
 
 	// The one documented divergence: signal-exit releases the lock of a process killed by a signal it does not handle.
 	const expected = [...real];
