@@ -239,7 +239,6 @@ test("scenarios: the adapter does what proper-lockfile@4.1.2 does", async () => 
 		"stale sync default 60s: ok",
 		"stale sync stale undefined age 5000: ok",
 		"stale sync default 5s: code=ELOCKED",
-		"precision first async: probed",
 		"child exit: locked exists | status 0 | lock dir absent",
 		"child throw: locked exists | status 1 | lock dir absent",
 		"child compromised-default: locked exists | status 1 | lock dir absent",
@@ -251,6 +250,8 @@ test("scenarios: the adapter does what proper-lockfile@4.1.2 does", async () => 
 			"path symlink realpath: exists absent",
 			"path dangling: code=ENOENT message=ENOENT: no such file or directory, stat '<root>/dangling'",
 			"child signal-handled: locked exists | status 7 | lock dir absent",
+			// win32 reports "probe-unchecked" (the fixture does not probe mtime precision there).
+			"precision first async: probed",
 			"precision second async: not-probed",
 		]) {
 			if (!real.some((line) => line.includes(needle))) missing.push(needle);

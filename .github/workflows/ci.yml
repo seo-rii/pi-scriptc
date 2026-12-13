@@ -124,7 +124,7 @@ jobs:
       - name: Native worker build on Windows (known blockers SC3002, SC8005, SC8010)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: |
-          export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
+          # No toolchain/.bin on PATH here: on Windows its `node` entry is a shell shim that bash cannot run.
           if node scripts/build-worker.mjs --native-only; then echo "native build succeeded: update the docs and CI"; exit 1; fi
           grep -oE "error SC(3002|8005|8010)" out/native/pi-native.build.txt | sort | uniq -c
           ! grep -E "error SC[0-9]+" out/native/pi-native.build.txt | grep -vqE "SC(3002|8005|8010)"

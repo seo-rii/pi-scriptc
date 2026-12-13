@@ -9,7 +9,7 @@
 // The native build needs toolchain/ (npm ci --prefix toolchain) and takes several minutes.
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { esbuild, keepPiAiSideEffects } from "./build-ext-host.mjs";
 
@@ -85,7 +85,15 @@ if (!nodeOnly) {
 		const text = execFileSync(
 			bin,
 			["build", join(root, "src", "worker", "cli.ts"), '--define=process.env.PI_SCRIPTC_NATIVE="1"', "-o", output],
-			{ cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, shell: isWindows, stdio: ["ignore", "pipe", "pipe"] },
+			{
+				cwd: root,
+				encoding: "utf8",
+				maxBuffer: 256 * 1024 * 1024,
+				shell: isWindows,
+				stdio: ["ignore", "pipe", "pipe"],
+				// scriptc's helpers (the Node 24 it was installed with) next to it, as the adapter tests run it.
+				env: { ...process.env, PATH: `${dirname(bin)}${delimiter}${process.env.PATH ?? ""}` },
+			},
 		);
 		fs.writeFileSync(log, text);
 	} catch (error) {
