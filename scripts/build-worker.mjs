@@ -98,8 +98,10 @@ if (!nodeOnly) {
 		);
 		fs.writeFileSync(log, text);
 	} catch (error) {
-		fs.writeFileSync(log, `${error.stdout ?? ""}${error.stderr ?? ""}`);
-		console.error(`native build failed, see ${log}`);
+		// How scriptc ended, too: a crash or an out-of-memory kill leaves no output of its own.
+		const ended = `scriptc ended: status=${error.status ?? "none"} signal=${error.signal ?? "none"} code=${error.code ?? "none"}`;
+		fs.writeFileSync(log, `${error.stdout ?? ""}${error.stderr ?? ""}\n${ended}\n${error.message ?? ""}\n`);
+		console.error(`native build failed (${ended}), see ${log}`);
 		console.error(`${error.stdout ?? ""}${error.stderr ?? ""}`.split("\n").filter((l) => /error|SC\d{4}/.test(l)).slice(0, 40).join("\n"));
 		process.exit(1);
 	}
