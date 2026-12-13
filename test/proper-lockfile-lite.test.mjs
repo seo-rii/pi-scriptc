@@ -221,7 +221,9 @@ test("scenarios: the adapter does what proper-lockfile@4.1.2 does", async () => 
 
 	// Sanity: the scenarios reached every outcome they are about.
 	const scenarioLines = real.filter((line) => line !== "" && !line.startsWith("retry "));
-	assert.ok(scenarioLines.length >= 180, `${scenarioLines.length} scenario lines`);
+	// 168 on windows-latest, where the symlink and signal scenarios are skipped.
+	assert.ok(scenarioLines.length >= (process.platform === "win32" ? 160 : 180), `${scenarioLines.length} scenario lines`);
+	const missing = [];
 	for (const needle of [
 		"code=ELOCKED",
 		"code=ERELEASED",
@@ -242,10 +244,7 @@ test("scenarios: the adapter does what proper-lockfile@4.1.2 does", async () => 
 		"child throw: locked exists | status 1 | lock dir absent",
 		"child compromised-default: locked exists | status 1 | lock dir absent",
 	]) {
-		assert.ok(
-			real.some((line) => line.includes(needle)),
-			needle,
-		);
+		if (!real.some((line) => line.includes(needle))) missing.push(needle);
 	}
 	if (process.platform !== "win32") {
 		for (const needle of [
@@ -254,12 +253,11 @@ test("scenarios: the adapter does what proper-lockfile@4.1.2 does", async () => 
 			"child signal-handled: locked exists | status 7 | lock dir absent",
 			"precision second async: not-probed",
 		]) {
-			assert.ok(
-				real.some((line) => line.includes(needle)),
-				needle,
-			);
+			if (!real.some((line) => line.includes(needle))) missing.push(needle);
 		}
 	}
+	// All at once, so one run on a new platform shows every outcome it did not reach.
+	assert.deepEqual(missing, [], `outcomes not reached:\n${missing.join("\n")}`);
 });
 
 test("native build prints what the adapter prints under Node", async (t) => {
