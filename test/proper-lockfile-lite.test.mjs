@@ -268,6 +268,12 @@ test("native build prints what the adapter prints under Node", async (t) => {
 		t.skip("scriptc toolchain not installed");
 		return;
 	}
+	// CI sets this where the native build is known not to work (see docs/scriptc-findings.md, Windows), so the skip
+	// and its reason show in the report instead of a failure hiding the Node results.
+	if (process.env.PI_SCRIPTC_SKIP_NATIVE) {
+		t.skip(`native build skipped: ${process.env.PI_SCRIPTC_SKIP_NATIVE}`);
+		return;
+	}
 	const outDir = join(root, "out", "proper-lockfile-lite");
 	mkdirSync(outDir, { recursive: true });
 	const exe = join(outDir, process.platform === "win32" ? "proper-lockfile-lite-native.exe" : "proper-lockfile-lite-native");

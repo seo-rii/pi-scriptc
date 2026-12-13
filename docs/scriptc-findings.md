@@ -217,3 +217,18 @@ Pi worker에서 관찰한 것(coverage, reached 모드):
 
 native profile은 island를 하나도 쓰지 않는다. island가 필요한 코드는 위 표대로 profile에서 빼거나 대체했다.
 island 경계 자체의 동작(callback, Promise, Buffer, identity)은 probe C12에서 다룬다([probes.md](probes.md)).
+
+## 7. Windows (계획의 주 대상)
+
+scriptc 0.5.2로는 Windows용 native worker를 **만들 수 없다**. 확인한 것:
+
+| 현상 | 어디서 | 근거 |
+| --- | --- | --- |
+| `error SC3002: the windows-x64-msvc runtime pack has no Intl support: it carries no ICU, and only the linux-x64-gnu and macos-arm64 packs ... provide Intl` | Linux에서 `SCRIPTC_TARGET=x86_64-windows-gnu`로 worker 전체를 cross-build (zig 0.15.2, `@scriptc/runtime-win32-x64-msvc@0.5.2`) | Pi는 도달 코드에서 Intl을 쓴다: `localeCompare` 25곳, `toLocaleString` 16곳, `String.prototype.normalize` 11곳, `toLocaleTimeString`, `Intl.Segmenter`(staged 소스 grep, 21개 파일). 이것들을 바꾸면 정렬·숫자 표기·grapheme 처리가 Node와 달라지므로 patch로 덮지 않았다 |
+| Windows host에서 `diff`, `yaml`을 Node island 모듈로 분류 (`SC8010 re-exporting the Node island module 'diff/lib/index.js'`, `SC8005 ... no libnode pack is installed for windows-x64-msvc`) | GitHub Actions `windows-latest`의 어댑터 테스트 | 같은 fixture를 Linux에서 Windows 대상으로 cross-build하면 둘 다 정적으로 컴파일된다(`yaml-minimatch-native.ts`는 링크까지 성공). host에 따라 분류가 달라지는 scriptc 문제로 보인다. 원인은 확인하지 못했다 |
+| `diff-lite-native.ts`의 Windows 대상 링크에서 `scr_rl_*`, `scr_sym_new`, `scr_sym_release`, `scr_stream_from_dyn_iter`가 정의되지 않음 | Linux에서 cross-build | windows-x64 runtime pack에 readline/Symbol/stream 일부 object가 빠진 것으로 보인다 |
+| zig 0.14.1로 링크하면 `undefined symbol: stat64i32`, `__chkstk` | `windows-latest`, cross-build 모두 | zig 0.15.2, 0.16.0, 0.17.1은 작은 프로그램과 `ignore-lite-native.ts`를 링크한다. CI는 0.15.2로 고정 |
+
+Windows에서 되는 것: Node 번들 worker와 Node sidecar(확장 E0–E3), Node 쪽 conformance, 어댑터 테스트의 Node 부분,
+그리고 `ignore-lite`의 native 빌드. CI의 Windows job은 native worker 빌드가 위의 알려진 오류로만 실패하는지 확인한다.
+toolchain이 바뀌어 빌드가 성공하거나 새 오류가 나면 그 step이 실패해 드러난다.

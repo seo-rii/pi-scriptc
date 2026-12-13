@@ -102,8 +102,10 @@ conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Nod
 - native 실행 파일은 98.5 MiB다(디버그 정보 포함 release 빌드). 빌드에 약 9분 걸린다.
 - 정확성: scriptc가 오류 없이 다르게 만드는 곳(layout 복사, SC6001)을 전수 조사했고, 결과가 달라지는 세 곳 중 둘을
   patch로 고쳤다. 나머지 하나는 문서화했다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 1.6
-- Windows: CI는 typecheck, 확장 host 테스트, 어댑터 차이 테스트의 Node 부분까지 통과했다. native 빌드에는 zig가 필요해
-  CI에 설치 단계를 넣었다. Windows native 결과는 아직 없다(결과만 보고, gate 아님).
+- **Windows: native worker는 scriptc 0.5.2로 만들 수 없다.** windows-x64 runtime pack에 Intl(ICU)이 없어(SC3002)
+  Intl을 쓰는 Pi가 빌드되지 않는다. Windows host에서는 `diff`/`yaml`을 Node island로 분류하는 문제도 있다.
+  계획의 "Windows 우선"은 이 toolchain으로는 충족하지 못한다. Windows CI는 Node worker conformance, 어댑터 테스트,
+  알려진 blocker가 그대로인지를 확인한다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 7
 
 ## 문서
 

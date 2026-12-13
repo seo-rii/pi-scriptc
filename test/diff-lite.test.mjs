@@ -196,6 +196,12 @@ test("native build prints the same digest as Node (adapter and real package)", a
 		t.skip("scriptc toolchain not installed");
 		return;
 	}
+	// CI sets this where the native build is known not to work (see docs/scriptc-findings.md, Windows), so the skip
+	// and its reason show in the report instead of a failure hiding the Node results.
+	if (process.env.PI_SCRIPTC_SKIP_NATIVE) {
+		t.skip(`native build skipped: ${process.env.PI_SCRIPTC_SKIP_NATIVE}`);
+		return;
+	}
 	const outDir = join(root, "out", "diff-lite");
 	mkdirSync(outDir, { recursive: true });
 	const exe = join(outDir, process.platform === "win32" ? "diff-lite-native.exe" : "diff-lite-native");

@@ -19,9 +19,11 @@ jobs:
         include:
           - os: ubuntu-latest
             experimental: false
-          # Windows is the plan's primary target but has not been run by this repository yet: scriptc 0.5.2 ships a
-          # win32-x64 CLI, and the Node side is portable, but nothing here has been verified on Windows. Its result is
-          # reported, not gated, until it passes once.
+          # Windows is the plan's primary target, but scriptc 0.5.2 cannot build the worker there: its windows-x64
+          # runtime pack carries no ICU, so a program that uses Intl fails with SC3002 (Pi does: localeCompare,
+          # toLocaleString, normalize, Intl.Segmenter). This job runs the Node worker and its conformance on Windows,
+          # the adapters' native halves where they build, and checks that the native blocker still holds.
+          # Reported, not gated. See docs/scriptc-findings.md, section 7.
           - os: windows-latest
             experimental: true
     runs-on: ${{ matrix.os }}
@@ -80,6 +82,10 @@ jobs:
         run: node --test test/ignore-lite.test.mjs
 
       - name: diff-lite adapter and yaml/minimatch fence audit (differential against the npm packages; native vs Node)
+        # On a Windows host scriptc 0.5.2 treats 'diff' and 'yaml' as Node-island modules (SC8010, SC8005), which a
+        # cross-build from Linux for the same target does not; the native half is skipped there with that reason.
+        env:
+          PI_SCRIPTC_SKIP_NATIVE: ${{ runner.os == 'Windows' && 'scriptc 0.5.2 on a Windows host classifies diff and yaml as Node islands (SC8010/SC8005)' || '' }}
         run: node --test test/diff-lite.test.mjs test/yaml-minimatch-native.test.mjs
 
       - name: cross-spawn-lite adapter (differential against the npm package under emulated win32; native vs Node)
@@ -92,13 +98,36 @@ jobs:
         run: node --test test/hosted-git-info-lite.test.mjs
 
       - name: Build worker (Node bundle, extension host, native binary)
+        if: runner.os != 'Windows'
         run: |
           export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
           node scripts/build-worker.mjs
 
+      - name: Build worker (Node bundle, extension host; Windows)
+        if: runner.os == 'Windows'
+        run: node scripts/build-worker.mjs --node-only
+
+      # Fails while scriptc's windows-x64 runtime lacks Intl (SC3002), and on a Windows host scriptc also classifies
+      # yaml/diff as Node islands (SC8005/SC8010). The step passes only if the build fails with one of those errors, so
+      # a toolchain that fixes them, or a new error, shows up here as a failure to look at.
+      - name: Native worker build on Windows (known blockers SC3002, SC8005, SC8010)
+        if: runner.os == 'Windows'
+        run: |
+          export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
+          if node scripts/build-worker.mjs --native-only; then echo "native build succeeded: update the docs and CI"; exit 1; fi
+          grep -oE "error SC(3002|8005|8010)" out/native/pi-native.build.txt | sort | uniq -c
+          ! grep -E "error SC[0-9]+" out/native/pi-native.build.txt | grep -vqE "SC(3002|8005|8010)"
+
       - name: Conformance (Node vs native)
+        if: runner.os != 'Windows'
         env:
           PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: node --test test/conformance.test.mjs
+
+      - name: Conformance (Node only; Windows)
+        if: runner.os == 'Windows'
+        env:
+          PI_SCRIPTC_RUNTIMES: node
         run: node --test test/conformance.test.mjs
 
       - name: Probes C01-C12
