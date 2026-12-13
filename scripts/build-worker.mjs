@@ -77,7 +77,9 @@ if (!nativeOnly) {
 }
 
 if (!nodeOnly) {
-	const bin = join(root, "toolchain", "node_modules", ".bin", isWindows ? "scriptc.cmd" : "scriptc");
+	// The compiler executable itself (the package's bin is bin/scriptc.exe on every platform), run without a shell:
+	// through cmd.exe (.bin/scriptc.cmd) the quotes of --define=...="1" are stripped and scriptc refuses the value.
+	const bin = join(root, "toolchain", "node_modules", "scriptc", "bin", "scriptc.exe");
 	const output = join(out, "native", isWindows ? "pi-native.exe" : "pi-native");
 	const started = Date.now();
 	const log = join(out, "native", "pi-native.build.txt");
@@ -89,10 +91,9 @@ if (!nodeOnly) {
 				cwd: root,
 				encoding: "utf8",
 				maxBuffer: 256 * 1024 * 1024,
-				shell: isWindows,
 				stdio: ["ignore", "pipe", "pipe"],
-				// scriptc's helpers (the Node 24 it was installed with) next to it, as the adapter tests run it.
-				env: { ...process.env, PATH: `${dirname(bin)}${delimiter}${process.env.PATH ?? ""}` },
+				// The toolchain's bin dir (the Node 24 scriptc was installed with) on PATH, as the adapter tests run it.
+				env: { ...process.env, PATH: `${join(root, "toolchain", "node_modules", ".bin")}${delimiter}${process.env.PATH ?? ""}` },
 			},
 		);
 		fs.writeFileSync(log, text);
