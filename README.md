@@ -103,9 +103,14 @@ conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Nod
 - 정확성: scriptc가 오류 없이 다르게 만드는 곳(layout 복사, SC6001)을 전수 조사했고, 결과가 달라지는 세 곳 중 둘을
   patch로 고쳤다. 나머지 하나는 문서화했다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 1.6
 - **Windows: native worker는 scriptc 0.5.2로 만들 수 없다.** windows-x64 runtime pack에 Intl(ICU)이 없어(SC3002)
-  Intl을 쓰는 Pi가 빌드되지 않는다. Windows host에서는 `diff`/`yaml`을 Node island로 분류하는 문제도 있다.
-  계획의 "Windows 우선"은 이 toolchain으로는 충족하지 못한다. Windows CI는 Node worker conformance, 어댑터 테스트,
-  알려진 blocker가 그대로인지를 확인한다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 7
+  Intl을 쓰는 Pi가 빌드되지 않는다(Linux에서 cross-build로 확인). `windows-latest`에서는 그 전에 컴파일러가 stack
+  overflow(0xC00000FD)로 죽는다. Windows host가 `diff`/`yaml`을 Node island로 분류하는 문제도 있다. 계획의
+  "Windows 우선"은 이 toolchain으로는 충족하지 못한다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 7
+- Windows에서 확인된 것(`windows-latest` CI): typecheck, 확장 host 5/5, **Node worker conformance 11개 시나리오
+  통과(22/22)**, 어댑터 차이 테스트의 Node 부분 전부. native까지 Windows에서 빌드·비교된 것은 ignore-lite,
+  proper-lockfile-lite, hosted-git-info-lite다. diff-lite, yaml/minimatch, cross-spawn-lite의 native 부분은 위 이유로
+  건너뛰고 그 이유를 보고한다. 그래서 cross-spawn-lite의 실제 `cmd.exe` spawn 비교는 Windows에서 돌지 않는다(emulated
+  win32 비교만 한다).
 
 ## 문서
 

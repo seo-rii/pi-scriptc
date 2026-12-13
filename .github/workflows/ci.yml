@@ -121,13 +121,17 @@ jobs:
       # Fails while scriptc's windows-x64 runtime lacks Intl (SC3002), and on a Windows host scriptc also classifies
       # yaml/diff as Node islands (SC8005/SC8010). The step passes only if the build fails with one of those errors, so
       # a toolchain that fixes them, or a new error, shows up here as a failure to look at.
-      - name: Native worker build on Windows (known blockers SC3002, SC8005, SC8010)
+      - name: Native worker build on Windows (known blockers - compiler stack overflow, SC3002, SC8005, SC8010)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: |
           # No toolchain/.bin on PATH here: on Windows its `node` entry is a shell shim that bash cannot run.
           if node scripts/build-worker.mjs --native-only; then echo "native build succeeded: update the docs and CI"; exit 1; fi
-          grep -oE "error SC(3002|8005|8010)" out/native/pi-native.build.txt | sort | uniq -c
-          ! grep -E "error SC[0-9]+" out/native/pi-native.build.txt | grep -vqE "SC(3002|8005|8010)"
+          log=out/native/pi-native.build.txt
+          # On windows-latest scriptc itself has so far died of a stack overflow (0xC00000FD = 3221225725) before
+          # reporting anything; a Linux cross-build of the same program stops at SC3002 instead.
+          if grep -q "status=3221225725" "$log"; then echo "known: scriptc stack overflow (0xC00000FD)"; exit 0; fi
+          grep -oE "error SC(3002|8005|8010)" "$log" | sort | uniq -c
+          ! grep -E "error SC[0-9]+" "$log" | grep -vqE "SC(3002|8005|8010)"
 
       - name: Conformance (Node vs native)
         if: ${{ !cancelled() && runner.os != 'Windows' }}
