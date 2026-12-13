@@ -89,6 +89,10 @@ jobs:
         run: node --test test/diff-lite.test.mjs test/yaml-minimatch-native.test.mjs
 
       - name: cross-spawn-lite adapter (differential against the npm package under emulated win32; native vs Node)
+        # scriptc 0.5.2's windows-x64 runtime pack lacks the readline/stream objects this fixture links (scr_rl_*,
+        # scr_stream_from_dyn_iter); a Linux cross-build for x86_64-windows-gnu fails the same way.
+        env:
+          PI_SCRIPTC_SKIP_NATIVE: ${{ runner.os == 'Windows' && 'scriptc 0.5.2 windows-x64 runtime pack is missing scr_rl_* and scr_stream_from_dyn_iter (link error)' || '' }}
         run: node --test test/cross-spawn-lite.test.mjs
 
       - name: proper-lockfile-lite adapter (differential against the npm package; native vs Node)
