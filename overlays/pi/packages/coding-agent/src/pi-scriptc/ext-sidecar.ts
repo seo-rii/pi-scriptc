@@ -22,6 +22,7 @@
  */
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type {
@@ -599,9 +600,16 @@ class SidecarConnection {
 	}
 
 	start(): void {
+		// Pi's CLI enables Node's compile cache before loading its runtime. Our host
+		// is a single module, so enable it before Node parses the entry point.
+		// Keep the setting local to the host process tree and honor user overrides.
+		const env: NodeJS.ProcessEnv =
+			process.env.NODE_COMPILE_CACHE === undefined && process.env.NODE_DISABLE_COMPILE_CACHE !== "1"
+				? { ...process.env, NODE_COMPILE_CACHE: path.join(tmpdir(), "node-compile-cache") }
+				: process.env;
 		const child = spawn(this.nodePath, [this.hostScript], {
 			cwd: process.cwd(),
-			env: process.env,
+			env,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		const stdout: Readable = child.stdout;

@@ -575,6 +575,44 @@ test("the first dynamic import starts one host that can resolve Pi and TypeBox a
 	}
 });
 
+test("only the host gets the default compile cache and it honors overrides", { timeout: 60000 }, async () => {
+	const file = join(work, "cache.ts");
+	writeFileSync(file, `
+		import { getCompileCacheDir } from "node:module";
+		export default function (pi) {
+			pi.registerCommand("cache", { description: getCompileCacheDir() ?? "off", handler: async () => {} });
+		}
+	`);
+	async function cacheDir() {
+		try {
+			const loaded = await fac.loadExtensions([file], work, fac.createEventBus());
+			assert.deepEqual(loaded.errors, []);
+			return loaded.extensions[0].commands.get("cache").description;
+		} finally {
+			await fac.shutdownExtensionSidecar();
+		}
+	}
+	const keys = ["TMPDIR", "TEMP", "TMP", "NODE_COMPILE_CACHE", "NODE_DISABLE_COMPILE_CACHE"];
+	const saved = new Map(keys.map((key) => [key, process.env[key]]));
+	try {
+		process.env.TMPDIR = process.env.TEMP = process.env.TMP = work;
+		delete process.env.NODE_COMPILE_CACHE;
+		delete process.env.NODE_DISABLE_COMPILE_CACHE;
+		assert.equal(dirname(await cacheDir()), join(work, "node-compile-cache"));
+		assert.equal(process.env.NODE_COMPILE_CACHE, undefined);
+		process.env.NODE_COMPILE_CACHE = join(work, "custom cache");
+		assert.equal(dirname(await cacheDir()), process.env.NODE_COMPILE_CACHE);
+		delete process.env.NODE_COMPILE_CACHE;
+		process.env.NODE_DISABLE_COMPILE_CACHE = "1";
+		assert.equal(await cacheDir(), "off");
+	} finally {
+		for (const [key, value] of saved) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	}
+});
+
 test("the ASCII host bundle still transforms fresh TypeScript and renders Unicode math", async () => {
 	assert.ok(isAscii(readFileSync(hostScript)), "non-ASCII output can double V8's source storage");
 	// A new path forces a jiti cache miss even when the examples have already been transformed.
