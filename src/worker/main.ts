@@ -28,7 +28,7 @@ import {
 	createAgentSessionServices,
 } from "pi-src/coding-agent/src/core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "pi-src/coding-agent/src/core/auth-guidance.ts";
-import type { ExtensionFactory, InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
+import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { resolveCliModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
 import type { CreateAgentSessionOptions } from "pi-src/coding-agent/src/core/sdk.ts";
@@ -43,38 +43,11 @@ import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBundle } from "./bundle.ts";
+import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
+
+export type { StaticExtension } from "./flags.ts";
 
 type WorkerMode = "print" | "json" | "rpc";
-
-function fail(message: string): never {
-	process.stderr.write(`Error: ${message}\n`);
-	process.exit(1);
-}
-
-interface WorkerFlags {
-	staticExtensions: string | undefined;
-	runManifest: string | undefined;
-	piArgs: string[];
-}
-
-function takeWorkerFlags(args: string[]): WorkerFlags {
-	const piArgs: string[] = [];
-	let staticExtensions: string | undefined;
-	let runManifest: string | undefined;
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (arg === "--static-extensions" || arg === "--run-manifest") {
-			const value = args[i + 1];
-			if (value === undefined) fail(`${arg} requires a value`);
-			if (arg === "--static-extensions") staticExtensions = value;
-			else runManifest = value;
-			i++;
-			continue;
-		}
-		piArgs.push(arg);
-	}
-	return { staticExtensions, runManifest, piArgs };
-}
 
 async function readPipedStdin(): Promise<string | undefined> {
 	if (process.stdin.isTTY) return undefined;
@@ -225,24 +198,6 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 		startedAt: new Date().toISOString(),
 	};
 	fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
-}
-
-export interface StaticExtension {
-	name: string;
-	factory: ExtensionFactory;
-}
-
-function selectStaticExtensions(available: StaticExtension[], spec: string): StaticExtension[] {
-	if (spec === "none" || spec === "") return [];
-	if (spec === "all") return [...available];
-	const selected: StaticExtension[] = [];
-	for (const name of spec.split(",")) {
-		const trimmed = name.trim();
-		const found = available.find((extension) => extension.name === trimmed);
-		if (!found) fail(`Unknown static extension "${trimmed}" (available: ${available.map((e) => e.name).join(", ")})`);
-		selected.push(found);
-	}
-	return selected;
 }
 
 export async function main(cliArgs: string[], available: StaticExtension[], bundled: boolean): Promise<void> {
