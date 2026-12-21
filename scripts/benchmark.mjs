@@ -5,8 +5,9 @@ import * as os from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { benchmarkScenario } from "../bench/runner.mjs";
+import { memory } from "../bench/rss.mjs";
 import { benchmarks } from "../bench/scenarios.mjs";
-import { binaries, outDir, sha256File } from "../test/conformance/harness.mjs";
+import { binaries, outDir, root, sha256File } from "../test/conformance/harness.mjs";
 
 function count(name, value, min) {
 	const number = Number(value);
@@ -39,6 +40,7 @@ async function main() {
 		if (!names.includes(name)) throw new Error(`unknown scenario "${name}", choose from ${names.join(", ")}`);
 	}
 	const cases = benchmarks.filter((s) => selected.has(s.name));
+	if (memory) fs.accessSync(`/proc/self/task/${process.pid}/children`, fs.constants.R_OK);
 	const artifacts = {};
 	for (const [name, file] of Object.entries(binaries)) {
 		if (name === "extHost" && !cases.some((s) => s.level === "E3")) continue;
@@ -47,7 +49,8 @@ async function main() {
 	}
 	const cpus = os.cpus();
 	const report = {
-		schema: "pi-scriptc/benchmark@1",
+		schema: "pi-scriptc/benchmark@2",
+		memory,
 		startedAt: new Date().toISOString(),
 		host: {
 			platform: process.platform,
@@ -58,6 +61,7 @@ async function main() {
 			loadAvgStart: process.platform === "win32" ? undefined : os.loadavg(),
 		},
 		artifacts,
+		fixturesSha256: sha256File(join(root, "test/fixtures/worker-scenarios.json")),
 		warmup,
 		runs,
 		scenarios: [],
@@ -67,17 +71,21 @@ async function main() {
 	const workRoot = fs.mkdtempSync(join(dir, "work-"));
 	try {
 		console.log(`Offline fixture, ${warmup} warmup + ${runs} measured pairs per scenario (alternating order)`);
-		console.log("Scenario               Samples  Node median/p95 ms  Native median/p95 ms  Speedup");
+		if (!memory) console.log("Process-tree RSS is available on Linux only. Reporting latency only.");
+		console.log("Scenario               Time N   Node median/p95 ms  Native median/p95 ms  Speedup" +
+			(memory ? "  Node RSS MiB (med/p95)   Native RSS MiB (med/p95)  RSS N" : ""));
 		const times = (s) => `${s.medianMs.toFixed(2)} / ${s.p95Ms.toFixed(2)}`;
+		const rss = ({ peakRssKiB: s }) => `${(s.median / 1024).toFixed(2)} / ${(s.p95 / 1024).toFixed(2)}`;
 		for (const scenario of cases) {
-			const row = await benchmarkScenario(scenario, { warmup, runs, workRoot });
+			const row = await benchmarkScenario(scenario, { warmup, runs, workRoot, memory });
 			report.scenarios.push(row);
 			console.log(
 				row.name.padEnd(22),
 				String(row.node.samplesMs.length).padEnd(8),
 				times(row.node).padEnd(19),
 				times(row.native).padEnd(21),
-				`${row.speedup.toFixed(2)}x`,
+				`${row.speedup.toFixed(2)}x`.padEnd(8),
+				...(memory ? [rss(row.node).padEnd(24), rss(row.native).padEnd(25), row.native.peakRssKiB.samples.length] : []),
 			);
 		}
 		report.finishedAt = new Date().toISOString();

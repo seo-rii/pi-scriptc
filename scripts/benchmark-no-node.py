@@ -19,6 +19,7 @@ from pathlib import Path
 WORKER = Path("/native/pi-native")
 INPUTS = Path("/bench/worker-scenarios.json")
 REPORT = Path("/report/report.json")
+RSS_INTERVAL_MS = 5
 
 
 def check(condition, message):
@@ -86,6 +87,41 @@ def elapsed(start):
     return (time.perf_counter_ns() - start) / 1_000_000
 
 
+def tree_rss_kib(pid, procfs="/proc"):
+    """Sum resident pages at one poll, including children started by non-main threads."""
+    pending, seen, total = [pid], set(), 0
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        base = f"{procfs}/{current}"
+        try:
+            with open(f"{base}/status", "rb") as status:
+                for line in status:
+                    if line.startswith(b"VmRSS:"):
+                        total += int(line.split()[1])  # Linux reports KiB despite the kB label.
+                        break
+            tids = os.listdir(f"{base}/task")
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # Process exited during the poll.
+        for tid in tids:
+            try:
+                with open(f"{base}/task/{tid}/children", "rb") as children:
+                    pending.extend(map(int, children.read().split()))
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # Thread exited before the rest of the process.
+    return total
+
+
+async def monitor_rss(proc):
+    peak = 0
+    while proc.returncode is None:
+        peak = max(peak, tree_rss_kib(proc.pid))
+        await asyncio.sleep(RSS_INTERVAL_MS / 1000)
+    return peak
+
+
 async def exchange(proc, rpc):
     # For RPC, consume each turn before sending the next prompt. Never match a previous settled event.
     lines, turns = [], []
@@ -120,6 +156,7 @@ async def launch(work, args, rpc):
         proc = await asyncio.create_subprocess_exec(
             *argv, env=env, cwd=work / "cwd", stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=errors)
+        monitor = asyncio.create_task(monitor_rss(proc))
         try:
             stdout, rpc_ms = await asyncio.wait_for(exchange(proc, rpc), timeout=60)
             wall_ms = elapsed(start)
@@ -127,9 +164,11 @@ async def launch(work, args, rpc):
             if proc.returncode is None:
                 proc.kill()
                 await proc.wait()
+            peak = await monitor
         if proc.returncode:
             errors.seek(0)
             raise ValueError(f"worker exit {proc.returncode}: {errors.read(800).decode(errors='replace')}")
+        check(peak > 0, "no worker RSS sample from /proc")
     info = json.loads(manifest.read_text())
     check(info["runtime"] == "native" and info["nodeVersion"] is None and info["nodeIslands"] == [],
           "unexpected worker runtime")
@@ -137,7 +176,7 @@ async def launch(work, args, rpc):
     check(ext["dynamic"] == [] and ext["dynamicHost"] is None, "dynamic extension requested")
     check(ext["static"] == (["word-count"] if "--static-extensions" in args else []), "wrong static extensions")
     build = {key: info["build"][key] for key in ("stageDigest", "scriptcVersion", "upstreamSha")}
-    return stdout, wall_ms, rpc_ms, dict(build, piVersion=info["piVersion"])
+    return stdout, wall_ms, rpc_ms, peak, dict(build, piVersion=info["piVersion"])
 
 
 def validate(name, case, outputs, requests, work):
@@ -196,9 +235,12 @@ async def sample(server, name, case):
         (work / "agent/models.json").write_text(json.dumps({"providers": {"fixture": provider}}))
         server.requests = []
         outputs, times, identity = [], [], None
+        peak = 0
         for step in case.get("steps", [case]):
             args = [arg.replace("{sessionDir}", str(work / "sessions")) for arg in step["args"]]
-            stdout, wall, rpc_ms, build = await launch(work, args, step.get("rpc", []))
+            stdout, wall, rpc_ms, step_peak, build = await launch(work, args, step.get("rpc", []))
+            # Session steps run sequentially. RPC has a single lifetime peak including the first prompt.
+            peak = max(peak, step_peak)
             check(identity is None or identity == build, "worker changed across steps")
             identity = build
             outputs.append(stdout)
@@ -206,14 +248,18 @@ async def sample(server, name, case):
         validate(name, case, outputs, server.requests, work)
         if name == "rpc-warm":
             check(len(rpc_ms) == len(case["rpc"]) > 1, "missing RPC timings")
-            return rpc_ms[1:], identity
-        return [sum(times)], identity
+            return rpc_ms[1:], peak, identity
+        return [sum(times)], peak, identity
+
+
+def distribution(samples):
+    check(samples and all(math.isfinite(x) and x > 0 for x in samples), "invalid measurement")
+    return dict(median=statistics.median(samples), p95=sorted(samples)[math.ceil(len(samples) * .95) - 1],
+                samples=samples)
 
 
 def summarize(samples):
-    check(samples and all(math.isfinite(ms) and ms > 0 for ms in samples), "invalid timing sample")
-    return dict(medianMs=statistics.median(samples), p95Ms=sorted(samples)[math.ceil(len(samples) * .95) - 1],
-                samplesMs=samples)
+    return {key + "Ms": value for key, value in distribution(samples).items()}
 
 
 def digest(path):
@@ -226,28 +272,32 @@ async def bench(server, args, cases):
                 logicalCpus=os.cpu_count(), loadAvgStart=os.getloadavg())
     with open("/proc/cpuinfo") as cpu:
         host["cpu"] = next((line.split(":", 1)[1].strip() for line in cpu if line.startswith("model name")), None)
-    report = dict(schema="pi-scriptc/benchmark-no-node@1", startedAt=datetime.now(timezone.utc).isoformat(),
+    report = dict(schema="pi-scriptc/benchmark-no-node@2", startedAt=datetime.now(timezone.utc).isoformat(),
                   host=host, runs=args.runs, warmup=args.warmup, scenarios=[],
+                  memory=dict(source="linux-procfs", intervalMs=RSS_INTERVAL_MS, scope="worker-process-tree"),
                   isolation=dict(nodeOnPath=False, extensionHost=False, autoExtensions=False, network="loopback"),
                   worker=dict(bytes=WORKER.stat().st_size, sha256=digest(WORKER)), fixturesSha256=digest(INPUTS))
-    print("Scenario              Samples  Native median / p95 (ms)")
+    print("Scenario              Samples  Native median / p95 (ms)  Peak RSS median / p95 (MiB)")
     for name in dict.fromkeys(args.scenario or cases):
         case = cases[name]
         server.responses = [sse(t, i) for i, t in enumerate(case["turns"], 1)]
-        samples = []
+        samples, peaks = [], []
         for i in range(-args.warmup, args.runs):
             try:
-                times, build = await sample(server, name, case)
+                times, peak, build = await sample(server, name, case)
                 check(report.setdefault("build", build) == build, "worker build changed")
             except Exception as error:
                 phase = f"warmup {i + args.warmup + 1}" if i < 0 else f"run {i + 1}"
                 raise ValueError(f"{name} {phase}: {error}") from error
             if i >= 0:
                 samples.extend(times)
+                peaks.append(peak)
         stats = summarize(samples)
+        rss = stats["peakRssKiB"] = distribution(peaks)
         metric = "rpc-turn" if name == "rpc-warm" else "worker-wall"
         report["scenarios"].append(dict(name=name, metric=metric, native=stats))
-        print(f"{name:<21} {len(samples):>7}  {stats['medianMs']:.2f} / {stats['p95Ms']:.2f}", flush=True)
+        print(f"{name:<21} {len(samples):>7}  {stats['medianMs']:>9.2f} / {stats['p95Ms']:<10.2f}"
+              f"  {rss['median'] / 1024:>9.2f} / {rss['p95'] / 1024:.2f}", flush=True)
     host["loadAvgEnd"] = os.getloadavg()
     report["finishedAt"] = datetime.now(timezone.utc).isoformat()
     return report

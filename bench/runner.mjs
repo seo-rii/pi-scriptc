@@ -1,16 +1,24 @@
 import assert from "node:assert/strict";
 import { comparable, firstDifference, runScenario } from "../test/conformance/harness.mjs";
+import { watchRss } from "./rss.mjs";
 
 // Keep samples in execution order. Median averages the two middle values, p95 uses nearest rank.
-export function summarize(samplesMs) {
-	assert.ok(samplesMs.length && samplesMs.every((ms) => Number.isFinite(ms) && ms > 0), "invalid timing sample");
-	const sorted = samplesMs.toSorted((a, b) => a - b);
+function distribution(samples) {
+	assert.ok(samples.length && samples.every((x) => Number.isFinite(x) && x > 0), "invalid sample");
+	const sorted = samples.toSorted((a, b) => a - b);
 	const n = sorted.length;
 	return {
-		medianMs: (sorted[Math.floor((n - 1) / 2)] + sorted[Math.floor(n / 2)]) / 2,
-		p95Ms: sorted[Math.ceil(0.95 * n) - 1],
-		samplesMs,
+		median: (sorted[Math.floor((n - 1) / 2)] + sorted[Math.floor(n / 2)]) / 2,
+		p95: sorted[Math.ceil(0.95 * n) - 1],
+		samples,
 	};
+}
+
+export function summarize(samplesMs, peaks) {
+	const { median, p95 } = distribution(samplesMs);
+	const stats = { medianMs: median, p95Ms: p95, samplesMs };
+	if (peaks) stats.peakRssKiB = distribution(peaks);
+	return stats;
 }
 
 function timings(scenario, runs) {
@@ -24,8 +32,9 @@ function timings(scenario, runs) {
 	return [runs.reduce((ms, run) => ms + run.wallMs, 0)];
 }
 
-export async function benchmarkScenario(scenario, { warmup, runs, workRoot }, run = runScenario) {
+export async function benchmarkScenario(scenario, { warmup, runs, workRoot, memory }, run = runScenario) {
 	const samples = { node: [], native: [] };
+	const peaks = memory ? { node: [], native: [] } : null;
 	let build;
 	for (let i = -warmup; i < runs; i++) {
 		const label = `${scenario.name} ${i < 0 ? "warmup" : "run"} ${i < 0 ? warmup + i + 1 : i + 1}`;
@@ -33,7 +42,7 @@ export async function benchmarkScenario(scenario, { warmup, runs, workRoot }, ru
 		// Alternate the first worker in each pair. Never run them concurrently.
 		for (const runtime of i % 2 === 0 ? ["node", "native"] : ["native", "node"]) {
 			try {
-				const result = await run(runtime, scenario, workRoot);
+				const result = await run(runtime, scenario, workRoot, memory ? watchRss : undefined);
 				scenario.check(result);
 				for (const { manifest, exitCode } of result.runs) {
 					assert.equal(exitCode, 0);
@@ -45,7 +54,11 @@ export async function benchmarkScenario(scenario, { warmup, runs, workRoot }, ru
 					assert.deepEqual(identity, build, "worker builds differ; rebuild both workers");
 				}
 				outputs[runtime] = comparable(result, scenario);
-				if (i >= 0) samples[runtime].push(...timings(scenario, result.runs));
+				if (i >= 0) {
+					samples[runtime].push(...timings(scenario, result.runs));
+					// Session workers run sequentially. RPC turns share a single process.
+					if (peaks) peaks[runtime].push(Math.max(...result.runs.map((step) => step.peakRssKiB)));
+				}
 			} catch (error) {
 				throw new Error(`${label} (${runtime}): ${error.message}`, { cause: error });
 			}
@@ -53,8 +66,8 @@ export async function benchmarkScenario(scenario, { warmup, runs, workRoot }, ru
 		const diff = firstDifference(outputs.node, outputs.native);
 		if (diff) throw new Error(`${label}: Node and native differ at ${diff.at}`);
 	}
-	const node = summarize(samples.node);
-	const native = summarize(samples.native);
+	const node = summarize(samples.node, peaks?.node);
+	const native = summarize(samples.native, peaks?.native);
 	return {
 		name: scenario.name,
 		metric: scenario.warmRpc ? "rpc-turn" : "worker-wall",

@@ -110,7 +110,7 @@ function listFiles(dir, base = dir) {
  * An rpc `send` may be a function of the records seen so far (to answer an extension_ui_request by id).
  * `until` matches only new records after that send. rpcMs measures each send through its matching record.
  */
-export async function runScenario(runtime, scenario, workRoot) {
+export async function runScenario(runtime, scenario, workRoot, watchRss) {
 	const work = path.join(workRoot, scenario.name, runtime);
 	fs.rmSync(work, { recursive: true, force: true });
 	const cwd = path.join(work, "cwd");
@@ -139,7 +139,7 @@ export async function runScenario(runtime, scenario, workRoot) {
 			];
 			const command = runtime === "native" ? binaries.native : process.execPath;
 			const commandArgs = runtime === "native" ? args : [binaries.node, ...args];
-			runs.push(await runProcess(command, commandArgs, { cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000 }));
+			runs.push(await runProcess(command, commandArgs, { cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss }));
 			runs[runs.length - 1].manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, "utf8")) : null;
 			fs.writeFileSync(path.join(work, `stdout-${index}.jsonl`), runs[runs.length - 1].stdout);
 			fs.writeFileSync(path.join(work, `stderr-${index}.txt`), runs[runs.length - 1].stderr);
@@ -152,7 +152,7 @@ export async function runScenario(runtime, scenario, workRoot) {
 	return { work, cwd, agentDir, runs, requests, files: listFiles(cwd), sessions };
 }
 
-async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
+async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss }) {
 	const started = performance.now();
 	const child = spawn(command, args, {
 		cwd,
@@ -167,6 +167,7 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
 		},
 		stdio: ["pipe", "pipe", "pipe"],
 	});
+	const peakRss = watchRss?.(child);
 	let stdout = "";
 	let stderr = "";
 	const waiters = [];
@@ -222,7 +223,7 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
 	}
 	child.stdin.end();
 	const { code, signal, wallMs } = await exited;
-	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), wallMs, rpcMs };
+	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), wallMs, rpcMs, peakRssKiB: peakRss?.() };
 }
 
 // ---- normalization --------------------------------------------------------------------------------------------
