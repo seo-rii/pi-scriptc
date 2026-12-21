@@ -35,7 +35,12 @@ test("tree RSS includes descendants of any thread once and tolerates exits durin
 	task(2, 256, { 2: "5 " });
 	task(4, 128, { 4: "" });
 	task(5, 64, { 5: "" });
-	assert.equal(treeRssKiB(1, dir), 1472);
+	writeFileSync(join(dir, "2/cmdline"), "node\0/pi-ext-host.mjs\0");
+	const hosts = [];
+	assert.equal(treeRssKiB(1, dir, (pid, argv) => {
+		if (argv.includes("/pi-ext-host.mjs")) hosts.push(pid);
+	}), 1472);
+	assert.deepEqual(hosts, ["2"]);
 	assert.equal(treeRssKiB(42, dir), 0);
 });
 

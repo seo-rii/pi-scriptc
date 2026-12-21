@@ -109,8 +109,9 @@ function listFiles(dir, base = dir) {
  * scenario: { name, turns, args, files?, settings?, rpc?: [{ send, until? }], timeoutMs?, steps?: [{ args, rpc? }] }
  * An rpc `send` may be a function of the records seen so far (to answer an extension_ui_request by id).
  * `until` matches only new records after that send. rpcMs measures each send through its matching record.
+ * The stock Pi CLI has its own Node entry point and does not accept the worker's --run-manifest flag.
  */
-export async function runScenario(runtime, scenario, workRoot, watchRss) {
+export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeEntry = binaries.node, manifest = true, env } = {}) {
 	const work = path.join(workRoot, scenario.name, runtime);
 	fs.rmSync(work, { recursive: true, force: true });
 	const cwd = path.join(work, "cwd");
@@ -129,8 +130,7 @@ export async function runScenario(runtime, scenario, workRoot, watchRss) {
 		for (const [index, step] of (scenario.steps ?? [{ args: scenario.args, rpc: scenario.rpc }]).entries()) {
 			const manifestFile = path.join(work, `run-manifest-${index}.json`);
 			const args = [
-				"--run-manifest",
-				manifestFile,
+				...(manifest ? ["--run-manifest", manifestFile] : []),
 				"--provider",
 				"fixture",
 				"--model",
@@ -138,8 +138,8 @@ export async function runScenario(runtime, scenario, workRoot, watchRss) {
 				...step.args.map((arg) => arg.replaceAll("{sessionDir}", sessionDir).replaceAll("{root}", root)),
 			];
 			const command = runtime === "native" ? binaries.native : process.execPath;
-			const commandArgs = runtime === "native" ? args : [binaries.node, ...args];
-			runs.push(await runProcess(command, commandArgs, { cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss }));
+			const commandArgs = runtime === "native" ? args : [nodeEntry, ...args];
+			runs.push(await runProcess(command, commandArgs, { cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss, env }));
 			runs[runs.length - 1].manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, "utf8")) : null;
 			fs.writeFileSync(path.join(work, `stdout-${index}.jsonl`), runs[runs.length - 1].stdout);
 			fs.writeFileSync(path.join(work, `stderr-${index}.txt`), runs[runs.length - 1].stderr);
@@ -152,16 +152,18 @@ export async function runScenario(runtime, scenario, workRoot, watchRss) {
 	return { work, cwd, agentDir, runs, requests, files: listFiles(cwd), sessions };
 }
 
-async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss }) {
+async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss, env }) {
 	const started = performance.now();
 	const child = spawn(command, args, {
 		cwd,
 		env: {
-			...process.env,
+			...(env ?? {
+				...process.env,
+				PI_SCRIPTC_EXT_HOST: binaries.extHost,
+				// PI_SCRIPTC_TEST_NODE: a wrapper for the sidecar's node, for debugging.
+				PI_SCRIPTC_NODE: process.env.PI_SCRIPTC_TEST_NODE ?? process.execPath,
+			}),
 			PI_CODING_AGENT_DIR: agentDir,
-			PI_SCRIPTC_EXT_HOST: binaries.extHost,
-			// PI_SCRIPTC_TEST_NODE: a wrapper for the sidecar's node (e.g. one that tees the wire), for debugging.
-			PI_SCRIPTC_NODE: process.env.PI_SCRIPTC_TEST_NODE ?? process.execPath,
 			PI_OFFLINE: "1",
 			NO_COLOR: "1",
 		},

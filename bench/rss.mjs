@@ -15,7 +15,7 @@ function read(file) {
 
 // Sum live processes at each sample, not the independent high-water marks of successive children.
 // Linux lists children by the thread that spawned them. Count each process's RSS only once.
-export function treeRssKiB(pid, procfs = "/proc") {
+export function treeRssKiB(pid, procfs = "/proc", observeChild) {
 	const pids = new Set([String(pid)]);
 	let total = 0;
 	for (const id of pids) {
@@ -23,6 +23,7 @@ export function treeRssKiB(pid, procfs = "/proc") {
 		const match = /^VmRSS:\s+(\d+)\s+kB$/m.exec(read(`${dir}/status`));
 		if (!match) continue;
 		total += Number(match[1]);
+		if (observeChild && id !== String(pid)) observeChild(id, read(`${dir}/cmdline`).split("\0"));
 		let threads;
 		try {
 			threads = readdirSync(`${dir}/task`);
@@ -38,12 +39,12 @@ export function treeRssKiB(pid, procfs = "/proc") {
 	return total;
 }
 
-export function watchRss(child) {
+export function watchRss(child, observeChild) {
 	let peak = 0;
 	let failure;
 	function sample() {
 		try {
-			peak = Math.max(peak, treeRssKiB(child.pid));
+			peak = Math.max(peak, treeRssKiB(child.pid, "/proc", observeChild));
 		} catch (error) {
 			failure = error;
 			clearInterval(timer);

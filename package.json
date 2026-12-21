@@ -6,6 +6,7 @@
 	"scripts": {
 		"bundle": "node scripts/bundle.mjs",
 		"bench": "node scripts/benchmark.mjs",
+		"bench:plugins": "node scripts/benchmark-plugins.mjs",
 		"stage": "node scripts/stage.mjs",
 		"typecheck": "node upstream/pi/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json"
 	}
