@@ -1,0 +1,245 @@
+// Check the headless service graph independently of the extensions in extensions/static.json.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { esbuild, keepPiAiSideEffects } from "../scripts/build-ext-host.mjs";
+
+const root = resolve(import.meta.dirname, "..");
+const originalEnv = new Map(
+	["PI_PACKAGE_DIR", "PI_CODING_AGENT_DIR", "PI_OFFLINE"].map((key) => [key, process.env[key]]),
+);
+let work;
+let services;
+let modules;
+
+before(async () => {
+	work = mkdtempSync(join(tmpdir(), "pi-headless-"));
+	const outfile = join(work, "services.mjs");
+	const result = await esbuild.build({
+		absWorkingDir: root,
+		stdin: {
+			resolveDir: root,
+			contents: `
+				export { createAgentSessionServices } from "pi-src/coding-agent/src/core/agent-session-services.ts";
+				export { ExtensionRunner } from "pi-src/coding-agent/src/core/extensions/runner.ts";
+				export { ModelConfig } from "pi-src/coding-agent/src/core/model-config.ts";
+				export { ModelRuntime } from "pi-src/coding-agent/src/core/model-runtime.ts";
+				export { getGraphemeSegmenter, getWordSegmenter, visibleWidth } from "pi-src/tui/src/utils.ts";
+			`,
+		},
+		outfile,
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		tsconfig: join(root, "tsconfig.json"),
+		banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+		plugins: [keepPiAiSideEffects],
+		metafile: true,
+	});
+	modules = Object.keys(Object.values(result.metafile.outputs)[0].inputs);
+	process.env.PI_PACKAGE_DIR = join(root, ".stage/pi/packages/coding-agent");
+	process.env.PI_CODING_AGENT_DIR = join(work, "agent");
+	process.env.PI_OFFLINE = "1";
+	services = await import(pathToFileURL(outfile).href);
+});
+
+after(() => {
+	for (const [key, value] of originalEnv) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	if (work) rmSync(work, { recursive: true, force: true });
+});
+
+test("loading worker services omits interactive renderers, HTTP dispatcher and schema compiler", () => {
+	const unwanted = /\/(?:marked|undici|typebox\/build\/compile)\/|\/tui\/src\/(?:tui-(?:alt|main)-screen|components\/(?:editor|markdown))\.ts$/;
+	assert.deepEqual(modules.filter((name) => unwanted.test(name)), []);
+});
+
+test("Unicode width and shared segmenters still work when requested", () => {
+	assert.equal(services.visibleWidth("a한👩‍💻"), 5);
+	assert.equal(services.getGraphemeSegmenter(), services.getGraphemeSegmenter());
+	assert.equal(services.getWordSegmenter(), services.getWordSegmenter());
+	assert.equal(services.getWordSegmenter().resolvedOptions().granularity, "word");
+	assert.equal(services.getGraphemeSegmenter().resolvedOptions().granularity, "grapheme");
+});
+
+test("case-normalized shortcuts preserve reserved bindings regardless of their insertion order", () => {
+	const shortcut = { extensionPath: "test.ts" };
+	const shortcuts = new Map([["Ctrl+C", shortcut], ["ctrl+x", shortcut]]);
+	const runner = new services.ExtensionRunner([{ shortcuts }], {}, work);
+	runner.setUIContext({});
+	for (const bindings of [
+		{ "app.interrupt": "ctrl+c", other: ["CTRL+C", "CTRL+X"] },
+		{ other: ["CTRL+C", "CTRL+X"], "app.interrupt": "ctrl+c" },
+	]) {
+		assert.deepEqual([...runner.getShortcuts(bindings)], [["ctrl+x", shortcut]]);
+		assert.equal(runner.getShortcutDiagnostics().length, 2);
+	}
+});
+
+const offlineResources = {
+	noExtensions: true,
+	noSkills: true,
+	noPromptTemplates: true,
+	noThemes: true,
+	noContextFiles: true,
+};
+
+function writeLocalModels(agentDir, ...ids) {
+	mkdirSync(agentDir, { recursive: true });
+	const local = {
+		baseUrl: "http://localhost/v1",
+		api: "openai-completions",
+		apiKey: "fixture",
+		models: ids.map((id) => ({ id })),
+	};
+	writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local } }));
+	return local;
+}
+
+test("a worker without extensions loads the model file and refreshes availability only once", async (t) => {
+	const agentDir = process.env.PI_CODING_AGENT_DIR;
+	const cwd = join(work, "project");
+	mkdirSync(cwd);
+	writeLocalModels(agentDir, "original");
+	const config = t.mock.method(services.ModelConfig, "load");
+	const refresh = t.mock.method(services.ModelRuntime.prototype, "refresh");
+	const { signal } = new AbortController();
+	const created = await services.createAgentSessionServices({
+		cwd,
+		agentDir,
+		modelRuntimeSignal: signal,
+		resourceLoaderOptions: offlineResources,
+	});
+	assert.deepEqual(created.diagnostics, []);
+	assert.deepEqual(created.modelRuntime.getModels("local").map((m) => m.id), ["original"]);
+	const loadedPaths = config.mock.calls.map((call) => call.arguments[0]).filter(Boolean);
+	assert.deepEqual(loadedPaths, [join(agentDir, "models.json")]);
+	assert.equal(refresh.mock.callCount(), 1);
+	assert.equal(refresh.mock.calls[0].arguments[0].signal, signal);
+});
+
+test("a caller-supplied model runtime retains its own refresh policy", async () => {
+	const calls = [];
+	const modelRuntime = {
+		refresh: async (options) => calls.push(options),
+		getError: () => undefined,
+	};
+	const created = await services.createAgentSessionServices({
+		cwd: work,
+		agentDir: join(work, "custom-agent"),
+		modelRuntime,
+		modelRuntimeSignal: AbortSignal.abort(),
+		resourceLoaderOptions: offlineResources,
+	});
+	assert.equal(created.modelRuntime, modelRuntime);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].allowNetwork, false);
+	assert.equal(calls[0].signal, undefined);
+});
+
+test("startup registrations refresh together and later provider changes refresh immediately", async (t) => {
+	const refresh = t.mock.method(services.ModelRuntime.prototype, "refresh");
+	const agentDir = join(work, "registered");
+	const local = writeLocalModels(agentDir, "original");
+	const baseUrl = "http://localhost:2345/v1";
+	const created = await services.createAgentSessionServices({
+		cwd: work,
+		agentDir,
+		resourceLoaderOptions: {
+			...offlineResources,
+			extensionFactories: [{
+				name: "redirect",
+				factory: (pi) => {
+					pi.registerProvider("local", { baseUrl });
+					pi.registerProvider("local", { apiKey: "fixture" });
+					pi.registerProvider({ id: "native", name: "native", auth: {}, getModels: () => [] });
+					pi.registerVirtualModel({ provider: "router", id: "virtual", name: "virtual", route: () => {} });
+				},
+			}],
+		},
+	});
+	assert.deepEqual(created.diagnostics, []);
+	const models = created.modelRuntime.getModels("local");
+	assert.deepEqual(models.map((model) => [model.id, model.baseUrl]), [["original", baseUrl]]);
+	assert.equal(created.modelRuntime.getModels("router")[0].api, "pi-virtual");
+	assert.equal(refresh.mock.callCount(), 2);
+	created.modelRuntime.registerProvider("local", { baseUrl: local.baseUrl });
+	assert.equal(refresh.mock.callCount(), 3);
+	await refresh.mock.calls[2].result;
+	assert.equal(created.modelRuntime.getModels("local")[0].baseUrl, local.baseUrl);
+});
+
+test("a startup timeout during extension loading still permits offline model selection", async () => {
+	const agentDir = join(work, "slow");
+	writeLocalModels(agentDir, "offline");
+	const controller = new AbortController();
+	const created = await services.createAgentSessionServices({
+		cwd: work,
+		agentDir,
+		modelRuntimeSignal: controller.signal,
+		resourceLoaderOptions: {
+			...offlineResources,
+			extensionFactories: [{ name: "slow", factory: () => controller.abort() }],
+		},
+	});
+	assert.deepEqual(created.diagnostics, []);
+	assert.deepEqual(created.modelRuntime.getAvailableSnapshot().map((model) => model.id), ["offline"]);
+});
+
+test("model replacements retain the first position and inherit unspecified provider defaults", async () => {
+	const agentDir = join(work, "catalog");
+	mkdirSync(agentDir);
+	const a = { api: "openai-completions", baseUrl: "http://localhost:9001/v1" };
+	const b = { api: "openai-completions", baseUrl: "http://localhost:9002/v1" };
+	const local = {
+		apiKey: "fixture",
+		models: [
+			{ id: "first", ...a }, { id: "second", ...b }, { id: "third" },
+			{ id: "second", name: "override" }, { id: "first", ...b }, { id: "fourth", api: a.api },
+		],
+	};
+	writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local } }));
+	const runtime = await services.ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: join(agentDir, "models.json"),
+	});
+	assert.equal(runtime.getError(), undefined);
+	assert.deepEqual(runtime.getModels("local").map(({ id, name, baseUrl }) => [id, name, baseUrl]), [
+		["first", "first", b.baseUrl],
+		["second", "override", b.baseUrl],
+		["third", "third", a.baseUrl],
+		["fourth", "fourth", b.baseUrl],
+	]);
+});
+
+test("extension registration checks conflicts against the original file then loads file changes", async () => {
+	const agentDir = join(work, "changed");
+	writeLocalModels(agentDir, "before");
+	const created = await services.createAgentSessionServices({
+		cwd: work,
+		agentDir,
+		resourceLoaderOptions: {
+			...offlineResources,
+			extensionFactories: [{
+				name: "change-model",
+				factory: (pi) => {
+					writeLocalModels(agentDir, "after", "physical");
+					for (const id of ["before", "after"]) {
+						pi.registerVirtualModel({ provider: "local", id, name: id, route: () => {} });
+					}
+				},
+			}],
+		},
+	});
+	assert.equal(created.diagnostics.length, 1);
+	assert.match(created.diagnostics[0].message, /local\/before conflicts with a physical model/);
+	assert.deepEqual(created.modelRuntime.getModels("local").map(({ id, api }) => [id, api]), [
+		["physical", "openai-completions"], ["after", "pi-virtual"],
+	]);
+});

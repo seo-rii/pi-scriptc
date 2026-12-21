@@ -307,6 +307,9 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		sessionManager.appendSessionInfo(name);
 	}
 
+	// Only the first runtime uses the startup agent directory. A resumed session can have a
+	// different cwd, and untrusted projects must not reuse the trusted settings snapshot.
+	let initialSettings = sessionManager.getCwd() === cwd ? startupSettingsManager : undefined;
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
 		agentDir,
@@ -314,7 +317,9 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		sessionStartEvent,
 	}) => {
 		const projectTrusted = parsed.projectTrustOverride ?? true;
-		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
+		const settingsManager =
+			projectTrusted && initialSettings ? initialSettings : SettingsManager.create(cwd, agentDir, { projectTrusted });
+		initialSettings = undefined;
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,

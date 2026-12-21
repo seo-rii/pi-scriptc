@@ -1,0 +1,138 @@
+diff -u a/packages/coding-agent/src/core/agent-session-services.ts b/packages/coding-agent/src/core/agent-session-services.ts
+--- a/packages/coding-agent/src/core/agent-session-services.ts
++++ b/packages/coding-agent/src/core/agent-session-services.ts
+@@ -155,9 +155,20 @@
+ 
+ 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
+ 	const extensionsResult = resourceLoader.getExtensions();
++	// Registration validates against the pre-extension snapshot. New runtimes can
++	// share one offline refresh at the end instead of starting one per registration.
++	const refreshOnRegistration = options.modelRuntime !== undefined;
++	const needsRefresh =
++		refreshOnRegistration ||
++		options.modelRuntimeSignal?.aborted ||
++		extensionsResult.extensions.length > 0 ||
++		extensionsResult.errors.length > 0 ||
++		extensionsResult.runtime.pendingProviderRegistrations.length > 0 ||
++		extensionsResult.runtime.pendingNativeProviderRegistrations.length > 0 ||
++		extensionsResult.runtime.pendingVirtualModelRegistrations.length > 0;
+ 	for (const { name, config, extensionPath } of extensionsResult.runtime.pendingProviderRegistrations) {
+ 		try {
+-			modelRuntime.registerProvider(name, config);
++			modelRuntime.registerProvider(name, config, refreshOnRegistration);
+ 		} catch (error) {
+ 			const message = error instanceof Error ? error.message : String(error);
+ 			diagnostics.push({
+@@ -169,7 +180,7 @@
+ 	extensionsResult.runtime.pendingProviderRegistrations = [];
+ 	for (const { provider, extensionPath } of extensionsResult.runtime.pendingNativeProviderRegistrations) {
+ 		try {
+-			modelRuntime.registerNativeProvider(provider);
++			modelRuntime.registerNativeProvider(provider, refreshOnRegistration);
+ 		} catch (error) {
+ 			const message = error instanceof Error ? error.message : String(error);
+ 			diagnostics.push({
+@@ -181,7 +192,7 @@
+ 	extensionsResult.runtime.pendingNativeProviderRegistrations = [];
+ 	for (const { definition, extensionPath } of extensionsResult.runtime.pendingVirtualModelRegistrations) {
+ 		try {
+-			modelRuntime.registerVirtualModel(definition);
++			modelRuntime.registerVirtualModel(definition, refreshOnRegistration);
+ 		} catch (error) {
+ 			const message = error instanceof Error ? error.message : String(error);
+ 			diagnostics.push({
+@@ -191,7 +202,7 @@
+ 		}
+ 	}
+ 	extensionsResult.runtime.pendingVirtualModelRegistrations = [];
+-	await modelRuntime.refresh({ allowNetwork: false });
++	if (needsRefresh) await modelRuntime.refresh({ allowNetwork: false });
+ 	// A warning, like invalid settings: the runtime keeps working without the file's models, and an error would
+ 	// make the CLI exit.
+ 	const modelsJsonError = modelRuntime.getError();
+diff -u a/packages/coding-agent/src/core/model-runtime.ts b/packages/coding-agent/src/core/model-runtime.ts
+--- a/packages/coding-agent/src/core/model-runtime.ts
++++ b/packages/coding-agent/src/core/model-runtime.ts
+@@ -211,8 +211,8 @@
+ 		this.modelsPath = modelsPath;
+ 		this.modelNetworkEnabled = modelNetworkEnabled;
+ 		this.defaultBuiltins = new Map(providers.map((provider) => [provider.id, provider]));
+-		for (const [providerId, provider] of this.defaultBuiltins) this.builtins.set(providerId, provider);
+ 		this.models = createModels({ credentials, modelsStore });
++		this.configureRadiusProviders();
+ 		this.rebuildProviders();
+ 	}
+ 
+@@ -220,7 +220,8 @@
+ 		const credentials = new RuntimeCredentials(options.credentials ?? DefaultAuthStorage.create(options.authPath));
+ 		const modelsPath =
+ 			options.modelsPath === null ? undefined : (options.modelsPath ?? join(getAgentDir(), "models.json"));
+-		const config = await ModelConfig.load(modelsPath);
++		// refresh() reads models.json and builds the providers. Only load it here if skipping that refresh.
++		const config = await ModelConfig.load(options.refreshOnCreate === false ? modelsPath : undefined);
+ 		const modelsStore =
+ 			options.modelsStore ??
+ 			(modelsPath
+@@ -251,8 +252,6 @@
+ 			providers,
+ 			process.env.PI_OFFLINE === undefined,
+ 		);
+-		runtime.configureRadiusProviders();
+-		runtime.rebuildProviders();
+ 		const refreshFromNetwork = runtime.modelNetworkEnabled && options.allowModelNetwork === true;
+ 		const controller =
+ 			refreshFromNetwork && options.modelRefreshTimeoutMs !== undefined ? new AbortController() : undefined;
+@@ -934,7 +933,7 @@
+ 		return { aborted: result.aborted || (options.signal?.aborted ?? false), errors };
+ 	}
+ 
+-	registerNativeProvider(provider: Provider): void {
++	registerNativeProvider(provider: Provider, refresh = true): void {
+ 		if (!provider.id.trim()) throw new Error("Provider id must not be empty.");
+ 		this.extensionProviders.delete(provider.id);
+ 		this.nativeExtensionProviders.set(provider.id, provider);
+@@ -945,7 +944,7 @@
+ 			configuredRequestAuthStatus(this.config.getProvider(provider.id), undefined),
+ 			provider.auth.oauth && !provider.auth.apiKey ? "oauth" : "api_key",
+ 		);
+-		void this.refresh({ allowNetwork: false });
++		if (refresh) void this.refresh({ allowNetwork: false });
+ 	}
+ 
+ 	/**
+@@ -971,7 +970,7 @@
+ 		};
+ 	}
+ 
+-	registerProvider(providerId: string, config: ProviderConfigInput): void {
++	registerProvider(providerId: string, config: ProviderConfigInput, refresh = true): void {
+ 		// Validate the incoming registration on its own, like the legacy registry:
+ 		// a broken re-registration must throw without touching the stored config.
+ 		validateExtensionProvider(providerId, this.builtins.get(providerId), this.config.getProvider(providerId), config);
+@@ -991,7 +990,7 @@
+ 			configuredRequestAuthStatus(this.config.getProvider(providerId), effective),
+ 			effective.oauth && !effective.apiKey ? "oauth" : "api_key",
+ 		);
+-		void this.refresh({ allowNetwork: false });
++		if (refresh) void this.refresh({ allowNetwork: false });
+ 	}
+ 
+ 	unregisterProvider(providerId: string): void {
+@@ -1007,7 +1006,7 @@
+ 	 * several virtual models. Re-registering the same provider and id replaces the virtual model.
+ 	 * Throws when the id belongs to a physical model of that provider.
+ 	 */
+-	registerVirtualModel(definition: VirtualModelDefinition): void {
++	registerVirtualModel(definition: VirtualModelDefinition, refresh = true): void {
+ 		const { provider: providerId, id } = definition;
+ 		if (!providerId.trim() || !id.trim()) throw new Error("Virtual model provider and id must not be empty.");
+ 		const existing = this.models.getModel(providerId, id);
+@@ -1025,7 +1024,7 @@
+ 			this.snapshot = { ...this.snapshot, auth, configuredProviders };
+ 		}
+ 		this.updateModelSnapshot();
+-		void this.refresh({ allowNetwork: false });
++		if (refresh) void this.refresh({ allowNetwork: false });
+ 	}
+ 
+ 	unregisterVirtualModel(providerId: string, id: string): void {

@@ -1,0 +1,163 @@
+diff -u a/packages/coding-agent/src/core/resource-loader.ts b/packages/coding-agent/src/core/resource-loader.ts
+--- a/packages/coding-agent/src/core/resource-loader.ts
++++ b/packages/coding-agent/src/core/resource-loader.ts
+@@ -1,6 +1,6 @@
+ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+ import { basename, dirname, join, resolve, sep } from "node:path";
+-import { detectCapabilities, getTerminalColorMode, type TerminalColorMode } from "@earendil-works/pi-tui";
++import { detectCapabilities, getTerminalColorMode, type TerminalColorMode } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import chalk from "chalk";
+ import { APP_NAME, CONFIG_DIR_NAME } from "../config.ts";
+ import { loadThemeFromPath, type Theme } from "../modes/interactive/theme/theme.ts";
+diff -u a/packages/coding-agent/src/core/tools/render-utils.ts b/packages/coding-agent/src/core/tools/render-utils.ts
+--- a/packages/coding-agent/src/core/tools/render-utils.ts
++++ b/packages/coding-agent/src/core/tools/render-utils.ts
+@@ -1,6 +1,6 @@
+ import { pathToFileURL } from "node:url";
+ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+-import { getCapabilities, getImageDimensions, hyperlink, imageFallback } from "@earendil-works/pi-tui";
++import { getCapabilities, getImageDimensions, hyperlink, imageFallback } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import type { Theme } from "../../modes/interactive/theme/theme.ts";
+ import { stripAnsi } from "../../utils/ansi.ts";
+ import { resolvePath, shortenHomePath } from "../../utils/paths.ts";
+diff -u a/packages/coding-agent/src/core/tools/renderers/bash.ts b/packages/coding-agent/src/core/tools/renderers/bash.ts
+--- a/packages/coding-agent/src/core/tools/renderers/bash.ts
++++ b/packages/coding-agent/src/core/tools/renderers/bash.ts
+@@ -6,7 +6,7 @@
+  * tool definition, so the tool's public shape is unchanged.
+  */
+ 
+-import { Container, Spacer, Text } from "@earendil-works/pi-tui";
++import { Container, Spacer, Text } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
+ import { VisualLinePreview } from "../../../modes/interactive/components/visual-truncate.ts";
+ import { theme } from "../../../modes/interactive/theme/theme.ts";
+diff -u a/packages/coding-agent/src/core/tools/renderers/edit.ts b/packages/coding-agent/src/core/tools/renderers/edit.ts
+--- a/packages/coding-agent/src/core/tools/renderers/edit.ts
++++ b/packages/coding-agent/src/core/tools/renderers/edit.ts
+@@ -6,7 +6,7 @@
+  * definition, so the tool's public shape is unchanged.
+  */
+ 
+-import { Box, Container, Spacer, Text } from "@earendil-works/pi-tui";
++import { Box, Container, Spacer, Text } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { renderDiff } from "../../../modes/interactive/components/diff.ts";
+ import type { Theme } from "../../../modes/interactive/theme/theme.ts";
+ import type { ToolDefinition } from "../../extensions/types.ts";
+diff -u a/packages/coding-agent/src/core/tools/renderers/find.ts b/packages/coding-agent/src/core/tools/renderers/find.ts
+--- a/packages/coding-agent/src/core/tools/renderers/find.ts
++++ b/packages/coding-agent/src/core/tools/renderers/find.ts
+@@ -6,7 +6,7 @@
+  * definition, so the tool's public shape is unchanged.
+  */
+ 
+-import { Text } from "@earendil-works/pi-tui";
++import { Text } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
+ import type { Theme } from "../../../modes/interactive/theme/theme.ts";
+ import type { ToolDefinition, ToolRenderResultOptions } from "../../extensions/types.ts";
+diff -u a/packages/coding-agent/src/core/tools/renderers/grep.ts b/packages/coding-agent/src/core/tools/renderers/grep.ts
+--- a/packages/coding-agent/src/core/tools/renderers/grep.ts
++++ b/packages/coding-agent/src/core/tools/renderers/grep.ts
+@@ -6,7 +6,7 @@
+  * definition, so the tool's public shape is unchanged.
+  */
+ 
+-import { Text } from "@earendil-works/pi-tui";
++import { Text } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
+ import type { Theme } from "../../../modes/interactive/theme/theme.ts";
+ import type { ToolDefinition, ToolRenderResultOptions } from "../../extensions/types.ts";
+diff -u a/packages/coding-agent/src/core/tools/renderers/ls.ts b/packages/coding-agent/src/core/tools/renderers/ls.ts
+--- a/packages/coding-agent/src/core/tools/renderers/ls.ts
++++ b/packages/coding-agent/src/core/tools/renderers/ls.ts
+@@ -6,7 +6,7 @@
+  * definition, so the tool's public shape is unchanged.
+  */
+ 
+-import { Text } from "@earendil-works/pi-tui";
++import { Text } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
+ import type { Theme } from "../../../modes/interactive/theme/theme.ts";
+ import type { ToolDefinition, ToolRenderResultOptions } from "../../extensions/types.ts";
+diff -u a/packages/coding-agent/src/core/tools/renderers/read.ts b/packages/coding-agent/src/core/tools/renderers/read.ts
+--- a/packages/coding-agent/src/core/tools/renderers/read.ts
++++ b/packages/coding-agent/src/core/tools/renderers/read.ts
+@@ -8,7 +8,7 @@
+ 
+ import { basename, dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
+ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+-import { Text } from "@earendil-works/pi-tui";
++import { Text } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { getReadmePath } from "../../../config.ts";
+ import { keyHint, keyText } from "../../../modes/interactive/components/keybinding-hints.ts";
+ import { getLanguageFromPath, highlightCode, type Theme } from "../../../modes/interactive/theme/theme.ts";
+diff -u a/packages/coding-agent/src/core/tools/renderers/write.ts b/packages/coding-agent/src/core/tools/renderers/write.ts
+--- a/packages/coding-agent/src/core/tools/renderers/write.ts
++++ b/packages/coding-agent/src/core/tools/renderers/write.ts
+@@ -6,7 +6,7 @@
+  * definition, so the tool's public shape is unchanged.
+  */
+ 
+-import { Container, Text } from "@earendil-works/pi-tui";
++import { Container, Text } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
+ import {
+ 	CodeHighlighter,
+diff -u a/packages/coding-agent/src/modes/interactive/components/keybinding-hints.ts b/packages/coding-agent/src/modes/interactive/components/keybinding-hints.ts
+--- a/packages/coding-agent/src/modes/interactive/components/keybinding-hints.ts
++++ b/packages/coding-agent/src/modes/interactive/components/keybinding-hints.ts
+@@ -2,7 +2,7 @@
+  * Utilities for formatting keybinding hints in the UI.
+  */
+ 
+-import { getKeybindings, type Keybinding, type KeyId } from "@earendil-works/pi-tui";
++import { getKeybindings, type Keybinding, type KeyId } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { theme } from "../theme/theme.ts";
+ 
+ export interface KeyTextFormatOptions {
+diff -u a/packages/coding-agent/src/modes/interactive/components/visual-truncate.ts b/packages/coding-agent/src/modes/interactive/components/visual-truncate.ts
+--- a/packages/coding-agent/src/modes/interactive/components/visual-truncate.ts
++++ b/packages/coding-agent/src/modes/interactive/components/visual-truncate.ts
+@@ -3,7 +3,7 @@
+  * Used by tool renderers and bash-execution.ts for consistent behavior.
+  */
+ 
+-import { type Component, Text, truncateToWidth } from "@earendil-works/pi-tui";
++import { type Component, Text, truncateToWidth } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ 
+ export interface VisualTruncateResult {
+ 	/** The visual lines to display */
+diff -u a/packages/coding-agent/src/modes/interactive/theme/system-theme.ts b/packages/coding-agent/src/modes/interactive/theme/system-theme.ts
+--- a/packages/coding-agent/src/modes/interactive/theme/system-theme.ts
++++ b/packages/coding-agent/src/modes/interactive/theme/system-theme.ts
+@@ -29,7 +29,7 @@
+ 	oklchColor,
+ 	type RgbColor,
+ 	rgbColor,
+-} from "@earendil-works/pi-tui";
++} from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import type { ThemeAppearance, ThemeBg, ThemeColor, ThemeToken } from "./theme.ts";
+ 
+ export const SYSTEM_THEME_NAME = "system";
+diff -u a/packages/coding-agent/src/modes/interactive/theme/theme.ts b/packages/coding-agent/src/modes/interactive/theme/theme.ts
+--- a/packages/coding-agent/src/modes/interactive/theme/theme.ts
++++ b/packages/coding-agent/src/modes/interactive/theme/theme.ts
+@@ -21,7 +21,7 @@
+ 	type TerminalColorMode,
+ 	type TerminalColors,
+ 	type TextAttributes,
+-} from "@earendil-works/pi-tui";
++} from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import chalk from "chalk";
+ import { getCustomThemesDir, getThemesDir } from "../../../config.ts";
+ import type { SourceInfo } from "../../../core/source-info.ts";
+diff -u a/packages/coding-agent/src/utils/image-convert.ts b/packages/coding-agent/src/utils/image-convert.ts
+--- a/packages/coding-agent/src/utils/image-convert.ts
++++ b/packages/coding-agent/src/utils/image-convert.ts
+@@ -1,4 +1,4 @@
+-import { getCapabilities, type ImageTranscoder, setImageTranscoder } from "@earendil-works/pi-tui";
++import { getCapabilities, type ImageTranscoder, setImageTranscoder } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { applyExifOrientation } from "./exif-orientation.ts";
+ import { loadPhoton } from "./photon.ts";
+ 

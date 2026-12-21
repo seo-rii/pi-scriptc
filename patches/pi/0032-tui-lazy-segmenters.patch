@@ -1,0 +1,47 @@
+diff -u a/packages/tui/src/utils.ts b/packages/tui/src/utils.ts
+--- a/packages/tui/src/utils.ts
++++ b/packages/tui/src/utils.ts
+@@ -1,13 +1,14 @@
+ import { eastAsianWidth } from "get-east-asian-width";
+ 
+-// segmenters (shared instance)
+-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+-const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
++// Create the shared segmenters on first use. Headless runs rarely need either one.
++let graphemeSegmenter: Intl.Segmenter | undefined;
++let wordSegmenter: Intl.Segmenter | undefined;
+ 
+ /**
+  * Get the shared grapheme segmenter instance.
+  */
+ export function getGraphemeSegmenter(): Intl.Segmenter {
++	graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+ 	return graphemeSegmenter;
+ }
+ 
+@@ -15,6 +16,7 @@
+  * Get the shared word segmenter instance.
+  */
+ export function getWordSegmenter(): Intl.Segmenter {
++	wordSegmenter ??= new Intl.Segmenter(undefined, { granularity: "word" });
+ 	return wordSegmenter;
+ }
+ 
+@@ -220,7 +222,7 @@
+ 	for (let i = 0; i < text.length; i++) {
+ 		if (standalone(i) && standalone(i - 1) && standalone(i + 1)) {
+ 			if (complexStart >= 0) {
+-				for (const { segment } of graphemeSegmenter.segment(text.slice(complexStart, i))) yield segment;
++				for (const { segment } of getGraphemeSegmenter().segment(text.slice(complexStart, i))) yield segment;
+ 				complexStart = -1;
+ 			}
+ 			yield text[i]!;
+@@ -229,7 +231,7 @@
+ 		}
+ 	}
+ 	if (complexStart >= 0) {
+-		for (const { segment } of graphemeSegmenter.segment(text.slice(complexStart))) yield segment;
++		for (const { segment } of getGraphemeSegmenter().segment(text.slice(complexStart))) yield segment;
+ 	}
+ }
+ 
