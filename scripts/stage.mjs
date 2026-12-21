@@ -5,6 +5,7 @@
 //   2. apply patches/pi/*.patch in name order (small, upstreamable source fixes)
 //   3. copy overlays/pi/** over the staged tree (whole-file adapters, listed in the manifest)
 //   4. link node_modules (root and per package) back to the upstream install
+//   5. generate the standalone models.json check with TypeBox
 //
 // The Node baseline and the native build read the same staged tree, so a trace difference is never a source
 // difference. `node scripts/stage.mjs --check` fails if an overlay names a file that upstream no longer has.
@@ -13,6 +14,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { generateModelCheck } from "./gen-model-check.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const upstream = path.join(root, "upstream", "pi");
@@ -165,6 +167,14 @@ for (const pkg of fs.readdirSync(path.join(stage, "packages")).sort()) {
 		paths[manifest.name + (key === "." ? "" : key.slice(1))] = [`./.stage/pi/packages/${pkg}/${source}`];
 	}
 }
+// Resolve Pi's exports against the tree being prepared, even if an older stage exists.
+const modelCheck = await generateModelCheck(
+	stage,
+	Object.fromEntries(Object.entries(paths).map(([name, [file]]) => [
+		name, [path.join(stage, path.relative(finalStage, path.resolve(root, file)))],
+	])),
+);
+
 paths["pi-src/*"] = ["./.stage/pi/packages/*"];
 // Without the adapter (tsconfig.upstream-sdk.json) the renamed highlight.js imports reach the real library.
 paths["pi-scriptc-highlight/*"] = ["./upstream/pi/node_modules/highlight.js/lib/*"];
@@ -267,6 +277,7 @@ fs.writeFileSync(path.join(root, ".stage", "profile-substitutions.json"), `${JSO
 
 const upstreamSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: upstream, encoding: "utf8" }).trim();
 const stageManifest = {
+	modelCheckSha256: sha256(modelCheck),
 	upstream: { repo: "https://github.com/earendil-works/pi", sha: upstreamSha },
 	patches: patches.map((p) => ({ file: `patches/pi/${p}`, sha256: sha256(path.join(patchesDir, p)) })),
 	dependencyDeclarationPatches: depDeclarationRecords,
