@@ -1,6 +1,6 @@
 /**
- * pi-scriptc native profile: stands in for compat-surface.ts (patch 0016). The profile has one API
- * (openai-completions, registered by builtin-apis-native.ts) and no image generation, so compat.ts re-exports
- * none of the per-API lazy wrappers, image modules or legacy aliases.
+ * The worker registers the supported chat streams through builtin-apis-native.ts.
+ * Omit the per-API lazy wrappers, image generation and legacy aliases from the
+ * native compat.ts re-exports (patch 0016).
  */
 export {};

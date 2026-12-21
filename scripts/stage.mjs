@@ -193,7 +193,7 @@ const substitutions = [
 		native: ".stage/pi/packages/coding-agent/src/pi-scriptc/extension-resolution-sidecar.ts",
 	},
 	{
-		// patch 0015: the registered API implementations. The profile compiles in openai-completions only.
+		// patch 0015: statically register Chat Completions and Responses.
 		specifier: "pi-scriptc-builtin-apis",
 		real: ".stage/pi/packages/ai/src/api/builtin-apis.ts",
 		native: ".stage/pi/packages/ai/src/pi-scriptc/builtin-apis-native.ts",
@@ -230,6 +230,7 @@ for (const substitution of substitutions) paths[substitution.specifier] = [`./${
 const adapters = {
 	openai: ["./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"],
 	"openai/resources/chat/completions.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-chat-types.ts"],
+	"openai/resources/responses/responses.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-responses-types.ts"],
 	chalk: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/chalk-lite.ts"],
 	"@silvia-odwyer/photon-node": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/photon-lite.ts"],
 	ignore: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/ignore-lite.ts"],

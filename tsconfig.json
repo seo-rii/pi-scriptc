@@ -288,6 +288,9 @@
 			"openai/resources/chat/completions.js": [
 				"./.stage/pi/packages/ai/src/pi-scriptc/openai-chat-types.ts"
 			],
+			"openai/resources/responses/responses.js": [
+				"./.stage/pi/packages/ai/src/pi-scriptc/openai-responses-types.ts"
+			],
 			"chalk": [
 				"./.stage/pi/packages/coding-agent/src/pi-scriptc/chalk-lite.ts"
 			],

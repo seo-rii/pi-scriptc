@@ -1,0 +1,44 @@
+--- a/packages/ai/src/api/openai-responses.ts
++++ b/packages/ai/src/api/openai-responses.ts
+@@ -305,7 +305,7 @@
+ 			messages: context.messages,
+ 			hasImages,
+ 		});
+-		Object.assign(headers, copilotHeaders);
++		for (const [name, value] of Object.entries(copilotHeaders)) headers[name] = value;
+ 	}
+ 
+ 	if (sessionId) {
+@@ -321,7 +321,7 @@
+ 
+ 	// Merge options headers last so they can override defaults
+ 	if (optionsHeaders) {
+-		Object.assign(headers, optionsHeaders);
++		for (const [name, value] of Object.entries(optionsHeaders)) headers[name] = value;
+ 	}
+ 
+ 	return new OpenAI({
+@@ -408,7 +408,9 @@
+ 	// Last so model and request sampling parameters override named request fields.
+ 	const samplingParams = resolveSamplingParams(model, reasoningEffort ?? "off", options?.samplingParams);
+ 	if (samplingParams) {
+-		Object.assign(params, samplingParams);
++		for (const [name, value] of Object.entries(samplingParams)) {
++			(params as ResponseCreateParamsStreaming & Record<string, unknown>)[name] = value;
++		}
+ 	}
+ 
+ 	return params;
+--- a/packages/ai/src/api/openai-responses-shared.ts
++++ b/packages/ai/src/api/openai-responses-shared.ts
+@@ -816,7 +816,9 @@
+ 				outputSlots.delete(event.output_index);
+ 			} else if (item.type === "function_call" && slot?.type === "toolCall" && slot.input.kind === "json") {
+ 				if (item.arguments) slot.input.arguments.replace(item.arguments);
+-				Object.assign(slot.block, slot.input.arguments.finish());
++				const final = slot.input.arguments.finish();
++				slot.block.arguments = final.arguments;
++				if (final.argumentsError !== undefined) slot.block.argumentsError = final.argumentsError;
+ 				if (item.namespace !== undefined) slot.block.namespace = item.namespace;
+ 				unfinishedToolCalls.delete(slot.block);
+ 				stream.push({

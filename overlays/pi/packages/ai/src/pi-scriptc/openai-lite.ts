@@ -1,10 +1,9 @@
-// pi-scriptc adapter: the part of the `openai` SDK that Pi's chat-completions provider uses, on `fetch` and a small
-// SSE decoder, so the provider compiles natively without a Node island. tsconfig maps the bare specifier "openai"
-// here; the SDK's type-only subpaths ("openai/resources/...") still resolve to the real package.
+// Pi's Chat Completions and Responses providers use this subset of the OpenAI SDK.
+// Both share a fetch transport, an SSE decoder and SDK-compatible errors.
 //
-// Pi's provider code (packages/ai/src/api/openai-completions.ts) is unchanged. It needs, from the SDK:
+// Pi calls:
 //   new OpenAI({ apiKey, baseURL, fetch, defaultHeaders, dangerouslyAllowBrowser })
-//   client.chat.completions.create(params, { signal, timeout, maxRetries }).withResponse() -> { data, response }
+//   client.{chat.completions,responses}.create(params, { signal, timeout, maxRetries }).withResponse()
 //   errors carrying `status`, `headers` (a Headers), `error` (the parsed body) and the SDK's message format.
 // Matching the SDK (openai@7.59.0, core/error.mjs, core/streaming.mjs, client.mjs makeStatusError) is tested by
 // test/openai-lite.test.mjs against the real SDK on the same fixture server.
@@ -231,7 +230,13 @@ async function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>, isUser
 	}
 }
 
-class ChunkStream implements AsyncIterable<ChatCompletionChunk> {
+function isResponseEvent(data: unknown): data is ResponseStreamEvent {
+	// Pi dispatches on type. Keep new and informational events available to
+	// onProviderStreamEvent even when they have no corresponding content block.
+	return isRecord(data) && typeof data.type === "string";
+}
+
+class ChunkStream {
 	private readonly response: Response;
 	private readonly controller: AbortController;
 	private readonly isUserAborted: () => boolean;
@@ -243,11 +248,17 @@ class ChunkStream implements AsyncIterable<ChatCompletionChunk> {
 		this.isUserAborted = isUserAborted;
 	}
 
-	[Symbol.asyncIterator](): AsyncIterator<ChatCompletionChunk> {
-		return this.iterate();
+	async *chat(): AsyncGenerator<ChatCompletionChunk> {
+		for await (const data of this.iterate()) yield data as ChatCompletionChunk;
 	}
 
-	private async *iterate(): AsyncGenerator<ChatCompletionChunk> {
+	async *responses(): AsyncGenerator<ResponseStreamEvent> {
+		for await (const data of this.iterate()) {
+			if (isResponseEvent(data)) yield data;
+		}
+	}
+
+	private async *iterate(): AsyncGenerator<unknown> {
 		if (this.consumed) {
 			throw new OpenAIError("Cannot iterate over a consumed stream, use `.tee()` to split the stream.");
 		}
@@ -286,7 +297,7 @@ class ChunkStream implements AsyncIterable<ChatCompletionChunk> {
 					if (isRecord(data) && data.error) {
 						throw new APIError(undefined, data.error, undefined, this.response.headers);
 					}
-					yield data as ChatCompletionChunk;
+					yield data;
 				}
 				if (result.done) {
 					finished = true;
@@ -327,16 +338,29 @@ class Completions {
 	}
 
 	create(params: RealCreateParamsStreaming, options?: RequestOptions): APIPromise<ChatCompletionChunk> {
-		return new APIPromise<ChatCompletionChunk>(this.client.postStream("/chat/completions", params, options));
+		return new APIPromise<ChatCompletionChunk>(this.post(params, options));
+	}
+
+	private async post(params: RealCreateParamsStreaming, options?: RequestOptions): Promise<StreamWithResponse<ChatCompletionChunk>> {
+		const result = await this.client.postStream("/chat/completions", params, options);
+		return { data: result.data.chat(), response: result.response };
 	}
 }
 
-/** The Responses API is not part of this build profile; using it fails with an explicit error. */
 class Responses {
-	// Throws synchronously (inside Pi's request callback, so it still surfaces as a provider error event) instead
-	// of building an APIPromise over the SDK's ResponseStreamEvent union, which has no native layout.
-	create(_params: ResponseCreateParamsStreaming, _options?: RequestOptions): APIPromise<ResponseStreamEvent> {
-		throw new OpenAIError("The OpenAI Responses API is not included in the pi-scriptc native build profile");
+	private readonly client: OpenAI;
+
+	constructor(client: OpenAI) {
+		this.client = client;
+	}
+
+	create(params: ResponseCreateParamsStreaming, options?: RequestOptions): APIPromise<ResponseStreamEvent> {
+		return new APIPromise<ResponseStreamEvent>(this.post(params, options));
+	}
+
+	private async post(params: ResponseCreateParamsStreaming, options?: RequestOptions): Promise<StreamWithResponse<ResponseStreamEvent>> {
+		const result = await this.client.postStream("/responses", params, options);
+		return { data: result.data.responses(), response: result.response };
 	}
 }
 
@@ -370,7 +394,7 @@ class OpenAI {
 		this.defaultHeaders = options.defaultHeaders ?? {};
 		this.timeoutMs = options.timeout ?? DEFAULT_TIMEOUT_MS;
 		this.chat = new Chat(this);
-		this.responses = new Responses();
+		this.responses = new Responses(this);
 	}
 
 	buildHeaders(): Headers {
@@ -392,7 +416,7 @@ class OpenAI {
 		return `${base}${path}`;
 	}
 
-	async postStream(path: string, body: unknown, options?: RequestOptions): Promise<StreamWithResponse<ChatCompletionChunk>> {
+	async postStream(path: string, body: unknown, options?: RequestOptions): Promise<{ data: ChunkStream; response: Response }> {
 		const signal = options?.signal;
 		if (signal?.aborted) throw new APIUserAbortError();
 		const controller = new AbortController();
@@ -435,7 +459,7 @@ class OpenAI {
 	}
 }
 
-/** Not part of this build profile: only the chat-completions client is provided natively. */
+/** Azure's authentication and endpoint selection require its separate client. */
 export class AzureOpenAI extends OpenAI {
 	constructor(_options: ClientOptions = {}) {
 		super({ apiKey: "unused" });
