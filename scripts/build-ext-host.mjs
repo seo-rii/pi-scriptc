@@ -67,6 +67,43 @@ export const realJitiLoaders = {
 	},
 };
 
+// Jiti checks "id in virtualModules", then reads just that property. Keep Pi's own
+// alias table, but turn its namespace imports into synchronous, lazy getters. A
+// tiny re-export gives Jiti the original ESM namespace, including live bindings
+// and identity across aliases, instead of esbuild's CommonJS interop wrapper.
+export const lazyVirtualModules = {
+	name: "lazy-virtual-modules",
+	setup(build) {
+		const dir = join(root, ".stage", "pi", "packages", "coding-agent", "src", "core", "extensions");
+		build.onLoad({ filter: /[\\/]extensions[\\/]virtual-modules\.ts$/ }, ({ path }) => {
+			if (path !== join(dir, "virtual-modules.ts")) return undefined;
+			const original = readFileSync(path, "utf8");
+			const source = original.replace(
+				/^import \* as (\w+) from "([^"]+)";$/gm,
+				(_, name, id) => `const ${name} = () => require(${JSON.stringify("host-namespace:" + id)}).value;`,
+			);
+			if (source === original || /^\s*import\b/m.test(source)) {
+				throw new Error("Unexpected Pi virtual module imports. Update the host's lazy module loader.");
+			}
+			return {
+				loader: "ts",
+				contents: `${source}
+					for (const [name, load] of Object.entries(VIRTUAL_MODULES)) {
+						Object.defineProperty(VIRTUAL_MODULES, name, { get: load });
+					}`,
+			};
+		});
+		build.onResolve({ filter: /^host-namespace:/ }, ({ path }) => ({
+			path: path.slice("host-namespace:".length),
+			namespace: "host-namespace",
+		}));
+		build.onLoad({ filter: /.*/, namespace: "host-namespace" }, ({ path }) => ({
+			contents: `export * as value from ${JSON.stringify(path)};`,
+			resolveDir: dir,
+		}));
+	},
+};
+
 async function main() {
 	const args = process.argv.slice(2);
 	let outfile = join(root, "dist", "pi-ext-host.mjs");
@@ -88,7 +125,9 @@ async function main() {
 		outfile,
 		bundle: true,
 		platform: "node",
-		format: "esm",
+		// Within the .mjs wrapper, keep built-ins local to their consumers. ESM
+		// output would hoist even node:http2 and the other optional SDK imports.
+		format: "iife",
 		target: "node22",
 		// Keep identifier names visible to extensions while shrinking the source V8 has to parse.
 		minifyWhitespace: true,
@@ -97,17 +136,17 @@ async function main() {
 		// without initializing it when jiti's filesystem cache already contains the extension.
 		alias: { "jiti/static": requireFromPi.resolve("jiti") },
 		tsconfig: join(root, "tsconfig.json"),
-		define: { PI_BUNDLED_NODE: "true" },
+		define: { PI_BUNDLED_NODE: "true", "import.meta": "__piExtHostMeta" },
 		// CommonJS dependencies (jiti's Babel, undici, ...) call require() for built-ins.
 		banner: {
-			js: 'import { createRequire as __piExtHostCreateRequire } from "node:module"; const require = __piExtHostCreateRequire(import.meta.url);',
+			js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url); const __piExtHostMeta = import.meta;',
 		},
 		// Optional native accelerators/peers that their callers load lazily and treat as absent when missing.
 		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
 		legalComments: "none",
 		logLevel: "warning",
 		metafile: true,
-		plugins: [realJitiLoaders, keepPiAiSideEffects],
+		plugins: [lazyVirtualModules, realJitiLoaders, keepPiAiSideEffects],
 		sourcemap,
 	});
 

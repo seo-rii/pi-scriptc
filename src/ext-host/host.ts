@@ -14,7 +14,6 @@
  * This file runs under Node only (it is never compiled by scriptc), so it may use the full language.
  */
 
-import { theme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
 import type { EventBus } from "pi-src/coding-agent/src/core/event-bus.ts";
 import { createExtensionRuntime, loadExtensions } from "pi-src/coding-agent/src/core/extensions/loader.ts";
 import type {
@@ -30,7 +29,7 @@ import type {
 	ToolDefinition,
 } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import type { ModelRegistry } from "pi-src/coding-agent/src/core/model-registry.ts";
-import { type FileEntry, SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
+import type { FileEntry, SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
 import {
 	type ActionParams,
 	type BusDeliverParams,
@@ -318,6 +317,10 @@ function applySnapshot(snapshot: CtxSnapshot | undefined, ext: number): void {
 
 function mirrorManager(): SessionManager {
 	if (session.manager) return session.manager;
+	// Both session and theme access are synchronous. esbuild keeps these literal requires
+	// in the host file, but only initializes the corresponding modules on first access.
+	const { SessionManager } = require("pi-src/coding-agent/src/core/session-manager.ts") as
+		typeof import("pi-src/coding-agent/src/core/session-manager.ts");
 	const fileEntries = (session.header === undefined ? session.entries : [session.header, ...session.entries]) as FileEntry[];
 	const manager = SessionManager.inMemory(session.cwd ?? state.cwd, undefined, fileEntries);
 	if (session.leafId === null) {
@@ -411,6 +414,8 @@ function makeUI(ext: number, call: string | undefined): ExtensionUIContext {
 		},
 		getEditorComponent: () => undefined,
 		get theme() {
+			const { theme } = require("pi-src/coding-agent/src/modes/interactive/theme/theme.ts") as
+				typeof import("pi-src/coding-agent/src/modes/interactive/theme/theme.ts");
 			return theme;
 		},
 		getAllThemes: () => [],

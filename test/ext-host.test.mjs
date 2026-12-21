@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { esbuild, keepPiAiSideEffects, realJitiLoaders } from "../scripts/build-ext-host.mjs";
+import { esbuild, keepPiAiSideEffects, lazyVirtualModules, realJitiLoaders } from "../scripts/build-ext-host.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const examples = join(root, ".stage", "pi", "packages", "coding-agent", "examples", "extensions");
@@ -490,6 +490,88 @@ test("extensions loaded through the sidecar importer behave like in-process exte
 		await fac.shutdownExtensionSidecar();
 		assert.equal(fac.isExtensionSidecarRunning(), false);
 		assert.ok(Date.now() - started < 2000, "host shut down promptly");
+	}
+});
+
+test("looking up one virtual module leaves the other packages unevaluated", async () => {
+	const outfile = join(work, "modules.mjs");
+	// Keep Pi's alias table. Give each of its imports an observable initialization.
+	await esbuild.build({
+		entryPoints: [join(root, ".stage/pi/packages/coding-agent/src/core/extensions/virtual-modules.ts")],
+		outfile,
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		plugins: [lazyVirtualModules, {
+			name: "probe-virtual-imports",
+			setup(build) {
+				build.onResolve({ filter: /^(?:@earendil-works\/|typebox|\.{1,2}\/)/ }, ({ path }) => ({ path, namespace: "probe" }));
+				build.onLoad({ filter: /.*/, namespace: "probe" }, ({ path }) => ({
+					contents: path === "typebox"
+						? "export let n = 0; export function increment() { n++; }"
+						: `throw new Error("initialized " + ${JSON.stringify(path)});`,
+				}));
+			},
+		}],
+	});
+	const { VIRTUAL_MODULES: modules } = await import(pathToFileURL(outfile).href);
+	assert.ok("@earendil-works/pi-tui" in modules);
+	assert.equal(modules.typebox, modules["@sinclair/typebox"]);
+	modules.typebox.increment();
+	assert.equal(modules["@sinclair/typebox"].n, 1);
+	assert.throws(() => modules["@earendil-works/pi-tui"], /initialized @earendil-works\/pi-tui/);
+});
+
+test("the first dynamic import starts one host that can resolve Pi and TypeBox aliases later", { timeout: 60000 }, async () => {
+	const light = join(work, "light.ts");
+	writeFileSync(light, `
+		import { Type } from "typebox";
+		export default function (pi) {
+			pi.registerTool({
+				name: "host_pid", label: "Host", description: "Identify the host", parameters: Type.Object({}),
+				async execute() { return { content: [{ type: "text", text: String(process.pid) }], details: {} }; },
+			});
+		}
+	`);
+	const aliases = join(work, "aliases.ts");
+	writeFileSync(aliases, `
+		import assert from "node:assert/strict";
+		export default async function (pi) {
+			for (const [name, member] of [
+				["pi-ai", "getModel"], ["pi-ai/compat", "getModel"], ["pi-ai/models", "createModels"],
+				["pi-ai/providers/all", "getBuiltinModel"], ["pi-agent-core", "Agent"],
+				["pi-coding-agent", "SessionManager"], ["pi-tui", "Text"],
+			]) {
+				const current = await import("@earendil-works/" + name);
+				assert.equal(typeof current[member], "function", name);
+				assert.equal(require("@mariozechner/" + name)[member], current[member], name);
+			}
+			for (const [name, member] of [["typebox", "Type"], ["typebox/compile", "Compile"], ["typebox/value", "Value"]]) {
+				const current = await import(name);
+				assert.ok(current[member], name);
+				assert.equal(require("@sinclair/" + name)[member], current[member], name);
+			}
+			const { Type } = require("typebox");
+			const ai = require("@earendil-works/pi-ai");
+			assert.equal(ai.Type, Type);
+			assert.equal(require("@mariozechner/pi-ai/compat").Type, Type);
+			const [model] = ai.getModels("openai");
+			assert.equal(require("@earendil-works/pi-ai/providers/all").getBuiltinModel("openai", model.id), model);
+			pi.registerCommand("aliases", { description: String(process.pid), handler: async () => {} });
+		}
+	`);
+	try {
+		await fac.loadExtensions([], work, fac.createEventBus());
+		assert.equal(fac.isExtensionSidecarRunning(), false);
+		const { world, loaded } = await loadWorld(fac, [light], work);
+		assert.deepEqual(loaded.errors, []);
+		assert.equal(fac.isExtensionSidecarRunning(), true);
+		const later = await fac.loadExtensions([aliases], work, fac.createEventBus());
+		assert.deepEqual(later.errors, []);
+		const hostPid = later.extensions[0].commands.get("aliases").description;
+		assert.equal(text(await tool(world, "host_pid").execute("pid", {})), hostPid);
+	} finally {
+		await fac.shutdownExtensionSidecar();
 	}
 });
 
