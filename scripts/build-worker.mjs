@@ -11,6 +11,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildCliHost } from "./build-cli-host.mjs";
 import { esbuild, keepPiAiSideEffects } from "./build-ext-host.mjs";
 import { buildImageHost } from "./build-image-host.mjs";
 
@@ -69,6 +70,7 @@ async function writePiPackage(dir) {
 		filter: (p) => !p.endsWith(".ts"),
 	});
 	await buildImageHost(target);
+	await buildCliHost(dir, entry);
 }
 // The worker and the Node comparison use an identical, relocatable package.
 // A private extension bundle only ships one of the two.

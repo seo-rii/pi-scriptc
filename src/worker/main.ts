@@ -1,13 +1,11 @@
-// pi-native: Pi's headless agent (print, JSON and RPC modes) compiled to a native binary by scriptc.
+// pi-native: native print, JSON, RPC and session operations. Start the packaged
+// Pi CLI only for commands that need its interactive terminal or OAuth flows.
 //
 // This is a trimmed copy of the non-interactive path of Pi's main() (packages/coding-agent/src/main.ts at the
 // pinned commit). Every step below calls Pi's own code: parseArgs, SessionManager, SettingsManager,
 // createAgentSessionServices / createAgentSessionFromServices, createAgentSessionRuntime, runPrintMode and
-// runRpcMode. Left out on purpose, and refused with an error when asked for:
-//   - interactive mode (the TUI), --resume (TUI picker), `pi auth|install|config|mcp` subcommands;
-//   - project-trust prompts: a project whose resources need trust must be trusted with --trust-project / settings;
-//   - Pi's built-in extensions (llama, codemode, tool-search, mcp). Extensions come from the static registry
-//     (compiled in) and from -e paths, which load through Pi's own loader into the Node sidecar host.
+// runRpcMode. Headless extensions come from the static registry (compiled in)
+// and from -e paths, which load through Pi's own loader in the Node sidecar.
 // Worker-only flags (consumed before Pi's parser sees the arguments):
 //   --static-extensions <a,b|all|none>  override this build's default extension selection
 //   --run-manifest <file>               write this run's manifest (build profile, pins, argv) as JSON
@@ -42,12 +40,13 @@ import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBundle } from "./bundle.ts";
+import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
 
 export type { StaticExtension } from "./flags.ts";
 
-type WorkerMode = "print" | "json" | "rpc";
+type WorkerMode = "print" | "json" | "rpc" | "interactive";
 
 async function readPipedStdin(): Promise<string | undefined> {
 	if (process.stdin.isTTY) return undefined;
@@ -67,17 +66,12 @@ async function readPipedStdin(): Promise<string | undefined> {
 function resolveWorkerMode(parsed: Args): WorkerMode {
 	if (parsed.mode === "rpc") return "rpc";
 	if (parsed.mode === "json") return "json";
-	// Pi falls back to print mode whenever stdin or stdout is not a TTY; the worker has no interactive mode.
+	if (!parsed.print && process.stdin.isTTY && process.stdout.isTTY) return "interactive";
 	return "print";
 }
 
 function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
 	return paths?.map((value) => (isLocalPath(value) ? resolvePath(value, cwd) : value));
-}
-
-function refuseUnsupported(parsed: Args): void {
-	if (parsed.resume) fail("--resume needs the interactive session picker, which pi-native does not include");
-	if (parsed.mode === "rpc" && parsed.fileArgs.length > 0) fail("@file arguments are not supported in RPC mode");
 }
 
 function buildSessionOptions(
@@ -149,6 +143,7 @@ function redactArgs(argv: string[]): string[] {
 interface RunManifestInput {
 	argv: string[];
 	mode: WorkerMode;
+	cliHost: boolean;
 	staticExtensions: string[];
 	dynamicExtensions: string[];
 }
@@ -163,7 +158,7 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 	const manifest = {
 		schema: "pi-scriptc/run-manifest@1",
 		build: BUILD_INFO,
-		runtime: native ? "native" : "node",
+		runtime: input.cliHost ? "node-cli" : native ? "native" : "node",
 		nodeVersion: native ? null : process.version,
 		nodeIslands: native ? [] : null,
 		piVersion: VERSION,
@@ -172,7 +167,7 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 		extensions: {
 			static: input.staticExtensions,
 			dynamic: input.dynamicExtensions,
-			dynamicHost: input.dynamicExtensions.length > 0 ? "node-sidecar" : null,
+			dynamicHost: input.dynamicExtensions.length > 0 ? (input.cliHost ? "in-process" : "node-sidecar") : null,
 		},
 		platform: process.platform,
 		arch: process.arch,
@@ -192,6 +187,9 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	const agentDirArg = applyAgentDirArg(cliArgs);
 	if (agentDirArg.kind === "error") fail(agentDirArg.message);
 	const worker = takeWorkerFlags(agentDirArg.args);
+	// Auth has a separate parser (--api-key is a switch there). Never interpret
+	// its arguments as messages or put a login invocation in a run manifest.
+	if (worker.piArgs[0] === "auth") runCliHost(worker.piArgs);
 	const parsed = parseArgs(worker.piArgs);
 	const spec = worker.staticExtensions ?? (bundled && !parsed.noExtensions ? "all" : "none");
 	const staticExtensions = selectStaticExtensions(available, spec);
@@ -210,14 +208,20 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	}
 	if (parsed.help) {
 		console.log(
-			`pi-native ${VERSION} (pi-scriptc): Pi's print, JSON and RPC modes.\n` +
+			`pi-native ${VERSION} (pi-scriptc): interactive, print, JSON and RPC modes.\n` +
 			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})\n` +
+			"  -p, --print                        Print the result and exit instead of opening the TUI\n" +
+			"  --mode json|rpc                    Emit events or accept RPC commands\n" +
+			"  -r, --resume                       Pick a saved session in the terminal\n" +
 			"  -c, --continue                     Continue the latest session\n" +
 			"  --session <path|id>                Open a session by path or local ID prefix\n" +
 			"  --fork <path|id>                   Fork a session into the current directory\n" +
 			"  --export <file> [output]           Export a session to HTML and exit\n" +
+			"  auth login <provider>              Sign in with Pi (see auth --help)\n" +
+			"  --list-models [search]             Show models in Pi's catalog\n" +
 			"  --static-extensions all|none|a,b   Select compiled extensions\n" +
-			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
+			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)\n" +
+			"Interactive mode, the session picker, auth and full catalog use Node 22.19+ (PI_SCRIPTC_NODE).",
 		);
 		process.exit(0);
 	}
@@ -226,18 +230,24 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		return;
 	}
 	validateSessionFlags(parsed);
-	refuseUnsupported(parsed);
+	if (parsed.mode === "rpc" && parsed.fileArgs.length > 0) fail("@file arguments are not supported in RPC mode");
+	if (parsed.resume && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+		fail("--resume requires an interactive terminal. Use --session <path|id> or --continue for piped I/O.");
+	}
 	const mode = resolveWorkerMode(parsed);
+	const cliHost = mode === "interactive" || parsed.resume === true || parsed.listModels !== undefined;
 	const cwd = process.cwd();
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	if (worker.runManifest) {
 		writeRunManifest(worker.runManifest, {
 			argv: cliArgs,
 			mode,
+			cliHost,
 			staticExtensions: staticExtensions.map((extension) => extension.name),
 			dynamicExtensions: resolvedExtensionPaths ?? [],
 		});
 	}
+	if (cliHost) runCliHost(agentDirArg.args);
 	takeOverStdout();
 
 	const agentDir = getAgentDir();
