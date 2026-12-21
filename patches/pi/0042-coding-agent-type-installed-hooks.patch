@@ -1,0 +1,63 @@
+diff -u a/packages/coding-agent/src/core/agent-session.ts b/packages/coding-agent/src/core/agent-session.ts
+--- a/packages/coding-agent/src/core/agent-session.ts
++++ b/packages/coding-agent/src/core/agent-session.ts
+@@ -27,7 +27,9 @@
+ 	type AgentToolCallOutcome,
+ 	type BeforeToolCallContext,
+ 	type BeforeToolCallResult,
++	type FinishTurn,
+ 	type PrepareNextTurnContext,
++	type PrepareRequest,
+ 	runToolCall,
+ 	type StreamFn,
+ 	type ThinkingLevel,
+@@ -440,6 +442,13 @@
+ 	});
+ }
+ 
++// pi-scriptc: give the installed callbacks their public return types before scriptc stores them.
++// Otherwise it boxes the narrower async signatures and converts the whole transcript through
++// dynamic values on every call to reconcile them with the loop's sync-or-async signatures.
++function asLoopHook<T>(hook: T): T {
++	return hook;
++}
++
+ export class AgentSession {
+ 	readonly agent: Agent;
+ 	readonly sessionManager: SessionManager;
+@@ -887,7 +896,7 @@
+ 
+ 	private _installAgentRequestProjection(): void {
+ 		const previousPrepareRequest = this.agent.prepareRequest;
+-		this.agent.prepareRequest = async (request, signal) => {
++		this.agent.prepareRequest = asLoopHook<PrepareRequest>(async (request, signal) => {
+ 			const failed = this._failedResponse;
+ 			this._failedResponse = undefined;
+ 			const prepare = async () => {
+@@ -941,7 +950,7 @@
+ 				({ previous, context } = await prepare());
+ 			}
+ 			return { ...previous, context, model: route.model, thinkingLevel: route.thinkingLevel };
+-		};
++		});
+ 	}
+ 
+ 	private async _dispatchTurnEndBoundary(
+@@ -990,7 +999,7 @@
+ 
+ 	private _installAgentBoundaryHooks(): void {
+ 		const previousFinishTurn = this.agent.finishTurn;
+-		this.agent.finishTurn = async (turn, signal) => {
++		this.agent.finishTurn = asLoopHook<FinishTurn>(async (turn, signal) => {
+ 			this._boundaryDispatchedMessages.add(turn.message);
+ 			if (process.env.PI_SCRIPTC_NATIVE === "1") this._boundaryDispatchedKeys.push(canonicalMessageKey(turn.message));
+ 			const extensionContinue = await this._dispatchTurnEndBoundary(turn.message, turn.toolResults);
+@@ -998,7 +1007,7 @@
+ 			if (previousDecision?.action === "end") return previousDecision;
+ 			if (extensionContinue || previousDecision?.action === "continue") return { action: "continue" };
+ 			return undefined;
+-		};
++		});
+ 	}
+ 
+ 	private _installAgentNextTurnRefresh(): void {

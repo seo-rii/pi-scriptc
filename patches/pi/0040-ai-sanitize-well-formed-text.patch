@@ -1,0 +1,12 @@
+diff -u a/packages/ai/src/utils/sanitize-unicode.ts b/packages/ai/src/utils/sanitize-unicode.ts
+--- a/packages/ai/src/utils/sanitize-unicode.ts
++++ b/packages/ai/src/utils/sanitize-unicode.ts
+@@ -19,6 +19,8 @@
+  * sanitizeSurrogates(`Text ${unpaired} here`) // => "Text  here"
+  */
+ export function sanitizeSurrogates(text: string): string {
++	// pi-scriptc: avoid the regex for well-formed text, including valid surrogate pairs.
++	if (text.isWellFormed()) return text;
+ 	// Replace unpaired high surrogates (0xD800-0xDBFF not followed by low surrogate)
+ 	// Replace unpaired low surrogates (0xDC00-0xDFFF not preceded by high surrogate)
+ 	return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");

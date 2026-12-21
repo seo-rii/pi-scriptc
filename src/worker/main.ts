@@ -377,6 +377,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			tools: built.options.tools,
 			excludeTools: built.options.excludeTools,
 			noTools: built.options.noTools,
+			readOnlyWorkerContext: parsed.noExtensions === true && !resolvedExtensionPaths?.length && staticFactories.length === 0,
 		});
 		if (created.session.model && (parsed.thinking !== undefined || built.cliThinkingFromModel)) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);

@@ -1,0 +1,41 @@
+diff -u a/packages/coding-agent/src/core/agent-session-services.ts b/packages/coding-agent/src/core/agent-session-services.ts
+--- a/packages/coding-agent/src/core/agent-session-services.ts
++++ b/packages/coding-agent/src/core/agent-session-services.ts
+@@ -52,6 +52,7 @@
+  * have been resolved against those services.
+  */
+ export interface CreateAgentSessionFromServicesOptions {
++	readOnlyWorkerContext?: boolean;
+ 	services: AgentSessionServices;
+ 	sessionManager: SessionManager;
+ 	sessionStartEvent?: SessionStartEvent;
+@@ -232,6 +233,7 @@
+ 	options: CreateAgentSessionFromServicesOptions,
+ ): Promise<CreateAgentSessionResult> {
+ 	return createAgentSession({
++		readOnlyWorkerContext: options.readOnlyWorkerContext,
+ 		cwd: options.services.cwd,
+ 		agentDir: options.services.agentDir,
+ 		modelRuntime: options.services.modelRuntime,
+diff -u a/packages/coding-agent/src/core/sdk.ts b/packages/coding-agent/src/core/sdk.ts
+--- a/packages/coding-agent/src/core/sdk.ts
++++ b/packages/coding-agent/src/core/sdk.ts
+@@ -46,6 +46,8 @@
+ setDefaultStreamFn(streamSimple);
+ 
+ export interface CreateAgentSessionOptions {
++	/** pi-scriptc CLI only. The extension-free worker consumes projected messages read-only. */
++	readOnlyWorkerContext?: boolean;
+ 	/** Working directory for project-local discovery. Default: process.cwd() */
+ 	cwd?: string;
+ 	/** Global config directory. Default: ~/.pi/agent */
+@@ -428,6 +430,9 @@
+ 		transformContext: async (messages) => {
+ 			const runner = extensionRunnerRef.current;
+ 			if (!runner) return messages;
++			// With no extensions the worker's built-in provider reads the projected history
++			// without editing it. Check the live runner on every request so reloads take effect.
++			if (options.readOnlyWorkerContext && runner.getExtensionPaths().length === 0) return messages;
+ 			return runner.emitContext(messages);
+ 		},
+ 		steeringMode: settingsManager.getSteeringMode(),

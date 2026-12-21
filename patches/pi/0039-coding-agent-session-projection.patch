@@ -1,0 +1,85 @@
+diff -u a/packages/coding-agent/src/core/session-manager.ts b/packages/coding-agent/src/core/session-manager.ts
+--- a/packages/coding-agent/src/core/session-manager.ts
++++ b/packages/coding-agent/src/core/session-manager.ts
+@@ -478,7 +478,10 @@
+ 	leafId?: string | null,
+ 	byId?: Map<string, SessionEntry>,
+ ): SessionEntry[] {
+-	const path = buildSessionPath(entries, leafId, byId);
++	return contextEntriesFromPath(buildSessionPath(entries, leafId, byId));
++}
++
++function contextEntriesFromPath(path: SessionEntry[]): SessionEntry[] {
+ 	let compaction: CompactionEntry | null = null;
+ 
+ 	for (const entry of path) {
+@@ -550,7 +553,7 @@
+ ): SessionProjection {
+ 	const path = buildSessionPath(entries, leafId, byId);
+ 	const { thinkingLevel, model } = getSessionContextSettings(path);
+-	const contextEntries = buildContextEntries(entries, leafId, byId);
++	const contextEntries = contextEntriesFromPath(path);
+ 	const edits = new Map<string, ContextEditEntry>();
+ 	for (const entry of contextEntries) {
+ 		if (entry.type === "context_edit") edits.set(entry.targetId, entry);
+diff -u a/packages/coding-agent/src/core/agent-session.ts b/packages/coding-agent/src/core/agent-session.ts
+--- a/packages/coding-agent/src/core/agent-session.ts
++++ b/packages/coding-agent/src/core/agent-session.ts
+@@ -950,8 +950,12 @@
+ 	): Promise<boolean> {
+ 		this._lastActivityOutcome =
+ 			message.stopReason === "aborted" ? "aborted" : message.stopReason === "error" ? "error" : "completed";
++		if (!this._extensionRunner.hasHandlers("turn_end")) {
++			// Preserve the native message-to-entry mapping for possible recovery of failed attempts.
++			if (message.stopReason !== "stop") this._findPersistedMessageEntryId(message);
++			return false;
++		}
+ 		const messageEntryId = this._findPersistedMessageEntryId(message);
+-		if (!this._extensionRunner.hasHandlers("turn_end")) return false;
+ 		if (!messageEntryId) {
+ 			this._extensionRunner.emitError({
+ 				extensionPath: "<boundary>",
+@@ -3249,10 +3253,26 @@
+ 		// Skip compaction checks if this assistant message is older than the latest
+ 		// compaction boundary. This prevents a stale pre-compaction usage/error
+ 		// from retriggering compaction on the first prompt after compaction.
+-		const compactionEntry = getLatestCompactionEntry(this.sessionManager.getBranch());
++		const branch = this.sessionManager.getBranch();
++		const compactionEntry = getLatestCompactionEntry(branch);
+ 		const assistantIsFromBeforeCompaction =
+ 			compactionEntry !== null && assistantMessage.timestamp <= new Date(compactionEntry.timestamp).getTime();
+ 		if (assistantIsFromBeforeCompaction) {
++			return false;
++		}
++
++		// An unedited branch uses the provider's usage directly. A normal stop below both
++		// limits needs neither a projected transcript nor a persisted message ID.
++		const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
++		if (
++			sameModel &&
++			assistantMessage.stopReason === "stop" &&
++			compactionEntry === null &&
++			directContextTokens > 0 &&
++			!shouldCompact(directContextTokens, contextWindow, settings) &&
++			!isContextOverflow(assistantMessage, contextWindow) &&
++			!branch.some((entry) => entry.type === "context_edit")
++		) {
+ 			return false;
+ 		}
+ 
+@@ -3268,7 +3288,6 @@
+ 					entry.sourceEntry.id === assistantEntryId &&
+ 					entry.messages.some((message) => message.role === "assistant"),
+ 			);
+-		const branch = this.sessionManager.getBranch();
+ 		const assistantIndex = assistantEntryId ? branch.findIndex((entry) => entry.id === assistantEntryId) : -1;
+ 		const entriesAfterAssistant = assistantIndex >= 0 ? branch.slice(assistantIndex + 1) : [];
+ 		const hasPostAssistantContextEdit = entriesAfterAssistant.some((entry) => entry.type === "context_edit");
+@@ -3335,7 +3354,6 @@
+ 		let contextTokens: number;
+ 		const projection = currentProjection;
+ 		const hasContextEdits = projection.entries.some((entry) => entry.sourceEntry.type === "context_edit");
+-		const directContextTokens = assistantMessage.usage ? calculateContextTokens(assistantMessage.usage) : 0;
+ 		if (hasContextEdits) {
+ 			contextTokens = estimateProjectedContextTokens(projection, branch).tokens;
+ 		} else if (assistantMessage.stopReason === "error" || directContextTokens === 0) {

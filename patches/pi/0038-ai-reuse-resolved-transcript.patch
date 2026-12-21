@@ -1,0 +1,160 @@
+diff -u a/packages/ai/src/api/openai-completions.ts b/packages/ai/src/api/openai-completions.ts
+--- a/packages/ai/src/api/openai-completions.ts
++++ b/packages/ai/src/api/openai-completions.ts
+@@ -267,8 +267,13 @@
+ 		try {
+ 			const apiKey = getClientApiKey(model.provider, options?.apiKey, options?.headers);
+ 			const compat = getCompat(model);
++			// Without mid-conversation system messages, resolveTranscript has folded every tool
++			// declaration into the first message. There are no later declarations to replay.
++			const toolHistory = compat.supportsMidConvoSystemMessages
++				? normalizedContext.messages
++				: normalizedContext.messages.slice(0, 1);
+ 			const grammarToolInputProperties = createGrammarToolInputProperties(
+-				getDeclaredTools(normalizedContext.messages),
++				compat.supportsOpenAIGrammarTools ? getDeclaredTools(toolHistory) : undefined,
+ 				compat.supportsOpenAIGrammarTools,
+ 			);
+ 			const cacheRetention = resolveCacheRetention(options?.cacheRetention, options?.env);
+@@ -290,6 +295,7 @@
+ 				compat,
+ 				cacheRetention,
+ 				grammarToolInputProperties,
++				toolHistory,
+ 			);
+ 			const nextParams = await options?.onPayload?.(params, model);
+ 			if (nextParams !== undefined) {
+@@ -734,16 +740,21 @@
+ 		getDeclaredTools(context.messages),
+ 		compat.supportsOpenAIGrammarTools,
+ 	),
++	toolHistory: Message[] = context.messages,
+ ) {
+ 	const transcriptTools = resolveTranscriptTools(
+-		context.messages,
++		toolHistory,
+ 		compat.supportsMidConvoSystemMessages === true && compat.supportsMidConvoToolAdditions === true
+ 			? "additions"
+ 			: "none",
+ 	);
+-	const messages = convertMessages(model, context, compat, {
+-		grammarToolInputProperties,
+-	});
++	const messages = convertResolvedMessages(
++		model,
++		context,
++		compat,
++		{ grammarToolInputProperties },
++		transcriptTools.foldedSystemMessages,
++	);
+ 	const cacheControl = getCompatCacheControl(compat, cacheRetention);
+ 	const promptCacheKeyMode = compat.promptCacheKeyMode ?? "auto";
+ 	const supportsPromptCacheKey =
+@@ -1192,6 +1203,18 @@
+ 	options?: ConvertCompletionsMessagesOptions,
+ ): ChatCompletionMessageParam[] {
+ 	const normalizedContext = resolveTranscript(context, compat.supportsMidConvoSystemMessages);
++	return convertResolvedMessages(model, normalizedContext, compat, options);
++}
++
++// pi-scriptc: stream already normalized this transcript and buildParams resolved its tool changes.
++// Standalone callers still enter through convertMessages and resolve both from their own context.
++function convertResolvedMessages(
++	model: Model<"openai-completions">,
++	normalizedContext: TranscriptContext,
++	compat: ResolvedOpenAICompletionsCompat,
++	options?: ConvertCompletionsMessagesOptions,
++	foldedSystemMessages?: number,
++): ChatCompletionMessageParam[] {
+ 	const params: ChatCompletionMessageParam[] = [];
+ 
+ 	const normalizeToolCallId = (id: string): string => {
+@@ -1221,12 +1244,14 @@
+ 	};
+ 
+ 	const transformedMessages = transformMessages(normalizedContext.messages, model, (id) => normalizeToolCallId(id));
+-	const transcriptTools = resolveTranscriptTools(
+-		normalizedContext.messages,
+-		compat.supportsMidConvoSystemMessages === true && compat.supportsMidConvoToolAdditions === true
+-			? "additions"
+-			: "none",
+-	);
++	const folded =
++		foldedSystemMessages ??
++		resolveTranscriptTools(
++			normalizedContext.messages,
++			compat.supportsMidConvoSystemMessages === true && compat.supportsMidConvoToolAdditions === true
++				? "additions"
++				: "none",
++		).foldedSystemMessages;
+ 	const instructionRole = model.reasoning && compat.supportsDeveloperRole ? "developer" : "system";
+ 
+ 	let lastRole: string | null = null;
+@@ -1245,7 +1270,7 @@
+ 
+ 		if (msg.role === "system") {
+ 			// transformMessages keeps system messages in order, so their position matches the transcript.
+-			const addedTools = systemIndex++ >= transcriptTools.foldedSystemMessages ? (msg.toolsAdded ?? []) : [];
++			const addedTools = systemIndex++ >= folded ? (msg.toolsAdded ?? []) : [];
+ 			if (addedTools.length > 0) {
+ 				const kimiToolMessage: KimiToolSystemMessageParam = {
+ 					role: "system",
+diff -u a/packages/ai/src/utils/transcript.ts b/packages/ai/src/utils/transcript.ts
+--- a/packages/ai/src/utils/transcript.ts
++++ b/packages/ai/src/utils/transcript.ts
+@@ -54,13 +54,21 @@
+ 	return getInitialSystemMessage(messages) ? messages.slice(1) : messages;
+ }
+ 
++function applyToolChanges(
++	tools: Map<string, Tool>,
++	removed: ToolReference[] | undefined,
++	added: Tool[] | undefined,
++): void {
++	for (const tool of removed ?? []) tools.delete(tool.name);
++	for (const tool of added ?? []) tools.set(tool.name, tool);
++}
++
+ /** Resolve the tools available after applying every transcript delta in order. */
+ export function getCurrentTools(messages: TranscriptMessages): Tool[] {
+ 	const tools = new Map<string, Tool>();
+ 	for (const message of messages) {
+ 		if (!isSystemMessage(message)) continue;
+-		for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
+-		for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
++		applyToolChanges(tools, message.toolsRemoved, message.toolsAdded);
+ 	}
+ 	return [...tools.values()];
+ }
+@@ -68,11 +76,12 @@
+ /**
+  * Replay every system message into one leading system message holding the current
+  * prompt and tools. Later `content` is appended to the base prompt, `sections` are
+- * patched by name, and tools are resolved with {@link getCurrentTools}.
++ * patched by name, and tool changes are applied in the same pass.
+  */
+ export function getCurrentSystemMessage(messages: TranscriptMessages): SystemMessage | undefined {
+ 	const content: string[] = [];
+ 	const sections = new Map<string, string>();
++	const tools = new Map<string, Tool>();
+ 	let timestamp: number | undefined;
+ 	for (const message of messages) {
+ 		if (!isSystemMessage(message)) continue;
+@@ -83,14 +92,14 @@
+ 			if (value === null) sections.delete(name);
+ 			else sections.set(name, value);
+ 		}
++		applyToolChanges(tools, message.toolsRemoved, message.toolsAdded);
+ 	}
+-	const tools = getCurrentTools(messages);
+-	if (timestamp === undefined && tools.length === 0) return undefined;
++	if (timestamp === undefined && tools.size === 0) return undefined;
+ 	return {
+ 		role: "system",
+ 		content: content.join("\n\n"),
+ 		...(sections.size > 0 ? { sections: Object.fromEntries(sections) } : {}),
+-		...(tools.length > 0 ? { toolsAdded: tools } : {}),
++		...(tools.size > 0 ? { toolsAdded: [...tools.values()] } : {}),
+ 		timestamp: timestamp ?? 0,
+ 	};
+ }
