@@ -87,6 +87,20 @@ node scripts/run-probes.mjs
 conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Node 번들과 native에 돌리고, 출력 이벤트·요청 본문·세션 파일을
 정규화해 비교한다. 결과는 `out/conformance/report.json`. probe C01–C12는 [docs/probes.md](docs/probes.md).
 
+## 벤치마크
+
+위 빌드 절차로 두 워커를 함께 만든 뒤 실행한다. API 키나 외부 모델 호출은 필요 없다.
+
+```bash
+npm run bench
+npm run bench -- --runs 3 --warmup 1 --scenario print --scenario rpc-warm
+```
+
+기본값은 시나리오별로 예열 2쌍과 측정 20쌍이다. 매번 Node와 native의 실행 순서를 바꾸고, 동작 검증과
+결과 비교를 통과하면 중앙값·p95·배속을 출력한다. 원시 측정값은 `out/benchmark/report.json`에 남는다.
+새 프로세스의 실행 시간과 이미 실행 중인 RPC 워커의 후속 요청 시간은 따로 읽는다.
+[측정 방법과 결과](docs/benchmark.md)에서 비교 범위와 제약을 확인할 수 있다.
+
 ## 현재 상태
 
 2026-12-12, Linux x64에서 측정. 수치는 `out/conformance/report.json`과 `out/probes/report.json`에서 다시 만들 수 있다.
@@ -97,9 +111,6 @@ conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Nod
 - probe: 15/15가 기대값과 맞는다. 차이를 고정한 probe(`expect: diverges`)도 포함한다. [docs/probes.md](docs/probes.md)
 - 확장 host 5/5, 어댑터 차이 테스트(ignore-lite 11, diff-lite 6, cross-spawn-lite 6, proper-lockfile-lite 8,
   hosted-git-info-lite 9, yaml/minimatch 4) 모두 통과.
-- 실행 시간(시나리오당 프로세스 실행 합계, 모의 서버 사용, 1회 측정이라 참고용): E0/E1은 native가 63–119 ms, Node가
-  303–614 ms다. 주로 시작 시간 차이다. 도구 실행이 많은 시나리오(builtin-tools)와 E3는 native에서도 Node sidecar나
-  자식 프로세스를 띄우므로 593–763 ms, Node는 869–1176 ms다. 벤치마크라고 주장하지 않는다.
 - native 실행 파일은 98.5 MiB다(디버그 정보 포함 release 빌드). 빌드에 약 9분 걸린다.
 - 정확성: scriptc가 오류 없이 다르게 만드는 곳(layout 복사, SC6001)을 전수 조사했고, 결과가 달라지는 세 곳 중 둘을
   patch로 고쳤다. 나머지 하나는 문서화했다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 1.6

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const isWindows = process.platform === "win32";
 // PI_SCRIPTC_OUT: a build-worker.mjs --out directory other than out/ (parallel work trees).
-const outDir = process.env.PI_SCRIPTC_OUT ? path.resolve(process.env.PI_SCRIPTC_OUT) : path.join(root, "out");
+export const outDir = process.env.PI_SCRIPTC_OUT ? path.resolve(process.env.PI_SCRIPTC_OUT) : path.join(root, "out");
 export const binaries = {
 	node: path.join(outDir, "node", "pi-worker.mjs"),
 	native: path.join(outDir, "native", isWindows ? "pi-native.exe" : "pi-native"),
@@ -108,6 +108,7 @@ function listFiles(dir, base = dir) {
  * Run one worker build on a scenario.
  * scenario: { name, turns, args, files?, settings?, rpc?: [{ send, until? }], timeoutMs?, steps?: [{ args, rpc? }] }
  * An rpc `send` may be a function of the records seen so far (to answer an extension_ui_request by id).
+ * `until` matches only new records after that send. rpcMs measures each send through its matching record.
  */
 export async function runScenario(runtime, scenario, workRoot) {
 	const work = path.join(workRoot, scenario.name, runtime);
@@ -152,7 +153,7 @@ export async function runScenario(runtime, scenario, workRoot) {
 }
 
 async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
-	const started = Date.now();
+	const started = performance.now();
 	const child = spawn(command, args, {
 		cwd,
 		env: {
@@ -178,33 +179,50 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs }) {
 	child.stderr.on("data", (chunk) => {
 		stderr += chunk;
 	});
-	const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal })));
 	const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+	const exited = new Promise((resolve, reject) => {
+		child.once("error", reject);
+		child.once("close", (code, signal) => {
+			clearTimeout(timer);
+			resolve({ code, signal, wallMs: performance.now() - started });
+		});
+	});
 
-	const waitFor = (predicate) =>
+	const waitFor = (predicate, from) =>
 		new Promise((resolve, reject) => {
 			const check = () => {
-				if (parseRecords(stdout).some(predicate)) {
+				// Each turn emits agent_settled. Never match a previous turn or reparse its history.
+				const end = stdout.lastIndexOf("\n") + 1;
+				if (end <= from) return;
+				const records = parseRecords(stdout.slice(from, end));
+				from = end;
+				if (records.some(predicate)) {
 					waiters.splice(waiters.indexOf(check), 1);
 					resolve();
 				}
 			};
 			waiters.push(check);
-			exited.then(() => reject(new Error(`process exited while waiting; stderr:\n${stderr.slice(-2000)}`)));
+			exited.then(() => reject(new Error(`process exited while waiting; stderr:\n${stderr.slice(-2000)}`)), reject);
 			check();
 		});
 
+	const rpcMs = [];
 	if (step.rpc) {
 		for (const command of step.rpc) {
 			const record = typeof command.send === "function" ? command.send(parseRecords(stdout)) : command.send;
-			child.stdin.write(`${JSON.stringify(record)}\n`);
-			if (command.until) await waitFor(command.until);
+			const line = `${JSON.stringify(record)}\n`;
+			const from = stdout.length;
+			const sent = performance.now();
+			child.stdin.write(line);
+			if (command.until) {
+				await waitFor(command.until, from);
+				rpcMs.push(performance.now() - sent);
+			}
 		}
 	}
 	child.stdin.end();
-	const { code, signal } = await exited;
-	clearTimeout(timer);
-	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), wallMs: Date.now() - started };
+	const { code, signal, wallMs } = await exited;
+	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), wallMs, rpcMs };
 }
 
 // ---- normalization --------------------------------------------------------------------------------------------
