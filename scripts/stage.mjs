@@ -176,6 +176,9 @@ const modelCheck = await generateModelCheck(
 );
 
 paths["pi-src/*"] = ["./.stage/pi/packages/*"];
+// scriptc can lower a local CommonJS loader in the entry package, but loses its
+// named exports inside a nested package (including the staged Pi packages).
+paths["pi-scriptc-semver"] = ["./src/worker/load-semver.cjs"];
 // Without the adapter (tsconfig.upstream-sdk.json) the renamed highlight.js imports reach the real library.
 paths["pi-scriptc-highlight/*"] = ["./upstream/pi/node_modules/highlight.js/lib/*"];
 // Profile substitutions: module specifiers whose implementation the native profile replaces. `real` is what Pi

@@ -99,6 +99,7 @@ if (!nodeOnly) {
 			bin,
 			[
 				"build", entry, '--define=process.env.PI_SCRIPTC_NATIVE="1"',
+				"--npm-static", "semver",
 				...(bundleIndex < 0 ? [] : ["--strip", "--no-keep-llvm"]), "-o", output,
 			],
 			{
