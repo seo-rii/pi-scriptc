@@ -5,9 +5,9 @@
 //   out/*/pi-package/        Pi's package files (package.json, docs, themes) that each artifact reads
 // and the dynamic extension host both runs share, next to the native binary: out/native/pi-ext-host.mjs.
 //
-// Usage: node scripts/build-worker.mjs [--node-only] [--native-only] [--out <dir>]
+// Usage: node scripts/build-worker.mjs [--node-only | --native-only] [--pgo] [--debug-artifacts] [--out <dir>]
 // The native build needs toolchain/ (npm ci --prefix toolchain) and takes several minutes.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,12 +17,25 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const nodeOnly = args.includes("--node-only");
 const nativeOnly = args.includes("--native-only");
+const debugArtifacts = args.includes("--debug-artifacts");
+const pgo = args.includes("--pgo");
 const outIndex = args.indexOf("--out");
 const out = outIndex >= 0 ? resolve(args[outIndex + 1]) : join(root, "out");
 const isWindows = process.platform === "win32";
 // SCRIPTC_TARGET (scriptc's cross-compilation target, e.g. x86_64-windows-gnu) decides the native binary's name: a
 // Windows worker cross-built on Linux is pi-native.exe, as the conformance harness looks for it on Windows.
 const targetsWindows = process.env.SCRIPTC_TARGET ? /windows/.test(process.env.SCRIPTC_TARGET) : isWindows;
+if (pgo && (nodeOnly || process.platform !== "linux" || process.env.SCRIPTC_TARGET)) {
+	throw new Error("--pgo needs a native Linux host build. Omit --node-only and unset SCRIPTC_TARGET.");
+}
+// scriptc accepts a linker driver executable. LLD uses LLVM's call graph to group frequently called functions.
+const linker = join(root, "scripts", "link-lld.sh");
+if (pgo && !process.env.SCRIPTC_LINKER) {
+	fs.accessSync(linker, fs.constants.X_OK);
+	if (spawnSync("ld.lld", ["--version"], { stdio: "ignore" }).status !== 0) {
+		throw new Error("Install ld.lld for --pgo, or set SCRIPTC_LINKER to your own compiler driver.");
+	}
+}
 
 // bundle.mjs passes an isolated entry with its own imports. Never replace the normal registry for this build.
 const bundleIndex = args.indexOf("--bundle-entry");
@@ -68,6 +81,8 @@ if (!nativeOnly) {
 		platform: "node",
 		format: "esm",
 		target: "node22",
+		minifySyntax: true,
+		minifyWhitespace: true,
 		tsconfig: join(root, "tsconfig.json"),
 		banner: {
 			js: 'import { createRequire as __piWorkerCreateRequire } from "node:module"; const require = __piWorkerCreateRequire(import.meta.url);',
@@ -94,31 +109,60 @@ if (!nodeOnly) {
 	const output = join(out, "native", targetsWindows ? "pi-native.exe" : "pi-native");
 	const started = Date.now();
 	const log = join(out, "native", "pi-native.build.txt");
-	try {
-		const text = execFileSync(
-			bin,
-			[
-				"build", entry, '--define=process.env.PI_SCRIPTC_NATIVE="1"',
-				"--npm-static", "semver",
-				...(bundleIndex < 0 ? [] : ["--strip", "--no-keep-llvm"]), "-o", output,
-			],
-			{
-				cwd: root,
-				encoding: "utf8",
-				maxBuffer: 256 * 1024 * 1024,
-				stdio: ["ignore", "pipe", "pipe"],
-				// The toolchain's bin dir (the Node 24 scriptc was installed with) on PATH, as the adapter tests run it.
-				env: { ...process.env, PATH: `${join(root, "toolchain", "node_modules", ".bin")}${delimiter}${process.env.PATH ?? ""}` },
+	const build = [
+		"build", entry, '--define=process.env.PI_SCRIPTC_NATIVE="1"',
+		// Compile the lazy CommonJS imports in load-semver.cjs into the native executable.
+		"--npm-static", "semver",
+	];
+	fs.writeFileSync(log, "");
+	function scriptc(argv, env = {}) {
+		const { stdout, stderr, error, status, signal } = spawnSync(bin, argv, {
+			cwd: root,
+			encoding: "utf8",
+			maxBuffer: 256 * 1024 * 1024,
+			stdio: ["ignore", "pipe", "pipe"],
+			env: {
+				...process.env, ...env,
+				PATH: `${join(root, "toolchain", "node_modules", ".bin")}${delimiter}${process.env.PATH ?? ""}`,
 			},
-		);
-		fs.writeFileSync(log, text);
-	} catch (error) {
-		// How scriptc ended, too: a crash or an out-of-memory kill leaves no output of its own.
-		const ended = `scriptc ended: status=${error.status ?? "none"} signal=${error.signal ?? "none"} code=${error.code ?? "none"}`;
-		fs.writeFileSync(log, `${error.stdout ?? ""}${error.stderr ?? ""}\n${ended}\n${error.message ?? ""}\n`);
-		console.error(`native build failed (${ended})` + (bundleIndex < 0 ? ", see " + log : ""));
-		console.error(`${error.stdout ?? ""}${error.stderr ?? ""}`.split("\n").filter((l) => /error|SC\d{4}/.test(l)).slice(0, 40).join("\n"));
-		process.exit(1);
+		});
+		const text = `${stdout ?? ""}${stderr ?? ""}`;
+		fs.appendFileSync(log, text);
+		if (error || status !== 0) {
+			// A crash or an out-of-memory kill may leave no output of its own.
+			const ended = `scriptc ended: status=${status ?? "none"} signal=${signal ?? "none"} code=${error?.code ?? "none"}`;
+			fs.appendFileSync(log, `\n${ended}\n${error?.message ?? ""}\n`);
+			console.error(text.split("\n").filter((l) => /error|SC\d{4}/.test(l)).slice(0, 40).join("\n"));
+			throw new Error(`native build failed (${ended})` + (bundleIndex < 0 ? ", see " + log : ""));
+		}
+	}
+
+	// Keep the instrumented binary, profiles and training session away from the shipped worker.
+	const scratch = pgo ? fs.mkdtempSync(join(out, ".pgo-")) : undefined;
+	try {
+		const release = debugArtifacts ? [] : ["--strip", "--no-keep-llvm"];
+		if (scratch) {
+			const pattern = join(scratch, "%p.profraw");
+			const profile = join(scratch, "worker.profdata");
+			fs.mkdirSync(join(scratch, "native"));
+			console.log("Building the instrumented worker for offline profile collection");
+			scriptc([...build, "--no-keep-llvm", "--profile-generate", pattern, "-o", join(scratch, "native", "pi-native")]);
+			execFileSync(process.execPath, [join(root, "scripts", "train-worker.mjs")], {
+				stdio: "inherit",
+				env: {
+					HOME: scratch, LANG: "C.UTF-8", PATH: scratch,
+					PI_SCRIPTC_OUT: scratch, PI_PACKAGE_DIR: join(out, "native", "pi-package"), LLVM_PROFILE_FILE: pattern,
+				},
+			});
+			const raw = fs.readdirSync(scratch).filter((name) => name.endsWith(".profraw")).map((name) => join(scratch, name));
+			if (raw.length !== 2) throw new Error("Expected profiles for both the print and RPC workers");
+			scriptc(["merge-profiles", "-o", profile, ...raw]);
+			console.log("Building the optimized worker");
+			release.push("--profile-use", profile);
+		}
+		scriptc([...build, ...release, "-o", output], pgo && !process.env.SCRIPTC_LINKER ? { SCRIPTC_LINKER: linker } : {});
+	} finally {
+		if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
 	}
 	const label = bundleIndex < 0 ? output : "Compiled native worker";
 	console.log(`${label} (${(fs.statSync(output).size / 1024 / 1024).toFixed(1)} MiB, ${((Date.now() - started) / 1000).toFixed(0)} s)`);
