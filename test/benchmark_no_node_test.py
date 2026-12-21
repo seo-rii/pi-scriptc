@@ -75,6 +75,92 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.validate("print", CASES["print"], outputs, requests, None)
 
+    def test_large_catalog_preserves_the_selected_model_and_adds_distinct_ids(self):
+        models = bench.fixture_models(500)
+        self.assertEqual(models[:1], [dict(id="fixture-model", contextWindow=32000, maxTokens=1024)])
+        self.assertEqual(len(models), 500)
+        self.assertEqual(len({m["id"] for m in models}), 500)
+
+    def test_long_rpc_checks_the_full_history_and_retains_only_the_latest_prompt(self):
+        case = bench.rpc_case(CASES["rpc-warm"], 500)
+        self.assertEqual(len(case["turns"]), 500)
+        self.assertEqual(len(CASES["rpc-warm"]["turns"]), 6)
+        messages = [dict(role="system", content="fixture"), *case["history"][:-1]]
+        for corrupt in (False, True):
+            request = dict(messages=messages.copy())
+            if corrupt:
+                request["messages"][2] = dict(role="assistant", content="wrong first reply")
+            bench.check_rpc_history(request, case["history"], 500)
+            self.assertEqual(request["historyMatches"], not corrupt)
+            self.assertEqual(request["messages"], [messages[-1]])
+
+    def test_build_comparison_balances_pair_order(self):
+        labels = ["before", "regular", "pgo"]
+        order = bench.build_order(labels)
+        self.assertEqual(len(set(map(tuple, order))), 6)
+        for i, label in enumerate(labels):
+            for other in labels[i + 1:]:
+                first = sum(order[n % 6].index(label) < order[n % 6].index(other) for n in range(40))
+                self.assertEqual(first, 20)
+
+    @unittest.skipUnless(shutil.which("bwrap") and (NATIVE / "pi-native").is_file(), "needs bwrap and native build")
+    def test_comparison_uses_separate_report_and_measures_process_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            env = dict(os.environ, PI_SCRIPTC_OUT=tmp)
+            command = [SCRIPT, "--compare-builds", *([NATIVE.parent] * 3)]
+            run = subprocess.run([*command, "--scenario", "rpc-warm", "--runs", "2", "--warmup", "0"],
+                                 capture_output=True, env=env, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn(b"input executables are identical", run.stderr)
+            self.assertFalse((out / "benchmark-no-node/report.json").exists())
+            report = out / "benchmark-no-node/comparison.json"
+            data = json.loads(report.read_bytes())
+            self.assertEqual(data["schema"], "pi-scriptc/native-build-comparison@1")
+            self.assertEqual(data["order"], bench.build_order(["before", "regular", "pgo"]))
+            row, = data["scenarios"]
+            for label in ("before", "regular", "pgo"):
+                self.assertEqual(data["workers"][label]["sha256"], bench.digest(NATIVE / "pi-native"))
+                self.assertEqual(len(row[label]["samplesMs"]), 10)
+                self.assertEqual(len(row[label]["peakRssKiB"]["samples"]), 2)
+                cpu = row[label]["sampleCpuMs"]
+                self.assertEqual(len(cpu["samples"]), 2)
+                self.assertGreater(min(cpu["samples"]), 0)
+                if label != "before":
+                    for metric, count in (("fasterThanBefore", 10), ("lowerPeakThanBefore", 2), ("lessCpuThanBefore", 2)):
+                        self.assertIn(row[label][metric], range(count + 1))
+
+            run = subprocess.run([*command, "--catalog-size", "4", "--scenario", "print", "--runs", "1", "--warmup", "0"],
+                                 capture_output=True, env=env, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            large = json.loads(report.with_name("comparison-4-models.json").read_bytes())
+            self.assertEqual(large["catalogSize"], 4)
+            self.assertEqual(json.loads(report.read_bytes()), data)
+
+            run = subprocess.run([*command, "--rpc-turns", "12", "--runs", "1", "--warmup", "0"],
+                                 capture_output=True, env=env, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            extended = json.loads(report.with_name("comparison-12-turns.json").read_bytes())
+            self.assertEqual(extended["rpcTurns"], 12)
+            history, = extended["scenarios"]
+            self.assertEqual(history["name"], "rpc-warm")
+            self.assertEqual(len(history["pgo"]["samplesMs"]), 11)
+            self.assertEqual(len(history["pgo"]["peakRssKiB"]["samples"]), 1)
+            self.assertEqual(json.loads(report.read_bytes()), data)
+
+            # A stale ICU file must not change a previous successful comparison.
+            original = report.read_bytes()
+            native = out / "native"
+            native.mkdir()
+            for name in ("pi-native", "pi-package"):
+                (native / name).symlink_to(NATIVE / name)
+            (native / "icudt-stale.dat").write_bytes(b"stale")
+            run = subprocess.run([SCRIPT, "--compare-builds", NATIVE.parent, NATIVE.parent, out],
+                                 capture_output=True, env=env, timeout=15)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(b"ICU files differ", run.stderr)
+            self.assertEqual(report.read_bytes(), original)
+
     @unittest.skipUnless(shutil.which("bwrap") and (NATIVE / "pi-native").is_file(), "needs bwrap and native build")
     def test_isolated_distribution_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -101,7 +187,9 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertEqual(rss["median"], sum(rss["samples"]) / 2)
                 self.assertEqual(rss["p95"], max(rss["samples"]))
                 self.assertNotIn("node", row)
-            for invalid in (["--runs", "0"], ["--warmup", "-1"], ["--scenario", "dynamic-edge-cases"]):
+            for invalid in (["--runs", "0"], ["--warmup", "-1"], ["--catalog-size", "0"],
+                            ["--rpc-turns", "1"], ["--rpc-turns", "2", "--scenario", "print"],
+                            ["--scenario", "dynamic-edge-cases"]):
                 run = subprocess.run([SCRIPT, *invalid], capture_output=True, env=env, timeout=10)
                 self.assertNotEqual(run.returncode, 0)
                 self.assertEqual(report.read_bytes(), original)
