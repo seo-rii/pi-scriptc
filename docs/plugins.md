@@ -7,7 +7,7 @@ labelled separately in every report, as the plan (section 9) requires.
 | Level | What runs | Engine | Where the factory runs |
 | --- | --- | --- | --- |
 | E0 | no extensions; discovery is never run | none | — |
-| E1/E2 static | extensions listed in `extensions/static.json`, compiled into the executable | none (native code) | native process |
+| E1/E2 static | extensions selected with `bundle` or listed in `extensions/static.json`, compiled into the executable | none (native code) | native process |
 | E3 dynamic (hybrid) | any extension path given at run time (`-e path.ts`, settings, packages) | Node, in a separate *extension host* process | `pi-ext-host` (Node) |
 
 Both kinds end up as **original** `Extension` objects built by Pi's original loader and consumed by Pi's original
@@ -15,6 +15,82 @@ Both kinds end up as **original** `Extension` objects built by Pi's original loa
 Pi's own `loadExtensions` / `loadExtensionsCached` in the native process too ("factory mode"): only the module import
 is replaced, so handler order, `tool_call` blocking, `tool_result` patching, tool wrapping, flags, the runtime's
 provider queue and `/reload` are decided by Pi's own code for both kinds.
+
+## Build a worker with your extensions
+
+Use a pi-scriptc checkout with the [build dependencies](../README.md#빌드) installed. To build a native
+worker with just the word counter and the protected-paths guard, run the following in the checkout.
+
+```sh
+npm run bundle -- word-count protected-paths
+out/bundle/pi-native --help
+```
+
+A worker built from this checkout also exposes the same builder through `bundle`. For example, to
+combine a local file with a directory, preview the selection and then build with the same inputs.
+
+```sh
+out/native/pi-native bundle ./my-extension.ts -e guard=./my-guard --dry-run
+out/native/pi-native bundle ./my-extension.ts -e guard=./my-guard --out out/team
+out/team/pi-native --help
+```
+
+The builder needs Node, the source checkout, its dependencies and the native toolchain. A normal
+`out/native` or `out/bundle` worker finds the checkout relative to its executable. If you moved the worker,
+set `PI_SCRIPTC_ROOT` to the checkout's absolute path or use `npm run bundle` there. The subcommand
+uses `PI_SCRIPTC_NODE` when set, then the pinned Node, then `node` on PATH. It never downloads plugins.
+
+### Pick the inputs
+
+| Input | Meaning |
+| --- | --- |
+| `word-count` | A stock name from `npm run bundle -- --list`. Prefix a local path with `./` to avoid a name collision. |
+| `./myTool.ts` | A local module with a default extension factory. The inferred name is `my-tool`. |
+| `./team/` | The directory's `package.json` can declare `"pi": { "extensions": ["./a.ts", "./b.ts"] }`. Otherwise the builder uses `index.ts` or `index.js`. |
+| `~/.pi/agent/extensions` | Preview a whole extensions directory with `--dry-run` before building it. |
+| `guard=./team/check.ts` | Assign a name explicitly. An alias must resolve to one entry point. |
+
+Mix positional inputs with repeatable `-e` or `--extension` options in registration order. Paths are
+relative to the caller. Manifest paths are relative to the declaring package. Names start with a
+lowercase ASCII letter or digit and may also contain hyphens. The names `all` and `none` are reserved.
+Duplicate names and duplicate files are errors. Use an alias for filenames that cannot supply a valid name.
+
+If a package has no `pi` field or index, the builder also checks its `extensions/` folder. A folder named
+`extensions` or listed in `pi.extensions` without its own entry points is scanned one level deep, in name order.
+It includes direct modules and child directories with an index or explicit entries. Dot-prefixed entries,
+`node_modules` and type declarations are skipped. Manifest entries must be literal paths. Patterns, exclusions
+and ignore files are not applied. Pass individual files to limit what gets compiled.
+
+The builder accepts TypeScript and JavaScript files (`.ts`, `.js`, `.mts`, `.mjs`). If a JavaScript entry
+has a neighboring TypeScript source of the same name, select the source explicitly. Only include code
+you trust. Static imports evaluate module-level code when the worker starts, even if the factory is disabled.
+Keep relative imports inside the extension folder or its package. Install third-party dependencies first.
+The native path requires code supported by scriptc and the headless Pi profile. It does not fall back
+to dynamic loading when compilation fails. A Node preview does not guarantee native compatibility.
+
+### Build and run
+
+- `--dry-run` resolves the entries and prints their names and paths without loading the modules or compiling.
+- `-o DIR` or `--out DIR` chooses the distribution directory. The default is `out/bundle` in the checkout.
+  Use an empty or new directory. Rebuilding can replace an unchanged bundle after a successful build.
+  Keep edits and unrelated files elsewhere. The builder checks the output against `bundle.json` before replacement.
+- `--node-only` builds a quick `pi-worker.mjs` preview. Choose a separate output directory to keep both builds.
+- The native distribution contains `pi-native` (`pi-native.exe` on Windows), `pi-package/`, any required ICU data
+  and `bundle.json`. Copy them together. The build uses a private entry point and leaves `extensions/static.json`
+  and the regular worker output untouched. Run `node scripts/stage.mjs` again after changing Pi patches or overlays.
+
+The custom build enables the selected factories by default. The regular `scripts/build-worker.mjs` build
+keeps the stock factories disabled by default. Use `--static-extensions none` to turn off all compiled factories,
+or pass a comma-separated list to choose a subset. `--no-extensions` suppresses discovery and the automatic
+selection. An explicit `--static-extensions` still applies. For example, to use only the compiled extensions
+with your configured model, run the following.
+
+```sh
+out/bundle/pi-native --no-extensions --static-extensions all -p "Count the words in this sentence."
+```
+
+Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` still means dynamic
+loading and requires Node and a separately built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit the host.
 
 ## Dynamic extension host protocol (`pi-ext-host/1`)
 

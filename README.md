@@ -24,7 +24,7 @@ Responses API 등), 이미지 처리, OAuth 로그인. 요청하면 명시적으
 | 수준 | 내용 | native | 방법 |
 | --- | --- | --- | --- |
 | E0 | 확장 없음 | 예 | |
-| E1 | 빌드에 넣은 정적 확장: 도구, event handler | 예 | `extensions/static.json` → 실행 파일에 컴파일, `--static-extensions` |
+| E1 | 빌드에 넣은 정적 확장: 도구, event handler | 예 | `npm run bundle -- <경로>` 또는 `extensions/static.json`으로 빌드 |
 | E2 | 정적 확장의 command, UI dialog(rpc) | 예 | 같음 |
 | E3 | 실행 시 지정하는 동적 확장 (`-e path.ts`, settings, package) | 예, **Node 필요** | Pi 원본 loader + Node sidecar(실제 jiti)가 모듈만 import |
 
@@ -60,17 +60,52 @@ node scripts/build-worker.mjs
 결과: `out/node/pi-worker.mjs`(Node 번들), `out/native/pi-native`(native), `out/native/pi-ext-host.mjs`(동적 확장 host).
 native 빌드는 10–15분, 메모리 약 4 GB를 쓴다. `--node-only`, `--native-only`로 나눠 빌드할 수 있다.
 
+## 확장을 넣은 네이티브 워커 만들기
+
+[빌드](#빌드)의 의존성 설치까지 마쳤으면 다음 한 명령으로 원하는 확장을 포함할 수 있다.
+`extensions/static.json`을 편집할 필요가 없다. 처음 실행할 때 Pi 소스가 준비되어 있지 않으면 자동으로 준비한다.
+
+```bash
+npm run bundle -- word-count protected-paths
+out/bundle/pi-native --help
+```
+
+이렇게 만든 워커는 두 확장을 기본으로 켠다. 빌드할 때는 Node와 scriptc가 필요하다.
+정적 확장만 사용하면 실행할 때는 Node가 필요 없다. 다른 머신으로 옮길 때는 `pi-package/`를 포함한
+출력 디렉터리 전체를 복사한다.
+
+이미 빌드한 CLI로 파일이나 폴더를 넣을 수도 있다. 아래 예시의 경로는 자신의 확장 경로로 바꾼다.
+
+```bash
+out/native/pi-native bundle ./my-extension.ts -e team=./plugins/team --out out/team
+```
+
+- `npm run bundle -- --list`로 이름으로 선택할 수 있는 확장을 확인한다.
+- `npm run bundle -- ~/.pi/agent/extensions --dry-run`으로 개인 확장 폴더에서 포함할 이름과 경로를 확인한다.
+  모두 신뢰하는 확장이고 네이티브 컴파일이 가능하다면 `--dry-run`을 빼고 빌드한다.
+- `--node-only`를 붙이면 빠르게 시험할 수 있는 Node 번들 `pi-worker.mjs`를 만든다.
+- `bundle -e`는 빌드할 때 확장을 포함한다. 실행할 때 `-e`를 주면 별도 Node 호스트를 쓰는 동적 로딩이다.
+
+빌드한 확장만 켜고 다른 확장 자동 탐색을 막으려면 실행 시 `--no-extensions --static-extensions all`을 지정한다.
+[입력 형식, 출력 경로와 제약](docs/plugins.md#build-a-worker-with-your-extensions)을 참고한다.
+
 ## 실행
 
 ```bash
 out/native/pi-native -p "README를 요약해" --provider fixture --model fixture-model --static-extensions word-count --run-manifest run.json
 ```
 
-- `--static-extensions all|none|a,b` : 컴파일해 넣은 정적 확장 중 켤 것 (기본 `none`)
+- `--static-extensions all|none|a,b`로 실행할 정적 확장을 고른다. 일반 빌드의 기본값은 `none`, `bundle`로 만든 워커의 기본값은 `all`이다.
 - `--run-manifest <file>` : 빌드·런타임·확장 정보를 JSON으로 기록. API 키 인자는 `<redacted>`로 남고, 세션 내용은 쓰지 않는다.
 - 동적 확장(`-e`)은 `PI_SCRIPTC_EXT_HOST`(기본: 실행 파일 옆 `pi-ext-host.mjs`)와 `PI_SCRIPTC_NODE`(기본: `node`)를 쓴다.
 
 ## 검증
+
+Pi 소스를 준비한 후 번들 입력 처리와 Node 미리 보기를 로컬에서 검증할 수 있다.
+
+```bash
+node --test test/bundle-inputs.test.mjs test/bundle.test.mjs
+```
 
 ```bash
 node --test test/ext-host.test.mjs

@@ -88,10 +88,12 @@ profile 덕분에 Node 번들은 13 MB에서 4.2 MB로, native 빌드가 보는 
 ## worker
 
 `src/worker/main.ts`는 Pi `main()`을 print·json·rpc 모드에 필요한 만큼 줄인 것이다. 세션 서비스, 모델 해석, 리소스 로더,
-확장 runner, 출력 모드는 모두 Pi 원본 코드를 호출한다. worker가 추가한 것은 두 개의 플래그뿐이다.
+확장 runner, 출력 모드는 모두 Pi 원본 코드를 호출한다. 첫 인자가 `bundle`이면 Pi의 인자 파서에 넘기기 전에
+`src/worker/bundle.ts`가 빌드 스크립트를 실행한다. 워커를 실행할 때는 다음 두 플래그를 추가로 쓸 수 있다.
 
-- `--static-extensions all|none|a,b` : 빌드에 넣은 정적 확장 중 무엇을 켤지 (기본 `none`).
-- `--run-manifest <file>` : 실행 manifest(JSON) 기록. API 키 인자는 `<redacted>`로 바뀐다.
+- `--static-extensions all|none|a,b`로 정적 확장을 선택한다. 일반 빌드는 `none`, 번들은 `all`이 기본이다.
+  `--no-extensions`는 자동 선택과 탐색을 끈다. 명시적으로 지정한 정적 확장은 계속 실행한다.
+- `--run-manifest <file>`로 실행 정보를 JSON 파일에 기록한다. API 키 인자는 `<redacted>`로 바뀐다.
 
 print·json 모드는 끝날 때 동적 확장 host를 명시적으로 종료한다(`shutdownExtensionSidecar()`). native 런타임에는 pipe 단위
 `ref`/`unref`가 없어서, host가 프로세스를 붙잡지 않게 하는 일을 child 하나의 `ref`/`unref`로만 한다. Node에서는 열린 pipe가
@@ -103,8 +105,11 @@ interactive TUI, `--resume` 선택기, `--export`, `--fork`는 포함하지 않�
 
 [plugins.md](plugins.md)를 본다. 요약:
 
-- **정적(E1/E2)**: `extensions/static.json` → `scripts/gen-static-registry.mjs` → `extensions/registry.ts`.
-  factory가 실행 파일 안에 컴파일되고 Pi의 `loadExtensionFromFactory`로 적재된다. Node가 필요 없다.
+- **정적(E1/E2)** 일반 빌드는 `extensions/static.json`에서 `extensions/registry.ts`를 생성한다.
+  [`bundle`](plugins.md#build-a-worker-with-your-extensions)을 실행하면 `scripts/bundle.mjs`가 입력받은
+  이름과 경로를 해석해 선택한 확장만 가져오는 임시 진입점을 만든다. 두 방식 모두
+  `scripts/gen-static-registry.mjs`로 factory 목록을 만들고 Pi의 `loadExtensionFromFactory`로 적재한다.
+  네이티브 워커에서 정적 확장을 실행할 때는 Node가 필요 없다.
 - **동적(E3, hybrid)**: `-e path.ts`, settings, 패키지로 지정한 확장. Pi 원본 loader가 그대로 돌고, 모듈 import만
   Node sidecar(`pi-ext-host.mjs`, 실제 jiti)가 맡는다. sidecar에서 등록한 handler·tool·command는 native 쪽의 진짜
   `pi.*` API로 다시 등록되므로 순서, 차단, 결과 수정, `/reload`는 Pi 원본 runner가 결정한다.
