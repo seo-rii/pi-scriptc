@@ -157,34 +157,36 @@ class SseDecoder {
 	private pendingCr = false;
 
 	push(text: string, out: SseMessage[]): void {
+		// A decoder read may yield no characters. Keep a pending CR until more text arrives.
+		if (text === "") return;
 		let chunk = text;
-		if (this.pendingCr) {
-			this.pendingCr = false;
-			if (chunk.startsWith("\n")) chunk = chunk.slice(1);
-		}
-		this.buffer += chunk;
-		for (;;) {
-			const lf = this.buffer.indexOf("\n");
-			const cr = this.buffer.indexOf("\r");
-			if (lf < 0 && cr < 0) return;
-			let end: number;
-			let skip: number;
-			if (cr >= 0 && (lf < 0 || cr < lf)) {
-				end = cr;
-				if (cr + 1 < this.buffer.length) {
-					skip = this.buffer.charAt(cr + 1) === "\n" ? 2 : 1;
-				} else {
-					skip = 1;
-					this.pendingCr = true;
-				}
-			} else {
-				end = lf;
-				skip = 1;
+		if (this.pendingCr && chunk.startsWith("\n")) chunk = chunk.slice(1);
+		this.pendingCr = false;
+		// A complete line followed by a blank line needs no split or normalization.
+		const cr = chunk.indexOf("\r");
+		if (this.buffer === "") {
+			const delimiter = cr < 0 ? "\n\n" : "\r\n\r\n";
+			const end = chunk.length - delimiter.length;
+			if ((cr < 0 || cr === end) && chunk.endsWith(delimiter) && chunk.indexOf("\n") === end + (cr < 0 ? 0 : 1)) {
+				this.line(chunk.slice(0, end), out);
+				this.line("", out);
+				return;
 			}
-			const line = this.buffer.slice(0, end);
-			this.buffer = this.buffer.slice(end + skip);
-			this.line(line, out);
 		}
+		// Normalize newlines once per chunk. Searching the remaining text for both
+		// delimiters on every line rescans the whole tail of LF-only responses.
+		if (cr >= 0) {
+			this.pendingCr = chunk.endsWith("\r");
+			chunk = chunk.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+		}
+		const lines = chunk.split("\n");
+		if (lines.length === 1) {
+			this.buffer += chunk;
+			return;
+		}
+		this.line(this.buffer + lines[0], out);
+		for (let i = 1; i < lines.length - 1; i++) this.line(lines[i], out);
+		this.buffer = lines[lines.length - 1];
 	}
 
 	flush(out: SseMessage[]): void {
