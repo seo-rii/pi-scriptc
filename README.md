@@ -101,6 +101,10 @@ npm run bench -- --runs 3 --warmup 1 --scenario print --scenario rpc-warm
 새 프로세스의 실행 시간과 이미 실행 중인 RPC 워커의 후속 요청 시간은 따로 읽는다.
 [측정 방법과 결과](docs/benchmark.md)에서 비교 범위와 제약을 확인할 수 있다.
 
+2026-12-21 Linux x64에서 로컬 모의 서버로 40쌍씩 측정했다. 단일 `-p` 요청의 중앙값은 Node 647 ms,
+native 129 ms로 새로 실행할 때 차이가 컸다. 이미 실행 중인 RPC 워커에서는 후속 요청당 중앙값이
+15.39 ms에서 11.86 ms로 줄었다. 외부 모델의 응답 시간은 포함하지 않는다.
+
 ## 현재 상태
 
 2026-12-12, Linux x64에서 측정. 수치는 `out/conformance/report.json`과 `out/probes/report.json`에서 다시 만들 수 있다.
