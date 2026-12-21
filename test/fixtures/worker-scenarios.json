@@ -1,0 +1,59 @@
+{
+	"print": {
+		"args": ["-p", "--no-session", "say hello"],
+		"turns": [{ "text": ["hello ", "world"] }]
+	},
+	"basic-static-tool": {
+		"args": ["--mode", "json", "--no-session", "--static-extensions", "word-count", "count these words"],
+		"files": { "hello.txt": "hello from the fixture\n" },
+		"turns": [
+			{
+				"text": ["Counting ", "now."],
+				"toolCalls": [{ "id": "c1", "name": "word_count", "arguments": { "text": "one two three\nfour" } }]
+			},
+			{ "text": ["Reading."], "toolCalls": [{ "id": "c2", "name": "read", "arguments": { "path": "hello.txt" } }] },
+			{ "text": ["It says hello: ", "4 words."] }
+		]
+	},
+	"file-tools": {
+		"args": ["--mode", "json", "--no-session", "--tools", "write,edit,read", "update the notes"],
+		"turns": [
+			{ "toolCalls": [{ "id": "w", "name": "write", "arguments": { "path": "notes.txt", "content": "alpha\nbeta\n" } }] },
+			{
+				"toolCalls": [{
+					"id": "e",
+					"name": "edit",
+					"arguments": { "path": "notes.txt", "edits": [{ "oldText": "beta", "newText": "BETA" }] }
+				}]
+			},
+			{ "toolCalls": [{ "id": "r", "name": "read", "arguments": { "path": "notes.txt" } }] },
+			{ "text": ["done"] }
+		]
+	},
+	"session-continue": {
+		"turns": [{ "text": ["first answer"] }, { "text": ["second answer"] }],
+		"steps": [
+			{ "args": ["--mode", "json", "--session-dir", "{sessionDir}", "first question"] },
+			{ "args": ["--mode", "json", "--session-dir", "{sessionDir}", "--continue", "second question"] }
+		]
+	},
+	"rpc-warm": {
+		"args": ["--mode", "rpc", "--no-session"],
+		"turns": [
+			{ "text": ["answer 1"] },
+			{ "text": ["answer 2"] },
+			{ "text": ["answer 3"] },
+			{ "text": ["answer 4"] },
+			{ "text": ["answer 5"] },
+			{ "text": ["answer 6"] }
+		],
+		"rpc": [
+			{ "id": "1", "type": "prompt", "message": "question 1" },
+			{ "id": "2", "type": "prompt", "message": "question 2" },
+			{ "id": "3", "type": "prompt", "message": "question 3" },
+			{ "id": "4", "type": "prompt", "message": "question 4" },
+			{ "id": "5", "type": "prompt", "message": "question 5" },
+			{ "id": "6", "type": "prompt", "message": "question 6" }
+		]
+	}
+}

@@ -1,6 +1,7 @@
 // The same scenario checks run for warmups and measured samples on both runtimes.
 import assert from "node:assert/strict";
 import { scenarios } from "../test/conformance/scenarios.mjs";
+import inputs from "../test/fixtures/worker-scenarios.json" with { type: "json" };
 
 function conformance(name) {
 	const scenario = scenarios.find((s) => s.name === name);
@@ -14,18 +15,13 @@ function lastPrompt(request) {
 	return typeof content === "string" ? content : content.map((part) => part.text).join("");
 }
 
-const prompts = Array.from({ length: 6 }, (_, i) => ({
-	id: String(i + 1),
-	message: `question ${i + 1}`,
-	answer: `answer ${i + 1}`,
-}));
+const warmRpc = inputs["rpc-warm"];
 
 export const benchmarks = [
 	{
 		name: "print",
 		level: "E0",
-		args: ["-p", "--no-session", "say hello"],
-		turns: [{ text: ["hello ", "world"] }],
+		...inputs.print,
 		check({ runs: [run], requests }) {
 			assert.equal(run.exitCode, 0, run.stderr);
 			assert.deepEqual(requests.map(lastPrompt), ["say hello"]);
@@ -37,13 +33,7 @@ export const benchmarks = [
 		// No shell sleeps or external search tools in this file round trip.
 		name: "file-tools",
 		level: "E0",
-		args: ["--mode", "json", "--no-session", "--tools", "write,edit,read", "update the notes"],
-		turns: [
-			{ toolCalls: [{ id: "w", name: "write", arguments: { path: "notes.txt", content: "alpha\nbeta\n" } }] },
-			{ toolCalls: [{ id: "e", name: "edit", arguments: { path: "notes.txt", edits: [{ oldText: "beta", newText: "BETA" }] } }] },
-			{ toolCalls: [{ id: "r", name: "read", arguments: { path: "notes.txt" } }] },
-			{ text: ["done"] },
-		],
+		...inputs["file-tools"],
 		check({ runs: [run], requests, files }) {
 			assert.equal(run.exitCode, 0, run.stderr);
 			assert.equal(requests.length, 4);
@@ -60,20 +50,20 @@ export const benchmarks = [
 		name: "rpc-warm",
 		level: "E0",
 		warmRpc: true,
-		args: ["--mode", "rpc", "--no-session"],
-		turns: prompts.map(({ answer }) => ({ text: [answer] })),
-		rpc: prompts.map(({ id, message }) => ({
-			send: { id, type: "prompt", message },
+		args: warmRpc.args,
+		turns: warmRpc.turns,
+		rpc: warmRpc.rpc.map((send) => ({
+			send,
 			until: (r) => r.type === "agent_settled",
 		})),
 		check({ runs: [run], requests }) {
 			assert.equal(run.exitCode, 0, run.stderr);
-			assert.deepEqual(requests.map(lastPrompt), prompts.map((p) => p.message));
+			assert.deepEqual(requests.map(lastPrompt), warmRpc.rpc.map((p) => p.message));
 			const replies = run.records.filter((r) => r.type === "response");
-			assert.deepEqual(replies.map((r) => [r.id, r.command, r.success]), prompts.map((p) => [p.id, "prompt", true]));
+			assert.deepEqual(replies.map((r) => [r.id, r.command, r.success]), warmRpc.rpc.map((p) => [p.id, "prompt", true]));
 			const answers = run.records.filter((r) => r.type === "message_end" && r.message.role === "assistant");
-			assert.deepEqual(answers.map((r) => r.message.content[0].text), prompts.map((p) => p.answer));
-			assert.equal(run.records.filter((r) => r.type === "agent_settled").length, prompts.length);
+			assert.deepEqual(answers.map((r) => r.message.content[0].text), warmRpc.turns.map((t) => t.text.join("")));
+			assert.equal(run.records.filter((r) => r.type === "agent_settled").length, warmRpc.rpc.length);
 		},
 	},
 ];

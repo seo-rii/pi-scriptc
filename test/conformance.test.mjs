@@ -30,10 +30,12 @@ const report = {
 			.map(([name, file]) => [name, { file: path.relative(root, file), sha256: sha256File(file), bytes: fs.statSync(file).size }]),
 	),
 	fixtures: Object.fromEntries(
-		["test/fixtures/openai-server.mjs", "test/fixtures/extensions/probe.ts", "test/conformance/scenarios.mjs"].map((file) => [
-			file,
-			sha256File(path.join(root, file)),
-		]),
+		[
+			"test/fixtures/openai-server.mjs",
+			"test/fixtures/extensions/probe.ts",
+			"test/fixtures/worker-scenarios.json",
+			"test/conformance/scenarios.mjs",
+		].map((file) => [file, sha256File(path.join(root, file))]),
 	),
 	skipped: wantedRuntimes.filter((runtime) => !runtimes.includes(runtime)).map((runtime) => ({ runtime, reason: "binary missing" })),
 	scenarios: [],

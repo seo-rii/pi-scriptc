@@ -2,6 +2,7 @@
 // scenario is for and is asserted on BOTH runtimes, then the Node and native results are compared (unless
 // `compare` is false, for scenarios whose output depends on timing).
 import assert from "node:assert/strict";
+import inputs from "../fixtures/worker-scenarios.json" with { type: "json" };
 
 const probeExtension = "{root}/test/fixtures/extensions/probe.ts";
 const edgeExtension = "{root}/test/fixtures/extensions/edge.js";
@@ -18,13 +19,7 @@ export const scenarios = [
 	{
 		name: "basic-static-tool",
 		level: "E1",
-		args: ["--mode", "json", "--no-session", "--static-extensions", "word-count", "count these words"],
-		files: { "hello.txt": "hello from the fixture\n" },
-		turns: [
-			{ text: ["Counting ", "now."], toolCalls: [{ id: "c1", name: "word_count", arguments: { text: "one two three\nfour" } }] },
-			{ text: ["Reading."], toolCalls: [{ id: "c2", name: "read", arguments: { path: "hello.txt" } }] },
-			{ text: ["It says hello: ", "4 words."] },
-		],
+		...inputs["basic-static-tool"],
 		check(result) {
 			const [run] = result.runs;
 			assert.equal(run.exitCode, 0, run.stderr);
@@ -280,11 +275,7 @@ export const scenarios = [
 	{
 		name: "session-continue",
 		level: "E0",
-		turns: [{ text: ["first answer"] }, { text: ["second answer"] }],
-		steps: [
-			{ args: ["--mode", "json", "--session-dir", "{sessionDir}", "first question"] },
-			{ args: ["--mode", "json", "--session-dir", "{sessionDir}", "--continue", "second question"] },
-		],
+		...inputs["session-continue"],
 		check(result) {
 			assert.deepEqual(result.runs.map((run) => run.exitCode), [0, 0], result.runs.map((r) => r.stderr).join("\n"));
 			const second = requestText(result.requests[1]);
