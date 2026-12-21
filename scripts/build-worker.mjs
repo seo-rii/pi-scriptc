@@ -24,7 +24,12 @@ const isWindows = process.platform === "win32";
 // Windows worker cross-built on Linux is pi-native.exe, as the conformance harness looks for it on Windows.
 const targetsWindows = process.env.SCRIPTC_TARGET ? /windows/.test(process.env.SCRIPTC_TARGET) : isWindows;
 
-execFileSync(process.execPath, [join(root, "scripts", "gen-static-registry.mjs")], { stdio: "inherit" });
+// bundle.mjs passes an isolated entry with its own imports. Never replace the normal registry for this build.
+const bundleIndex = args.indexOf("--bundle-entry");
+const entry = bundleIndex < 0 ? join(root, "src", "worker", "cli.ts") : resolve(args[bundleIndex + 1]);
+if (bundleIndex < 0) {
+	execFileSync(process.execPath, [join(root, "scripts", "gen-static-registry.mjs")], { stdio: "inherit" });
+}
 fs.mkdirSync(join(out, "node"), { recursive: true });
 fs.mkdirSync(join(out, "native"), { recursive: true });
 
@@ -50,13 +55,14 @@ function writePiPackage(dir) {
 		filter: (p) => !p.endsWith(".ts"),
 	});
 }
-writePiPackage(join(out, "node"));
-writePiPackage(join(out, "native"));
+if (bundleIndex < 0 || !nativeOnly) writePiPackage(join(out, "node"));
+if (bundleIndex < 0 || !nodeOnly) writePiPackage(join(out, "native"));
 
 if (!nativeOnly) {
 	await esbuild.build({
 		absWorkingDir: root,
-		entryPoints: [join(root, "src", "worker", "cli.ts")],
+		entryPoints: [entry],
+		nodePaths: bundleIndex < 0 ? [] : [join(root, "node_modules")],
 		outfile: join(out, "node", "pi-worker.mjs"),
 		bundle: true,
 		platform: "node",
@@ -71,7 +77,9 @@ if (!nativeOnly) {
 		logLevel: "warning",
 		plugins: [keepPiAiSideEffects],
 	});
-	console.log(`${join(out, "node", "pi-worker.mjs")}`);
+	if (bundleIndex < 0) console.log(join(out, "node", "pi-worker.mjs"));
+}
+if (!nativeOnly && bundleIndex < 0) {
 	execFileSync(
 		process.execPath,
 		[join(root, "scripts", "build-ext-host.mjs"), "--outfile", join(out, "native", "pi-ext-host.mjs")],
@@ -89,7 +97,10 @@ if (!nodeOnly) {
 	try {
 		const text = execFileSync(
 			bin,
-			["build", join(root, "src", "worker", "cli.ts"), '--define=process.env.PI_SCRIPTC_NATIVE="1"', "-o", output],
+			[
+				"build", entry, '--define=process.env.PI_SCRIPTC_NATIVE="1"',
+				...(bundleIndex < 0 ? [] : ["--strip", "--no-keep-llvm"]), "-o", output,
+			],
 			{
 				cwd: root,
 				encoding: "utf8",
@@ -104,9 +115,10 @@ if (!nodeOnly) {
 		// How scriptc ended, too: a crash or an out-of-memory kill leaves no output of its own.
 		const ended = `scriptc ended: status=${error.status ?? "none"} signal=${error.signal ?? "none"} code=${error.code ?? "none"}`;
 		fs.writeFileSync(log, `${error.stdout ?? ""}${error.stderr ?? ""}\n${ended}\n${error.message ?? ""}\n`);
-		console.error(`native build failed (${ended}), see ${log}`);
+		console.error(`native build failed (${ended})` + (bundleIndex < 0 ? ", see " + log : ""));
 		console.error(`${error.stdout ?? ""}${error.stderr ?? ""}`.split("\n").filter((l) => /error|SC\d{4}/.test(l)).slice(0, 40).join("\n"));
 		process.exit(1);
 	}
-	console.log(`${output} (${(fs.statSync(output).size / 1024 / 1024).toFixed(1)} MiB, ${((Date.now() - started) / 1000).toFixed(0)} s)`);
+	const label = bundleIndex < 0 ? output : "Compiled native worker";
+	console.log(`${label} (${(fs.statSync(output).size / 1024 / 1024).toFixed(1)} MiB, ${((Date.now() - started) / 1000).toFixed(0)} s)`);
 }

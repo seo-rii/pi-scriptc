@@ -10,8 +10,8 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export const artifactDir =
+	process.env.PI_SCRIPTC_NATIVE === "1" ? dirname(process.execPath) : dirname(fileURLToPath(import.meta.url));
 if (!process.env.PI_PACKAGE_DIR) {
-	const artifactDir =
-		process.env.PI_SCRIPTC_NATIVE === "1" ? dirname(process.execPath) : dirname(fileURLToPath(import.meta.url));
 	process.env.PI_PACKAGE_DIR = join(artifactDir, "pi-package");
 }

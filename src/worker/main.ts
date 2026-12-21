@@ -9,7 +9,7 @@
 //   - Pi's built-in extensions (llama, codemode, tool-search, mcp). Extensions come from the static registry
 //     (compiled in) and from -e paths, which load through Pi's own loader into the Node sidecar host.
 // Worker-only flags (consumed before Pi's parser sees the arguments):
-//   --static-extensions <a,b|all|none>  compiled-in extensions to load (default: none)
+//   --static-extensions <a,b|all|none>  override this build's default extension selection
 //   --run-manifest <file>               write this run's manifest (build profile, pins, argv) as JSON
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -28,7 +28,7 @@ import {
 	createAgentSessionServices,
 } from "pi-src/coding-agent/src/core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "pi-src/coding-agent/src/core/auth-guidance.ts";
-import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
+import type { ExtensionFactory, InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { resolveCliModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
 import type { CreateAgentSessionOptions } from "pi-src/coding-agent/src/core/sdk.ts";
@@ -41,8 +41,8 @@ import { runRpcMode } from "pi-src/coding-agent/src/modes/rpc/rpc-mode.ts";
 import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
 import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
-import { type StaticExtension, selectStaticExtensions, staticExtensionNames } from "../../extensions/registry.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
+import { runBundle } from "./bundle.ts";
 
 type WorkerMode = "print" | "json" | "rpc";
 
@@ -52,14 +52,14 @@ function fail(message: string): never {
 }
 
 interface WorkerFlags {
-	staticExtensions: string;
+	staticExtensions: string | undefined;
 	runManifest: string | undefined;
 	piArgs: string[];
 }
 
 function takeWorkerFlags(args: string[]): WorkerFlags {
 	const piArgs: string[] = [];
-	let staticExtensions = "none";
+	let staticExtensions: string | undefined;
 	let runManifest: string | undefined;
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
@@ -227,22 +227,40 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 	fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-export async function main(cliArgs: string[]): Promise<void> {
+export interface StaticExtension {
+	name: string;
+	factory: ExtensionFactory;
+}
+
+function selectStaticExtensions(available: StaticExtension[], spec: string): StaticExtension[] {
+	if (spec === "none" || spec === "") return [];
+	if (spec === "all") return [...available];
+	const selected: StaticExtension[] = [];
+	for (const name of spec.split(",")) {
+		const trimmed = name.trim();
+		const found = available.find((extension) => extension.name === trimmed);
+		if (!found) fail(`Unknown static extension "${trimmed}" (available: ${available.map((e) => e.name).join(", ")})`);
+		selected.push(found);
+	}
+	return selected;
+}
+
+export async function main(cliArgs: string[], available: StaticExtension[], bundled: boolean): Promise<void> {
+	if (cliArgs[0] === "bundle") {
+		runBundle(cliArgs.slice(1));
+		return;
+	}
 	const agentDirArg = applyAgentDirArg(cliArgs);
 	if (agentDirArg.kind === "error") fail(agentDirArg.message);
 	const worker = takeWorkerFlags(agentDirArg.args);
-	let staticExtensions: StaticExtension[] = [];
-	try {
-		staticExtensions = selectStaticExtensions(worker.staticExtensions);
-	} catch (error) {
-		fail(error instanceof Error ? error.message : String(error));
-	}
+	const parsed = parseArgs(worker.piArgs);
+	const spec = worker.staticExtensions ?? (bundled && !parsed.noExtensions ? "all" : "none");
+	const staticExtensions = selectStaticExtensions(available, spec);
 	const staticFactories: InlineExtension[] = staticExtensions.map((extension) => ({
 		name: extension.name,
 		factory: extension.factory,
 	}));
 
-	const parsed = parseArgs(worker.piArgs);
 	for (const d of parsed.diagnostics) {
 		process.stderr.write(`${d.type === "error" ? "Error" : "Warning"}: ${d.message}\n`);
 	}
@@ -253,7 +271,10 @@ export async function main(cliArgs: string[]): Promise<void> {
 	}
 	if (parsed.help) {
 		console.log(
-			`pi-native ${VERSION} (pi-scriptc): Pi's print, JSON and RPC modes. Static extensions: ${staticExtensionNames().join(", ") || "(none)"}`,
+			`pi-native ${VERSION} (pi-scriptc): Pi's print, JSON and RPC modes.\n` +
+			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})\n` +
+			"  --static-extensions all|none|a,b   Select compiled extensions\n" +
+			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
 		);
 		process.exit(0);
 	}
