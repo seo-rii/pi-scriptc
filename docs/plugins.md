@@ -118,10 +118,21 @@ const factory = await createJiti(import.meta.url, opts).import(path, { default: 
 // ... loader checks typeof factory === "function", creates the Extension and its `pi`, runs factory(pi) ...
 ```
 
-`import(path)` starts the host on first use: one Node process per native process, shared by all dynamic extensions.
+`import(path)` starts the host on the first dynamic import. Workers with no dynamic extensions never start it.
+All dynamic extensions and RPC turns in the same worker share one Node process.
 It runs `$PI_SCRIPTC_NODE` (default `node` on `PATH`) with `$PI_SCRIPTC_EXT_HOST` (default
 `<directory of process.execPath>/pi-ext-host.mjs`). The host loads that one path with Pi's original `loadExtensions`
 (real jiti and virtual modules, with its own `ExtensionRuntime` per import) and runs the factory there.
+
+An ordinary `-e` factory runs before the first model request. Pi needs its tool schemas and hooks at that point.
+For example, [word-count](../extensions/static/word-count.ts) always changes the system prompt, even when the
+model never calls the tool. An extension can defer expensive dependencies used only by `execute` by importing
+them inside that method. Use `import type` for Pi types to avoid loading the corresponding runtime package.
+
+The worker enables Node's compile cache for the host process tree before the host file is parsed. The default
+directory is `node-compile-cache` under the system temporary directory. Set `NODE_COMPILE_CACHE` to choose a
+directory or `NODE_DISABLE_COMPILE_CACHE=1` to opt out. The parent environment stays unchanged. Jiti's
+TypeScript transform cache is separate. Neither cache stores factory results or session state.
 
 The import has three outcomes:
 
@@ -176,7 +187,13 @@ imports to `upstream/pi/packages/coding-agent/src/core/extensions/jiti-*.ts`. At
 `jiti/static` to the same package's CommonJS entry. This keeps Babel in the bundle but delays its initialization
 until jiti needs to transform code. A hit in jiti's filesystem cache can skip that work.
 
-The self-contained host is about 8.8 MiB. The build preserves identifier names, minifies syntax and whitespace,
+Only the host build turns the namespace imports in Pi's `virtual-modules.ts` into getters. Jiti reads each
+entry on demand, so a TypeBox-only extension can skip initialization of the model catalog and TUI.
+Current and legacy names share the same module namespace. The host also defers the session manager and theme
+until an extension reads them. Inside the ESM entry point, esbuild wraps the bundle in a function to keep
+Node built-ins local to the modules that use them.
+
+The self-contained host is about 8.9 MiB. The build preserves identifier names, minifies syntax and whitespace,
 and escapes non-ASCII characters in a few internal regular expressions. This lets V8 store the bundle as a
 one-byte string. Extension source files are unaffected. The following modules stay outside the bundle.
 
@@ -186,8 +203,8 @@ one-byte string. Extension source files are unaffected. The following modules st
 
 Extensions' own npm dependencies resolve from the extension's directory, as in Pi. The host needs Node 22 or later.
 
-Importing the build script builds nothing: the test imports its plugins (`realJitiLoaders`, `keepPiAiSideEffects`)
-from it.
+The test imports `lazyVirtualModules`, `realJitiLoaders` and `keepPiAiSideEffects` without starting a build.
+The in-process reference uses Pi's original eager module table.
 
 ### Transport
 

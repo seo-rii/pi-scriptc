@@ -1,0 +1,2286 @@
+{
+  "schema": "pi-scriptc/dynamic-host-comparison@1",
+  "host": {
+    "platform": "linux",
+    "arch": "x64",
+    "cpu": "AMD EPYC 7B12",
+    "logicalCpus": 8,
+    "node": "v24.24.0"
+  },
+  "build": {
+    "piVersion": "1.10.0",
+    "upstreamSha": "06e5d1f818ccee0a4dbd10972918afecc68094eb",
+    "previousCommit": "65bcf4d807f674d1cd386fe9d5dfc35483dee7cd",
+    "profile": "regular",
+    "stockBundle": {
+      "files": 93,
+      "bytes": 10309618,
+      "sha256": "a7c1a85ef8f8d8225d8d90057b3e725bb079ee79f155f861a4d7fb5cf44d6de1"
+    }
+  },
+  "sha256": {
+    "previousNative": "710f5f02d670953a2fa93ed1702a26700a98952309164d08a15866589f3175ad",
+    "previousHost": "81ce71a14ab2a1e7d5cbe57566634afb5b4d46af5a92022944251940412c6dd7",
+    "currentNative": "f7439e6b69bd3c28ca612063846c47187c77a6ff9fc28dd07f601cdb37ca5d72",
+    "currentHost": "7f59ef9952bc227f4278387a3b26db03f07da9b7270415e22f7fe7066c9c74e8",
+    "stock": "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774",
+    "plugins": "c7d970ae6b7aafc749cd136045ab421965bd30e2dd42859e94296f6bcd8d3a30",
+    "wordCount": "c948d02b8df5e302148ac735d2d08413320f2c6ab89939d135b857effc05952e",
+    "hello": "0aa4e9800c2526914d4c1edb00b2cfa9bd9dd6da5218289994cccd5f5bfa4934",
+    "todo": "b6e4d370c2b76daa1aab077dbb9437043bdb03666518354434623afc0db57166",
+    "test/conformance/harness.mjs": "35f5b47f6c178f14f9ab1d2c0c0b6a0ce7f6252d4455e2597a9aad61a9228dab",
+    "test/fixtures/openai-server.mjs": "d2eb3c8385b956995fd51b36e17944c3fe80463afac0d83551c9d7dc1a7b48a9",
+    "scripts/build-stock-pi.mjs": "2150ac54acc642bebd11fd2abf0f55a79d4dcd94102e807e72f1ef8fe6097ff5",
+    "bench/rss.mjs": "f1d191ca089403455e8b0d2e133c2ed1e8ab6cc8d0fb825e510b876edb5e4f0b",
+    "bench/runner.mjs": "c5daab26f0d5a729a64e6e3d8fca367d4d9d377ab9bee35981517725d96c6c44"
+  },
+  "modes": {
+    "stock": "upstream bundled CLI",
+    "previous": "original native worker + original host",
+    "previous-cache": "original native worker + original host, NODE_COMPILE_CACHE enabled",
+    "current": "native worker + lazy host with default compile cache",
+    "static": "same new native worker with precompiled word-count"
+  },
+  "metrics": {
+    "wallMs": "spawn to close",
+    "rssKiB": "peak process-tree RSS sampled every 5 ms on Linux",
+    "hosts": "observed Node extension hosts",
+    "model": "verified local model requests",
+    "rpcMs": "no RPC in this comparison"
+  },
+  "workloads": {
+    "tool": "word_count('one two three\\nfour')",
+    "first-use": "tool with fresh Jiti and Node caches per process",
+    "hello": "hello({name: 'World'})",
+    "todo": "todo({action: 'add', text: 'write tests'})"
+  },
+  "cache": "isolated per batch, case and mode, reset each process for first-use only",
+  "batches": [
+    {
+      "id": "tool-ab",
+      "labels": [
+        "stock",
+        "previous",
+        "previous-cache",
+        "current",
+        "static"
+      ],
+      "names": [
+        "tool"
+      ],
+      "runs": 20,
+      "warm": 2,
+      "start": "2026-12-21T15:58:07.043Z",
+      "load": [
+        12.82,
+        15.15,
+        18.86
+      ],
+      "data": [
+        {
+          "name": "tool",
+          "stats": {
+            "stock": {
+              "medianMs": 1004.4487064999994,
+              "p95Ms": 1267.3533369999932,
+              "medianKiB": 122144,
+              "p95KiB": 137904
+            },
+            "previous": {
+              "medianMs": 1119.8313739999976,
+              "p95Ms": 1377.9700110000122,
+              "medianKiB": 182268,
+              "p95KiB": 184300
+            },
+            "previous-cache": {
+              "medianMs": 833.0517314999997,
+              "p95Ms": 914.5506900000037,
+              "medianKiB": 167846,
+              "p95KiB": 170316
+            },
+            "current": {
+              "medianMs": 342.54994050000096,
+              "p95Ms": 453.59161999999924,
+              "medianKiB": 139688,
+              "p95KiB": 141644
+            },
+            "static": {
+              "medianMs": 95.7534829999986,
+              "p95Ms": 127.90443799999775,
+              "medianKiB": 63306,
+              "p95KiB": 64300
+            }
+          },
+          "rows": [
+            {
+              "i": 0,
+              "order": [
+                "stock",
+                "previous",
+                "previous-cache",
+                "current",
+                "static"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1055.8490399999991,
+                  "rpcMs": [],
+                  "rssKiB": 141864,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 964.6848410000002,
+                  "rpcMs": [],
+                  "rssKiB": 183428,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 644.6236710000012,
+                  "rpcMs": [],
+                  "rssKiB": 169096,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 243.45016399999986,
+                  "rpcMs": [],
+                  "rssKiB": 139888,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 112.20956800000022,
+                  "rpcMs": [],
+                  "rssKiB": 64244,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 1,
+              "order": [
+                "static",
+                "current",
+                "previous-cache",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "static": {
+                  "wallMs": 96.26050599999871,
+                  "rpcMs": [],
+                  "rssKiB": 63312,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 321.90541200000007,
+                  "rpcMs": [],
+                  "rssKiB": 139420,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 707.5718590000015,
+                  "rpcMs": [],
+                  "rssKiB": 169104,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 974.3368619999983,
+                  "rpcMs": [],
+                  "rssKiB": 182512,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 919.2950239999991,
+                  "rpcMs": [],
+                  "rssKiB": 137904,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 2,
+              "order": [
+                "previous",
+                "previous-cache",
+                "current",
+                "static",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 963.6442510000015,
+                  "rpcMs": [],
+                  "rssKiB": 179700,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 746.6157610000009,
+                  "rpcMs": [],
+                  "rssKiB": 167756,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 304.1544639999993,
+                  "rpcMs": [],
+                  "rssKiB": 137548,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 126.12574099999983,
+                  "rpcMs": [],
+                  "rssKiB": 63300,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 956.3476090000004,
+                  "rpcMs": [],
+                  "rssKiB": 131128,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 3,
+              "order": [
+                "stock",
+                "static",
+                "current",
+                "previous-cache",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1037.9735349999974,
+                  "rpcMs": [],
+                  "rssKiB": 128892,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 139.5882739999979,
+                  "rpcMs": [],
+                  "rssKiB": 63284,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 467.87322700000004,
+                  "rpcMs": [],
+                  "rssKiB": 139540,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 880.1000840000015,
+                  "rpcMs": [],
+                  "rssKiB": 165536,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 939.3821930000013,
+                  "rpcMs": [],
+                  "rssKiB": 181772,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 4,
+              "order": [
+                "previous-cache",
+                "current",
+                "static",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "previous-cache": {
+                  "wallMs": 695.6088860000018,
+                  "rpcMs": [],
+                  "rssKiB": 169472,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 354.3182000000015,
+                  "rpcMs": [],
+                  "rssKiB": 137552,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 91.3172310000009,
+                  "rpcMs": [],
+                  "rssKiB": 64280,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 855.5781900000002,
+                  "rpcMs": [],
+                  "rssKiB": 131256,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1074.8702139999987,
+                  "rpcMs": [],
+                  "rssKiB": 183964,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 5,
+              "order": [
+                "previous",
+                "stock",
+                "static",
+                "current",
+                "previous-cache"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1156.6542420000005,
+                  "rpcMs": [],
+                  "rssKiB": 182024,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 863.4831309999972,
+                  "rpcMs": [],
+                  "rssKiB": 121964,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 95.24645999999848,
+                  "rpcMs": [],
+                  "rssKiB": 63216,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 252.63155600000027,
+                  "rpcMs": [],
+                  "rssKiB": 139836,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 657.4545910000015,
+                  "rpcMs": [],
+                  "rssKiB": 166500,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 6,
+              "order": [
+                "current",
+                "static",
+                "stock",
+                "previous",
+                "previous-cache"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 306.8818669999964,
+                  "rpcMs": [],
+                  "rssKiB": 141888,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 85.375334999997,
+                  "rpcMs": [],
+                  "rssKiB": 64244,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 1002.1556399999972,
+                  "rpcMs": [],
+                  "rssKiB": 136516,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 902.7658349999983,
+                  "rpcMs": [],
+                  "rssKiB": 180300,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 774.3856920000035,
+                  "rpcMs": [],
+                  "rssKiB": 168224,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 7,
+              "order": [
+                "previous-cache",
+                "previous",
+                "stock",
+                "static",
+                "current"
+              ],
+              "data": {
+                "previous-cache": {
+                  "wallMs": 898.6973880000005,
+                  "rpcMs": [],
+                  "rssKiB": 169888,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1135.7361259999961,
+                  "rpcMs": [],
+                  "rssKiB": 181580,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1238.6245139999955,
+                  "rpcMs": [],
+                  "rssKiB": 117884,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 78.4065300000002,
+                  "rpcMs": [],
+                  "rssKiB": 63316,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 322.3074320000014,
+                  "rpcMs": [],
+                  "rssKiB": 141644,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 8,
+              "order": [
+                "static",
+                "stock",
+                "previous",
+                "previous-cache",
+                "current"
+              ],
+              "data": {
+                "static": {
+                  "wallMs": 89.74808399999893,
+                  "rpcMs": [],
+                  "rssKiB": 63232,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 915.875764000004,
+                  "rpcMs": [],
+                  "rssKiB": 118748,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1094.7075439999971,
+                  "rpcMs": [],
+                  "rssKiB": 182540,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 830.5469910000029,
+                  "rpcMs": [],
+                  "rssKiB": 170316,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 341.865214999998,
+                  "rpcMs": [],
+                  "rssKiB": 139324,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 9,
+              "order": [
+                "current",
+                "previous-cache",
+                "previous",
+                "stock",
+                "static"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 280.42632500000036,
+                  "rpcMs": [],
+                  "rssKiB": 139536,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 707.768286999999,
+                  "rpcMs": [],
+                  "rssKiB": 167796,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1170.5059400000027,
+                  "rpcMs": [],
+                  "rssKiB": 183324,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 923.6374390000055,
+                  "rpcMs": [],
+                  "rssKiB": 114876,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 103.09644899999694,
+                  "rpcMs": [],
+                  "rssKiB": 64328,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 10,
+              "order": [
+                "stock",
+                "previous",
+                "previous-cache",
+                "current",
+                "static"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 989.8736969999954,
+                  "rpcMs": [],
+                  "rssKiB": 135580,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 974.7859950000056,
+                  "rpcMs": [],
+                  "rssKiB": 183728,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 817.8982550000001,
+                  "rpcMs": [],
+                  "rssKiB": 167436,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 453.59161999999924,
+                  "rpcMs": [],
+                  "rssKiB": 141408,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 87.9309160000048,
+                  "rpcMs": [],
+                  "rssKiB": 64204,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 11,
+              "order": [
+                "static",
+                "current",
+                "previous-cache",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "static": {
+                  "wallMs": 125.84847599999921,
+                  "rpcMs": [],
+                  "rssKiB": 63196,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 383.47001699999964,
+                  "rpcMs": [],
+                  "rssKiB": 137884,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 914.5506900000037,
+                  "rpcMs": [],
+                  "rssKiB": 164840,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1319.7459989999988,
+                  "rpcMs": [],
+                  "rssKiB": 181224,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1285.6963669999968,
+                  "rpcMs": [],
+                  "rssKiB": 121976,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 12,
+              "order": [
+                "previous",
+                "previous-cache",
+                "current",
+                "static",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1247.6403489999939,
+                  "rpcMs": [],
+                  "rssKiB": 185888,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 994.3412759999992,
+                  "rpcMs": [],
+                  "rssKiB": 168844,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 440.47895199999766,
+                  "rpcMs": [],
+                  "rssKiB": 138668,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 79.039761,
+                  "rpcMs": [],
+                  "rssKiB": 63172,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 1006.7417730000016,
+                  "rpcMs": [],
+                  "rssKiB": 137760,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 13,
+              "order": [
+                "stock",
+                "static",
+                "current",
+                "previous-cache",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1045.287516000004,
+                  "rpcMs": [],
+                  "rssKiB": 122312,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 106.17762800000492,
+                  "rpcMs": [],
+                  "rssKiB": 63192,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 326.92977899999823,
+                  "rpcMs": [],
+                  "rssKiB": 139992,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 853.057581999994,
+                  "rpcMs": [],
+                  "rssKiB": 167516,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1284.7280420000025,
+                  "rpcMs": [],
+                  "rssKiB": 181448,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 14,
+              "order": [
+                "previous-cache",
+                "current",
+                "static",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "previous-cache": {
+                  "wallMs": 857.458632000009,
+                  "rpcMs": [],
+                  "rssKiB": 167352,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 368.6045199999935,
+                  "rpcMs": [],
+                  "rssKiB": 141168,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 127.90443799999775,
+                  "rpcMs": [],
+                  "rssKiB": 63248,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 1267.3533369999932,
+                  "rpcMs": [],
+                  "rssKiB": 119772,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1207.391266999999,
+                  "rpcMs": [],
+                  "rssKiB": 183404,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 15,
+              "order": [
+                "previous",
+                "stock",
+                "static",
+                "current",
+                "previous-cache"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1438.2554279999895,
+                  "rpcMs": [],
+                  "rssKiB": 179876,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 988.8858249999903,
+                  "rpcMs": [],
+                  "rssKiB": 121712,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 79.14962199999718,
+                  "rpcMs": [],
+                  "rssKiB": 63168,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 343.2346660000039,
+                  "rpcMs": [],
+                  "rssKiB": 139444,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 835.5564719999966,
+                  "rpcMs": [],
+                  "rssKiB": 166940,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 16,
+              "order": [
+                "current",
+                "static",
+                "stock",
+                "previous",
+                "previous-cache"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 389.43187499999476,
+                  "rpcMs": [],
+                  "rssKiB": 141396,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "static": {
+                  "wallMs": 100.65807200000563,
+                  "rpcMs": [],
+                  "rssKiB": 63352,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 1061.2566459999944,
+                  "rpcMs": [],
+                  "rssKiB": 117324,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1211.8148159999982,
+                  "rpcMs": [],
+                  "rssKiB": 182692,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 847.8252099999954,
+                  "rpcMs": [],
+                  "rssKiB": 167896,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 17,
+              "order": [
+                "previous-cache",
+                "previous",
+                "stock",
+                "static",
+                "current"
+              ],
+              "data": {
+                "previous-cache": {
+                  "wallMs": 880.0699159999931,
+                  "rpcMs": [],
+                  "rssKiB": 167560,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1103.926621999999,
+                  "rpcMs": [],
+                  "rssKiB": 184300,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1237.9309800000046,
+                  "rpcMs": [],
+                  "rssKiB": 124480,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 120.39516300000832,
+                  "rpcMs": [],
+                  "rssKiB": 63240,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 304.83467799999926,
+                  "rpcMs": [],
+                  "rssKiB": 139528,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 18,
+              "order": [
+                "static",
+                "stock",
+                "previous",
+                "previous-cache",
+                "current"
+              ],
+              "data": {
+                "static": {
+                  "wallMs": 77.71064399999159,
+                  "rpcMs": [],
+                  "rssKiB": 64300,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "stock": {
+                  "wallMs": 1123.5757470000099,
+                  "rpcMs": [],
+                  "rssKiB": 114916,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1377.9700110000122,
+                  "rpcMs": [],
+                  "rssKiB": 181604,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 860.7933720000001,
+                  "rpcMs": [],
+                  "rssKiB": 168308,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 369.24080899999535,
+                  "rpcMs": [],
+                  "rssKiB": 141360,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 19,
+              "order": [
+                "current",
+                "previous-cache",
+                "previous",
+                "stock",
+                "static"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 355.51567599999544,
+                  "rpcMs": [],
+                  "rssKiB": 141312,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous-cache": {
+                  "wallMs": 709.4961539999931,
+                  "rpcMs": [],
+                  "rssKiB": 171156,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 975.8822910000017,
+                  "rpcMs": [],
+                  "rssKiB": 179320,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 884.8607749999937,
+                  "rpcMs": [],
+                  "rssKiB": 113840,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "static": {
+                  "wallMs": 86.12364099999832,
+                  "rpcMs": [],
+                  "rssKiB": 63328,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "finish": "2026-12-21T15:59:43.225Z",
+      "endLoad": [
+        13.61,
+        14.69,
+        18.32
+      ]
+    },
+    {
+      "id": "extra-ab",
+      "labels": [
+        "stock",
+        "previous",
+        "current"
+      ],
+      "names": [
+        "first-use",
+        "hello",
+        "todo"
+      ],
+      "runs": 12,
+      "warm": 2,
+      "start": "2026-12-21T15:59:47.623Z",
+      "load": [
+        13.48,
+        14.65,
+        18.29
+      ],
+      "data": [
+        {
+          "name": "first-use",
+          "stats": {
+            "stock": {
+              "medianMs": 1903.3629734999959,
+              "p95Ms": 2067.053823,
+              "medianKiB": 164322,
+              "p95KiB": 175896
+            },
+            "previous": {
+              "medianMs": 1404.2274125000004,
+              "p95Ms": 1694.6417880000008,
+              "medianKiB": 202838,
+              "p95KiB": 203720
+            },
+            "current": {
+              "medianMs": 1007.1154734999973,
+              "p95Ms": 1326.3548300000039,
+              "medianKiB": 187158,
+              "p95KiB": 188328
+            }
+          },
+          "rows": [
+            {
+              "i": 0,
+              "order": [
+                "stock",
+                "previous",
+                "current"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 2067.053823,
+                  "rpcMs": [],
+                  "rssKiB": 158428,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1385.324364,
+                  "rpcMs": [],
+                  "rssKiB": 201316,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 1012.5274689999987,
+                  "rpcMs": [],
+                  "rssKiB": 186024,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 1,
+              "order": [
+                "current",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 1241.4250620000003,
+                  "rpcMs": [],
+                  "rssKiB": 186176,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1357.336862,
+                  "rpcMs": [],
+                  "rssKiB": 203188,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1942.4485239999995,
+                  "rpcMs": [],
+                  "rssKiB": 170148,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 2,
+              "order": [
+                "previous",
+                "current",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1377.0857699999979,
+                  "rpcMs": [],
+                  "rssKiB": 198308,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 959.9299499999979,
+                  "rpcMs": [],
+                  "rssKiB": 186572,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 2039.301231999998,
+                  "rpcMs": [],
+                  "rssKiB": 161400,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 3,
+              "order": [
+                "stock",
+                "current",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1895.757848000001,
+                  "rpcMs": [],
+                  "rssKiB": 166872,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 1108.0417639999978,
+                  "rpcMs": [],
+                  "rssKiB": 186784,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1564.4454929999993,
+                  "rpcMs": [],
+                  "rssKiB": 202784,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 4,
+              "order": [
+                "current",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 1146.9230009999992,
+                  "rpcMs": [],
+                  "rssKiB": 187912,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1925.0119180000002,
+                  "rpcMs": [],
+                  "rssKiB": 161116,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1641.7578409999987,
+                  "rpcMs": [],
+                  "rssKiB": 200508,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 5,
+              "order": [
+                "previous",
+                "stock",
+                "current"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1472.1131730000052,
+                  "rpcMs": [],
+                  "rssKiB": 203720,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1571.823043999997,
+                  "rpcMs": [],
+                  "rssKiB": 166040,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 841.0782860000036,
+                  "rpcMs": [],
+                  "rssKiB": 186276,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 6,
+              "order": [
+                "stock",
+                "previous",
+                "current"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1539.0269809999954,
+                  "rpcMs": [],
+                  "rssKiB": 168344,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1423.1304610000007,
+                  "rpcMs": [],
+                  "rssKiB": 203476,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 969.7359770000039,
+                  "rpcMs": [],
+                  "rssKiB": 186004,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 7,
+              "order": [
+                "current",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 1120.629277,
+                  "rpcMs": [],
+                  "rssKiB": 187640,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1694.6417880000008,
+                  "rpcMs": [],
+                  "rssKiB": 202892,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1945.7184819999966,
+                  "rpcMs": [],
+                  "rssKiB": 175896,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 8,
+              "order": [
+                "previous",
+                "current",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1217.301704999998,
+                  "rpcMs": [],
+                  "rssKiB": 203136,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 941.2768760000035,
+                  "rpcMs": [],
+                  "rssKiB": 187532,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1416.454067999999,
+                  "rpcMs": [],
+                  "rssKiB": 165100,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 9,
+              "order": [
+                "stock",
+                "current",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1776.2862009999953,
+                  "rpcMs": [],
+                  "rssKiB": 159268,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 1326.3548300000039,
+                  "rpcMs": [],
+                  "rssKiB": 188308,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1464.8511579999977,
+                  "rpcMs": [],
+                  "rssKiB": 201572,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 10,
+              "order": [
+                "current",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 930.1480179999999,
+                  "rpcMs": [],
+                  "rssKiB": 188328,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1640.5423729999966,
+                  "rpcMs": [],
+                  "rssKiB": 163544,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1283.4593939999977,
+                  "rpcMs": [],
+                  "rssKiB": 200464,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 11,
+              "order": [
+                "previous",
+                "stock",
+                "current"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1350.3141309999992,
+                  "rpcMs": [],
+                  "rssKiB": 203664,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1910.9680989999906,
+                  "rpcMs": [],
+                  "rssKiB": 160196,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 1001.7034779999958,
+                  "rpcMs": [],
+                  "rssKiB": 187776,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "hello",
+          "stats": {
+            "stock": {
+              "medianMs": 1195.421626000003,
+              "p95Ms": 2584.6342210000003,
+              "medianKiB": 122448,
+              "p95KiB": 137400
+            },
+            "previous": {
+              "medianMs": 1495.095409499998,
+              "p95Ms": 2705.667266000004,
+              "medianKiB": 183468,
+              "p95KiB": 184012
+            },
+            "current": {
+              "medianMs": 934.1324810000006,
+              "p95Ms": 1821.5130889999855,
+              "medianKiB": 164786,
+              "p95KiB": 167356
+            }
+          },
+          "rows": [
+            {
+              "i": 0,
+              "order": [
+                "stock",
+                "previous",
+                "current"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1057.7162779999926,
+                  "rpcMs": [],
+                  "rssKiB": 133716,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1230.2545849999879,
+                  "rpcMs": [],
+                  "rssKiB": 183588,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 811.9740909999964,
+                  "rpcMs": [],
+                  "rssKiB": 165400,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 1,
+              "order": [
+                "current",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 659.0674379999982,
+                  "rpcMs": [],
+                  "rssKiB": 164592,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1156.8156559999916,
+                  "rpcMs": [],
+                  "rssKiB": 183736,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1202.1691710000014,
+                  "rpcMs": [],
+                  "rssKiB": 124448,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 2,
+              "order": [
+                "previous",
+                "current",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 970.125297000006,
+                  "rpcMs": [],
+                  "rssKiB": 183736,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 905.7075409999961,
+                  "rpcMs": [],
+                  "rssKiB": 164436,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1030.5679769999988,
+                  "rpcMs": [],
+                  "rssKiB": 123356,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 3,
+              "order": [
+                "stock",
+                "current",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1188.6740810000047,
+                  "rpcMs": [],
+                  "rssKiB": 121540,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 751.90707999999,
+                  "rpcMs": [],
+                  "rssKiB": 166828,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1229.1525390000024,
+                  "rpcMs": [],
+                  "rssKiB": 178756,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 4,
+              "order": [
+                "current",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 758.2914789999923,
+                  "rpcMs": [],
+                  "rssKiB": 166696,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1029.165943999993,
+                  "rpcMs": [],
+                  "rssKiB": 120124,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1191.763776000007,
+                  "rpcMs": [],
+                  "rssKiB": 183348,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 5,
+              "order": [
+                "previous",
+                "stock",
+                "current"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1527.187189999997,
+                  "rpcMs": [],
+                  "rssKiB": 184012,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1098.4038929999952,
+                  "rpcMs": [],
+                  "rssKiB": 118972,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 962.557421000005,
+                  "rpcMs": [],
+                  "rssKiB": 164784,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 6,
+              "order": [
+                "stock",
+                "previous",
+                "current"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1139.6706110000086,
+                  "rpcMs": [],
+                  "rssKiB": 137400,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1463.003628999999,
+                  "rpcMs": [],
+                  "rssKiB": 182744,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 832.196179999999,
+                  "rpcMs": [],
+                  "rssKiB": 167356,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 7,
+              "order": [
+                "current",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 1106.228775999989,
+                  "rpcMs": [],
+                  "rssKiB": 164748,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 2210.6453279999987,
+                  "rpcMs": [],
+                  "rssKiB": 183148,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 2092.675581999996,
+                  "rpcMs": [],
+                  "rssKiB": 119232,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 8,
+              "order": [
+                "previous",
+                "current",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1916.9689870000002,
+                  "rpcMs": [],
+                  "rssKiB": 183672,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 1344.718194000001,
+                  "rpcMs": [],
+                  "rssKiB": 161728,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1773.4259610000008,
+                  "rpcMs": [],
+                  "rssKiB": 120796,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 9,
+              "order": [
+                "stock",
+                "current",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 2253.3529039999994,
+                  "rpcMs": [],
+                  "rssKiB": 124440,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 1542.3946359999973,
+                  "rpcMs": [],
+                  "rssKiB": 164788,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1869.4347999999882,
+                  "rpcMs": [],
+                  "rssKiB": 183732,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 10,
+              "order": [
+                "current",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 1289.821465000001,
+                  "rpcMs": [],
+                  "rssKiB": 165912,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 2584.6342210000003,
+                  "rpcMs": [],
+                  "rssKiB": 123612,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 2369.0622279999952,
+                  "rpcMs": [],
+                  "rssKiB": 180068,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 11,
+              "order": [
+                "previous",
+                "stock",
+                "current"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 2705.667266000004,
+                  "rpcMs": [],
+                  "rssKiB": 179580,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 2432.225108999992,
+                  "rpcMs": [],
+                  "rssKiB": 118780,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 1821.5130889999855,
+                  "rpcMs": [],
+                  "rssKiB": 159164,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "todo",
+          "stats": {
+            "stock": {
+              "medianMs": 1147.133727499997,
+              "p95Ms": 1484.877296999999,
+              "medianKiB": 123254,
+              "p95KiB": 137600
+            },
+            "previous": {
+              "medianMs": 1041.7835754999833,
+              "p95Ms": 1559.9820089999994,
+              "medianKiB": 183474,
+              "p95KiB": 185136
+            },
+            "current": {
+              "medianMs": 570.7080195000017,
+              "p95Ms": 787.4098880000238,
+              "medianKiB": 149384,
+              "p95KiB": 151312
+            }
+          },
+          "rows": [
+            {
+              "i": 0,
+              "order": [
+                "stock",
+                "previous",
+                "current"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1484.877296999999,
+                  "rpcMs": [],
+                  "rssKiB": 118980,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1470.467833999981,
+                  "rpcMs": [],
+                  "rssKiB": 185136,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 641.7320959999925,
+                  "rpcMs": [],
+                  "rssKiB": 147648,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 1,
+              "order": [
+                "current",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 704.6402379999927,
+                  "rpcMs": [],
+                  "rssKiB": 151312,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1042.4132269999827,
+                  "rpcMs": [],
+                  "rssKiB": 183636,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1458.4448930000071,
+                  "rpcMs": [],
+                  "rssKiB": 130168,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 2,
+              "order": [
+                "previous",
+                "current",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1175.37255,
+                  "rpcMs": [],
+                  "rssKiB": 181100,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 598.4899410000071,
+                  "rpcMs": [],
+                  "rssKiB": 148932,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1187.0110180000192,
+                  "rpcMs": [],
+                  "rssKiB": 125764,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 3,
+              "order": [
+                "stock",
+                "current",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1313.5568020000064,
+                  "rpcMs": [],
+                  "rssKiB": 117684,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 516.6493379999883,
+                  "rpcMs": [],
+                  "rssKiB": 149172,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1041.1539239999838,
+                  "rpcMs": [],
+                  "rssKiB": 184060,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 4,
+              "order": [
+                "current",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 435.2792030000128,
+                  "rpcMs": [],
+                  "rssKiB": 149480,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1107.2564369999745,
+                  "rpcMs": [],
+                  "rssKiB": 120864,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1027.1870500000077,
+                  "rpcMs": [],
+                  "rssKiB": 180564,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 5,
+              "order": [
+                "previous",
+                "stock",
+                "current"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 882.2550540000084,
+                  "rpcMs": [],
+                  "rssKiB": 182260,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1193.5693840000022,
+                  "rpcMs": [],
+                  "rssKiB": 116516,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 620.7108010000084,
+                  "rpcMs": [],
+                  "rssKiB": 149288,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 6,
+              "order": [
+                "stock",
+                "previous",
+                "current"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1028.7862740000128,
+                  "rpcMs": [],
+                  "rssKiB": 128868,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1026.891574999987,
+                  "rpcMs": [],
+                  "rssKiB": 178924,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 564.9587290000054,
+                  "rpcMs": [],
+                  "rssKiB": 148548,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 7,
+              "order": [
+                "current",
+                "previous",
+                "stock"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 564.7064780000073,
+                  "rpcMs": [],
+                  "rssKiB": 149052,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 1021.8578090000083,
+                  "rpcMs": [],
+                  "rssKiB": 183312,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1048.8587830000033,
+                  "rpcMs": [],
+                  "rssKiB": 137600,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 8,
+              "order": [
+                "previous",
+                "current",
+                "stock"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1559.9820089999994,
+                  "rpcMs": [],
+                  "rssKiB": 184004,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "current": {
+                  "wallMs": 787.4098880000238,
+                  "rpcMs": [],
+                  "rssKiB": 151036,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1071.2993100000022,
+                  "rpcMs": [],
+                  "rssKiB": 124992,
+                  "model": 2,
+                  "hosts": 0
+                }
+              }
+            },
+            {
+              "i": 9,
+              "order": [
+                "stock",
+                "current",
+                "previous"
+              ],
+              "data": {
+                "stock": {
+                  "wallMs": 1002.2896100000071,
+                  "rpcMs": [],
+                  "rssKiB": 122012,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 576.457309999998,
+                  "rpcMs": [],
+                  "rssKiB": 150900,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "previous": {
+                  "wallMs": 915.8130259999889,
+                  "rpcMs": [],
+                  "rssKiB": 184436,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 10,
+              "order": [
+                "current",
+                "stock",
+                "previous"
+              ],
+              "data": {
+                "current": {
+                  "wallMs": 491.4172430000035,
+                  "rpcMs": [],
+                  "rssKiB": 150908,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1015.0952690000122,
+                  "rpcMs": [],
+                  "rssKiB": 124136,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "previous": {
+                  "wallMs": 1077.1319030000013,
+                  "rpcMs": [],
+                  "rssKiB": 183912,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            },
+            {
+              "i": 11,
+              "order": [
+                "previous",
+                "stock",
+                "current"
+              ],
+              "data": {
+                "previous": {
+                  "wallMs": 1086.88954199999,
+                  "rpcMs": [],
+                  "rssKiB": 182480,
+                  "model": 2,
+                  "hosts": 1
+                },
+                "stock": {
+                  "wallMs": 1207.1725489999808,
+                  "rpcMs": [],
+                  "rssKiB": 122372,
+                  "model": 2,
+                  "hosts": 0
+                },
+                "current": {
+                  "wallMs": 537.4103239999968,
+                  "rpcMs": [],
+                  "rssKiB": 150944,
+                  "model": 2,
+                  "hosts": 1
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "finish": "2026-12-21T16:03:04.274Z",
+      "endLoad": [
+        15.81,
+        15.33,
+        17.87
+      ]
+    }
+  ]
+}
