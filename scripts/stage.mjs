@@ -193,7 +193,7 @@ const substitutions = [
 		native: ".stage/pi/packages/coding-agent/src/pi-scriptc/extension-resolution-sidecar.ts",
 	},
 	{
-		// patch 0015: statically register Chat Completions and Responses.
+		// patch 0015: statically register Chat Completions, Responses and Anthropic Messages.
 		specifier: "pi-scriptc-builtin-apis",
 		real: ".stage/pi/packages/ai/src/api/builtin-apis.ts",
 		native: ".stage/pi/packages/ai/src/pi-scriptc/builtin-apis-native.ts",
@@ -228,6 +228,8 @@ for (const substitution of substitutions) paths[substitution.specifier] = [`./${
 // Adapters that stand in for an npm package (see docs/architecture.md). tsconfig.upstream-sdk.json leaves them out,
 // so the Node baseline can also run against the real package.
 const adapters = {
+	"@anthropic-ai/sdk": ["./.stage/pi/packages/ai/src/pi-scriptc/anthropic-lite.ts"],
+	"@anthropic-ai/sdk/resources/beta/messages/messages.js": ["./.stage/pi/packages/ai/src/pi-scriptc/anthropic-types.ts"],
 	openai: ["./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"],
 	"openai/resources/chat/completions.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-chat-types.ts"],
 	"openai/resources/responses/responses.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-responses-types.ts"],
