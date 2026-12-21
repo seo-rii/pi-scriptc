@@ -13,8 +13,9 @@
 // Needs a staged tree (node scripts/stage.mjs) for the overlays and the examples.
 
 import assert from "node:assert/strict";
+import { isAscii } from "node:buffer";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -489,6 +490,31 @@ test("extensions loaded through the sidecar importer behave like in-process exte
 		await fac.shutdownExtensionSidecar();
 		assert.equal(fac.isExtensionSidecarRunning(), false);
 		assert.ok(Date.now() - started < 2000, "host shut down promptly");
+	}
+});
+
+test("the ASCII host bundle still transforms fresh TypeScript and renders Unicode math", async () => {
+	assert.ok(isAscii(readFileSync(hostScript)), "non-ASCII output can double V8's source storage");
+	// A new path forces a jiti cache miss even when the examples have already been transformed.
+	const path = join(work, "unicode.ts");
+	writeFileSync(path, String.raw`
+		import { Markdown, renderLatex } from "@earendil-works/pi-tui";
+		export default function (pi: any) {
+			const description = JSON.stringify([
+				renderLatex("\\sin\\sqrt{x}"),
+				renderLatex("x^{a∗}", { display: true }),
+				new Markdown("$x≤**y**", 0, 0, { bold: (s: string) => s }).render(20)[0].trim(),
+			]);
+			pi.registerCommand("unicode", { description, handler: async () => {} });
+		}
+	`);
+	try {
+		const loaded = await fac.loadExtensions([path], work, fac.createEventBus());
+		assert.deepEqual(loaded.errors, []);
+		const description = loaded.extensions[0].commands.get("unicode").description;
+		assert.deepEqual(JSON.parse(description), ["sin √x", " a∗\nx", "$x≤**y**"]);
+	} finally {
+		await fac.shutdownExtensionSidecar();
 	}
 });
 

@@ -1,0 +1,45 @@
+diff -u a/packages/tui/src/latex.ts b/packages/tui/src/latex.ts
+--- a/packages/tui/src/latex.ts
++++ b/packages/tui/src/latex.ts
+@@ -649,7 +649,7 @@
+ const NAMED_OPERATOR_START = "\u{f0004}";
+ const NAMED_OPERATOR_END = "\u{f0005}";
+ const NAMED_OPERATOR_LEFT_SPACING_PATTERN = /(?<=[\p{L}\p{N})\]}\u{f0001}])\u{f0004}/gu;
+-const NAMED_OPERATOR_RIGHT_SPACING_PATTERN = /\u{f0005}(?=[\p{L}\p{N}√\u{f0000}])/gu;
++const NAMED_OPERATOR_RIGHT_SPACING_PATTERN = /\u{f0005}(?=[\p{L}\p{N}\u221a\u{f0000}])/gu;
+ 
+ function normalizeOutput(value: string): string {
+ 	return value
+@@ -977,7 +977,7 @@
+ 			(value) =>
+ 				value !== undefined &&
+ 				(value.includes("/") ||
+-					(!value.includes(LAYOUT_MARKER_START) && Array.from(value).length > 1 && !/[A-Z*∗]/.test(value))),
++					(!value.includes(LAYOUT_MARKER_START) && Array.from(value).length > 1 && !/[A-Z*\u2217]/.test(value))),
+ 		);
+ 		const needsLayout =
+ 			this.display &&
+diff -u a/packages/tui/src/components/markdown.ts b/packages/tui/src/components/markdown.ts
+--- a/packages/tui/src/components/markdown.ts
++++ b/packages/tui/src/components/markdown.ts
+@@ -57,7 +57,7 @@
+ }
+ 
+ function looksLikePendingDollarMath(source: string): boolean {
+-	return /\\[A-Za-z]+|[_^=+*/<>()[\]|±≤≥≠≈∈→⇒∞∫∑√-]/.test(source);
++	return /\\[A-Za-z]+|[_^=+*/<>()[\]|\u00b1\u2264\u2265\u2260\u2248\u2208\u2192\u21d2\u221e\u222b\u2211\u221a-]/.test(source);
+ }
+ 
+ function tokenizeInlineLatex(source: string): LatexToken | undefined {
+diff -u a/packages/coding-agent/src/modes/interactive/components/easter-egg-3d.ts b/packages/coding-agent/src/modes/interactive/components/easter-egg-3d.ts
+--- a/packages/coding-agent/src/modes/interactive/components/easter-egg-3d.ts
++++ b/packages/coding-agent/src/modes/interactive/components/easter-egg-3d.ts
+@@ -433,7 +433,7 @@
+ /** Braille dots a glyph turns into, a rough measure of how much ink it has. */
+ function glyphInk(text: string, seed: number): number {
+ 	if (text.trim() === "") return 0;
+-	if (/^[.,:;'`\-_·]$/.test(text)) return 2;
++	if (/^[.,:;'`\-_\u00b7]$/.test(text)) return 2;
+ 	if (/^[\u2500-\u257f]$/.test(text)) return 3;
+ 	return 4 + Math.floor(seed * 3);
+ }

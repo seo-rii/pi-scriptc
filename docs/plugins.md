@@ -167,16 +167,18 @@ out of the binary.
 ### Bundle
 
 `scripts/build-ext-host.mjs` bundles the host the way Pi's own Node bundle does (`PI_BUNDLED_NODE=true`), so the
-original loader takes its embedded-modules path: extensions import `@earendil-works/*`, `@mariozechner/*` and
-`typebox` from `virtual-modules.ts` inside the bundle, and jiti comes from `jiti/static`.
+original loader takes its embedded-modules path. Extensions import `@earendil-works/*`, `@mariozechner/*` and
+`typebox` from `virtual-modules.ts` inside the bundle, including the full Pi TUI API.
 
 The staged tree has the sidecar overlays in place of `jiti-loader.ts` / `jiti-static-loader.ts`, but the host must load
 extensions with the real jiti. The `realJitiLoaders` esbuild plugin therefore resolves the loader's two relative
-imports to `upstream/pi/packages/coding-agent/src/core/extensions/jiti-*.ts`.
+imports to `upstream/pi/packages/coding-agent/src/core/extensions/jiti-*.ts`. At build time, esbuild routes
+`jiti/static` to the same package's CommonJS entry. This keeps Babel in the bundle but delays its initialization
+until jiti needs to transform code. A hit in jiti's filesystem cache can skip that work.
 
-Unlike Pi's bundle, jiti (and its Babel transform) is bundled in, so the output file is self-contained (about 12 MiB).
-Nothing has to sit next to it, and it can be copied anywhere. A few modules stay outside the bundle, and their callers
-treat them as absent:
+The self-contained host is about 8.8 MiB. The build preserves identifier names, minifies syntax and whitespace,
+and escapes non-ASCII characters in a few internal regular expressions. This lets V8 store the bundle as a
+one-byte string. Extension source files are unaffected. The following modules stay outside the bundle.
 
 - Node built-ins.
 - The optional accelerators that Pi also leaves external: `@silvia-odwyer/photon-node`, `bufferutil`,

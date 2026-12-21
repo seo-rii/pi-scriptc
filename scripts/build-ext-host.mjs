@@ -5,9 +5,8 @@
 //
 // Like Pi's own Node bundle (upstream/pi/scripts/build-coding-agent-bundle.mjs) it defines PI_BUNDLED_NODE, so the
 // original loader takes its "embedded modules" path: extensions resolve @earendil-works/* and typebox to the
-// copies inside the bundle (virtual-modules.ts) and jiti is loaded from its static entry. Unlike Pi's bundle, jiti
-// (with its Babel transform) is bundled in rather than left external, so nothing has to sit next to the output
-// file and no node_modules lookup happens at run time. Only Node built-ins stay external.
+// copies inside the bundle (virtual-modules.ts). Both jiti and its lazy Babel transform are bundled in, so
+// nothing has to sit next to the output file and no node_modules lookup happens to load jiti at run time.
 //
 // The staged tree replaces core/extensions/jiti-loader.ts and jiti-static-loader.ts with pi-scriptc's sidecar importer
 // (overlays/pi/.../src/pi-scriptc/ext-sidecar.ts) for the native build. The host is the sidecar, so it must load
@@ -91,6 +90,12 @@ async function main() {
 		platform: "node",
 		format: "esm",
 		target: "node22",
+		// Keep identifier names visible to extensions while shrinking the source V8 has to parse.
+		minifyWhitespace: true,
+		minifySyntax: true,
+		// jiti's CJS entry uses a literal require() for Babel, so esbuild can bundle the transform
+		// without initializing it when jiti's filesystem cache already contains the extension.
+		alias: { "jiti/static": requireFromPi.resolve("jiti") },
 		tsconfig: join(root, "tsconfig.json"),
 		define: { PI_BUNDLED_NODE: "true" },
 		// CommonJS dependencies (jiti's Babel, undici, ...) call require() for built-ins.
