@@ -1,0 +1,26 @@
+diff -u a/packages/coding-agent/src/core/session-manager.ts b/packages/coding-agent/src/core/session-manager.ts
+--- a/packages/coding-agent/src/core/session-manager.ts
++++ b/packages/coding-agent/src/core/session-manager.ts
+@@ -1304,11 +1304,21 @@
+ 		details?: T,
+ 		fromHook?: boolean,
+ 		usage?: Usage,
++	): string;
++	// pi-scriptc: keep the typed overload, but give the native class a concrete method.
++	// scriptc 0.5.2 cannot find generic implementations through a dynamic receiver.
++	appendCompaction(
++		summary: string,
++		firstKeptEntryId: string | null,
++		tokensBefore: number,
++		details?: unknown,
++		fromHook?: boolean,
++		usage?: Usage,
+ 	): string {
+ 		const timestamp = new Date().toISOString();
+ 		const systemMessage = getCurrentSystemMessage(this.buildSessionProjection().messages);
+ 		const id = generateId(this.byId);
+-		const entry: CompactionEntry<T> = {
++		const entry: CompactionEntry = {
+ 			type: "compaction",
+ 			id,
+ 			parentId: this.leafId,
