@@ -41,8 +41,11 @@ Pi의 최소 Node(22.19)와 scriptc 개발 도구가 요구하는 Node(24)를 �
    stage가 실패해서, 의존성이 바뀌었을 때 모르고 지나가지 않는다.
 2. `patches/pi/*.patch`를 이름 순서대로 `git apply`로 적용한다. 적용되지 않거나 건너뛴 hunk가 있으면 stage 전체가 실패한다.
 3. `overlays/pi/**`를 덮어쓴다(원본 파일을 통째로 바꾸는 것과 새 파일을 추가하는 것을 manifest에서 구분한다).
-4. `tsconfig.json`(native profile: adapter 경로 포함)과 `tsconfig.upstream-sdk.json`(adapter 없음: 원래 의존성)을 만든다.
-5. `.stage/stage-manifest.json`(upstream sha, patch·overlay 해시, 의존성 선언 수정, 모델 데이터 manifest 해시)과 `src/generated/build-info.ts`를 쓴다.
+4. [모델 검사기 생성 스크립트](../scripts/gen-model-check.mjs)가 새로 준비한 소스에서 `ModelsConfigSchema`를 가져와
+   TypeBox의 `Code`로 독립 실행 가능한 검사 함수를 만든다. 스키마에 쓰인 정규식도 함께 저장한다.
+5. 어댑터 경로를 포함한 `tsconfig.json`과 원래 의존성을 사용하는 `tsconfig.upstream-sdk.json`을 만든다.
+6. `.stage/stage-manifest.json`에 upstream 커밋, 패치·오버레이·모델 검사기 해시, 의존성 선언 수정,
+   모델 데이터 manifest 해시를 기록하고 `src/generated/build-info.ts`를 쓴다.
 
 ## native profile의 경계
 
@@ -81,7 +84,65 @@ native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). islan
 | `.stage/profile-substitutions.json` | `real` | `pi-ext-host.mjs` 빌드 (sidecar는 실제 jiti와 전체 카탈로그를 씀) |
 
 그래서 native와 비교 대상 Node 번들은 **같은 profile**을 컴파일한다. 비교에서 나온 차이는 profile 차이가 아니라 컴파일러·런타임 차이다.
-profile 덕분에 Node 번들은 13 MB에서 4.2 MB로, native 빌드가 보는 모듈은 1666개에서 약 1280개로 줄었다.
+
+### 헤드리스 워커 초기화
+
+워커의 테마와 도구 렌더러는 `tui/src/pi-scriptc/headless.ts`에서 필요한 Pi 구현을 가져온다.
+색상과 텍스트 너비를 계산하는 데 쓰이지 않는 대화형 화면, 편집기, Markdown 파서는 이 경로에서 로드하지 않는다.
+확장이 직접 가져오는 `@earendil-works/pi-tui`의 공개 API는 그대로다. 단어와 문자 경계를 구하는
+`Intl.Segmenter`도 처음 쓰는 시점에 만들어 공유한다.
+
+설정 관리자는 첫 세션이 시작 디렉터리와 프로젝트 신뢰 상태를 그대로 사용하는 경우에만 재사용한다.
+HTTP 대기 시간 설정을 읽을 때는 파서만 불러온다. 패키지 버전 비교가 필요할 때만 `semver`가 정규식을 만든다.
+`src/worker/load-semver.cjs`에서 불러오는 6개 함수는 `--npm-static semver`로 컴파일한다.
+
+`models.json`을 읽을 때 미리 생성한 `Check`를 호출하고, 실패한 경우에만 원래 스키마와 `Errors`로 진단을 만든다.
+[검사기 생성 스크립트](../scripts/gen-model-check.mjs)는 공급자·모델·재정의에서 이름과 제약이 모두 같은
+필드를 찾아 컴파일용 복사본에만 TypeBox 참조를 넣는다. 이렇게 하면 같은 검사 코드가 여러 번 생성되지 않는다.
+JSON을 읽어서 새로 만든 객체는 바로 재귀적으로 동결한다.
+목록을 합칠 때는 채팅 모델별 첫 위치를 `Map`에 기록해 같은 ID를 원래 위치에서 교체한다.
+모델과 공급자 설정에 API와 기본 URL이 모두 있으면 기존 모델을 순회해 기본값을 찾는 단계도 생략한다.
+
+일반 워커는 시작할 때 모델 파일을 한 번만 읽는다. 확장이 있으면 기존처럼 초기 목록으로
+등록 충돌을 판단하고, 등록이 모두 끝난 뒤 한 번 더 읽어 확장이 수정한 파일과 사용 가능한 모델을 반영한다.
+초기 확인 시간이 초과되거나 확장 로딩에 실패한 경우에도 마지막 오프라인 갱신을 수행한다.
+호출자가 제공한 모델 런타임과 시작 후의 등록은 기존 갱신 방식을 유지한다.
+
+`openai-lite`의 SSE 디코더는 한 줄과 빈 줄이 한 청크에 오면 바로 처리한다. 여러 줄이 한꺼번에 오면
+줄바꿈을 한 번 정규화한 뒤 분리한다. 청크 끝의 미완성 줄과 CR 상태는 다음 청크까지 보존한다.
+
+### 긴 대화에서 반복되는 작업
+
+요청마다 현재 세션의 분기를 읽어 모델에 보낼 대화를 구성한다. 분기 경로는 한 번만 만들고,
+시스템 메시지를 합치는 동안 도구 추가·삭제도 순서대로 반영한다. OpenAI 호환 요청을 직렬화할 때는
+그 요청에서 이미 합친 이력과 도구 변경 위치를 재사용한다. 대화 도중 시스템 메시지를 받을 수 있는 모델은
+변경 시점을 유지한다. 유효한 문자열은 그대로 보내고, 짝이 없는 UTF-16 서로게이트가 있을 때만 정규식으로 제거한다.
+
+- CLI에서 `--no-extensions`를 지정하고 별도로 요청한 정적·동적 확장도 없으면 읽기 전용 이력을 사용한다.
+  매 요청마다 실제 로드된 확장을 확인한다. 확장 핸들러와 일반 SDK 호출에는 기존처럼 복사본을 넘긴다.
+- `prepareRequest`와 `finishTurn`은 등록할 때 에이전트 루프가 기대하는 함수 타입으로 맞춘다.
+  scriptc 0.5.2가 비동기 구현의 반환 타입을 맞추기 위해 매 호출마다 대화 전체를 동적 값으로 변환하던 비용을 줄인다.
+- 같은 모델의 정상 응답에 사용량이 있고, 편집과 압축 이력이 없으며, 압축 임계값과 컨텍스트 한도 이내라면
+  압축 검사에서 이력을 다시 구성할 필요가 없다. 오류·길이 제한·사용량 누락·편집·기존 압축에는 전체 검사를 유지한다.
+
+[이력 회귀 테스트](../test/rpc-history.test.mjs)는 도구 재정의, 확장의 메시지 수정, 사용량과 압축 경계,
+유니코드 보존을 확인한다. [긴 세션 측정 방법](benchmark.md#최적화-전후와-pgo-비교)으로 실제 워커의 시간과 RSS도 비교할 수 있다.
+
+### 프로파일 기반 최적화
+
+`node scripts/build-worker.mjs --pgo`는 Linux에서 호스트용 워커를 빌드할 때 쓴다.
+[scriptc의 프로파일 수집 기능](https://github.com/vercel-labs/scriptc/blob/v0.5.2/docs/content/docs/cli.mdx#profile-guided-optimization)으로
+수집한 호출과 분기 횟수를 컴파일러가 함수 인라인과 코드 배치에 사용한다. 자주 함께 실행되는 코드가 가까이 있으면
+워커를 시작하거나 도구를 호출할 때 메모리로 읽어야 할 실행 파일 페이지 수가 줄어든다.
+
+1. 출력 디렉터리 아래에 임시 디렉터리를 만들고 `--profile-generate`로 계측용 실행 파일을 빌드한다.
+2. [학습 시나리오](../scripts/train-worker.mjs)는 로컬 서버와 전용 홈·설정 디렉터리를 사용한다.
+   print 모드에서 한글 파일을 저장하고, RPC 모드에서 같은 세션을 이어 파일을 읽고 수정한다.
+   벤치마크 입력과 분리했으며 확장 자동 로드와 프로젝트의 컨텍스트 파일 읽기를 끈다.
+3. 응답과 파일을 검증한 뒤 두 프로세스의 프로파일을 합쳐 `--profile-use`로 최종 실행 파일을 만든다.
+   기본 링크 드라이버는 [clang과 LLD](../scripts/link-lld.sh)다. `SCRIPTC_LINKER`로 드라이버를 별도 지정하면
+   해당 설정을 우선하며, 링커에 따라 메모리 측정값이 달라질 수 있다.
+4. 빌드를 마치거나 오류로 중단하면 임시 디렉터리를 정리한다. 배포할 때 프로파일이나 학습용 서버는 필요 없다.
 
 각 patch가 무엇을 왜 바꾸는지는 patch 파일 이름과 본문, 그리고 [scriptc-findings.md](scriptc-findings.md)에 있다.
 

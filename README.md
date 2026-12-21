@@ -57,13 +57,25 @@ npm run -s typecheck
 node scripts/build-worker.mjs
 ```
 
-결과: `out/node/pi-worker.mjs`(Node 번들), `out/native/pi-native`(native), `out/native/pi-ext-host.mjs`(동적 확장 host).
-native 빌드는 10–15분, 메모리 약 4 GB를 쓴다. `--node-only`, `--native-only`로 나눠 빌드할 수 있다.
+결과물은 `out/node/pi-worker.mjs`(Node 번들), `out/native/pi-native`(native), `out/native/pi-ext-host.mjs`(동적 확장 호스트)다.
+`--node-only`로 Node 번들과 확장 호스트를, `--native-only`로 네이티브 워커를 따로 빌드할 수 있다.
+기본 빌드는 바이너리의 심볼을 제거하고 중간 LLVM 파일을 남기지 않는다. 디버깅할 때는 `--debug-artifacts`를 추가한다.
+
+Linux에서 같은 머신용으로 빌드할 때는 `--pgo`로 자주 쓰는 코드를 모아 배치할 수 있다. clang과 `ld.lld`가 필요하다.
+
+```bash
+node scripts/build-worker.mjs --pgo
+```
+
+이 옵션은 두 번 컴파일한다. 첫 실행 파일로 로컬 모의 서버에서 파일을 쓰고, RPC로 세션을 이어서 읽고 수정한다.
+두 번째 컴파일에 이 실행 기록을 반영한다. 빌드 과정에서 외부 모델을 호출하지 않는다.
+자세한 내용은 [프로파일 기반 최적화](docs/architecture.md#프로파일-기반-최적화)에 정리했다.
 
 ## 확장을 넣은 네이티브 워커 만들기
 
 [빌드](#빌드)의 의존성 설치까지 마쳤으면 다음 한 명령으로 원하는 확장을 포함할 수 있다.
 `extensions/static.json`을 편집할 필요가 없다. 처음 실행할 때 Pi 소스가 준비되어 있지 않으면 자동으로 준비한다.
+기존 체크아웃에서 Pi 패치나 오버레이가 바뀌었다면 먼저 `node scripts/stage.mjs`를 다시 실행한다.
 
 ```bash
 npm run bundle -- word-count protected-paths
@@ -108,11 +120,12 @@ node --test test/bundle-inputs.test.mjs test/bundle.test.mjs
 ```
 
 ```bash
-node --test test/ext-host.test.mjs
+node --test --test-concurrency=1 test/headless-startup.test.mjs test/model-config.test.mjs \
+  test/rpc-history.test.mjs test/openai-lite.test.mjs test/semver.test.mjs test/ext-host.test.mjs
 ```
 
 ```bash
-node --test test/conformance.test.mjs
+node --test test/conformance.test.mjs test/native-compaction.test.mjs
 ```
 
 ```bash
@@ -124,20 +137,51 @@ conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Nod
 
 ## 벤치마크
 
-두 벤치마크 모두 로컬 모의 서버를 사용한다. 외부 모델 호출이나 API 키는 필요 없다.
+벤치마크는 로컬 모의 서버를 사용한다. 외부 모델 호출이나 API 키는 필요 없다.
 Linux에서는 워커와 자식 프로세스의 메모리 사용량도 측정한다.
+아래 수치는 `bundle` 명령과 자동 압축 저장 수정을 추가하기 전에 측정했다.
+
+### 플러그인 실행 방식 비교
+
+같은 `word-count` 확장의 `word_count` 도구를 호출했다. 각 방식마다 캐시를 예열한 뒤 새 프로세스를 60회 실행해
+최종 답변을 받아 종료할 때까지 걸린 시간과 최대 RSS를 쟀다. RPC는 별도로 60개 세션에서 후속 요청 300개를 쟀다.
+표의 값은 모두 중앙값이다.
+
+| 실행 방식 | 새 프로세스 (ms) | 최대 RSS (MiB) | RPC 후속 요청 (ms) |
+| --- | ---: | ---: | ---: |
+| 일반 Pi · Node 내부에서 로드 | 1042.67 | 115.95 | 24.85 |
+| 동적 · 네이티브 워커와 별도 Node 호스트 | 1072.40 | 156.70 | 19.87 |
+| 사전 컴파일 · 네이티브 워커 단독 | 97.57 | 36.44 | 15.14 |
+
+같은 PGO 워커에서 사전 컴파일은 동적 로딩보다 새 프로세스에서 **10.99배** 빨랐다.
+이미 실행 중인 RPC의 후속 요청은 **4.73 ms** 차이였다. 동적 방식은 Node 호스트의 메모리까지 합산했다.
+
+```bash
+npm run bench:plugins -- --runs 60 --warmup 2
+npm run bench:plugins -- --runs 2 --warmup 1 --scenario tool --scenario rpc
+```
+
+원본 CLI는 고정한 Pi 소스에서 임시로 빌드한다. 측정에는 Node 22.19 이상, `pi-native`와 `pi-ext-host.mjs`가 필요하다.
+[전체 결과](docs/benchmark.md#플러그인-실행-방식-비교)에서 빈 캐시, 플러그인 두 개, p95와 원시 표본도 확인할 수 있다.
 
 ### Node 없이 실행
 
-Linux에서 이미 빌드한 `pi-native`와 `pi-package/`, 빌드 시 생성된 `icudt*.dat`만 사용한다.
+Linux에서 이미 빌드한 `pi-native`와 `pi-package/`를 사용한다. 빌드 시 `icudt*.dat`가 생성되었다면 함께 둔다.
 측정 도구는 Bash, Bubblewrap(`bwrap`), Python 3.11 이상을 사용한다. Node는 빌드 단계에서 필요하다.
 
 ```bash
 scripts/benchmark-no-node.sh --runs 40 --warmup 2
+scripts/benchmark-no-node.sh --catalog-size 500 --scenario print --runs 40 --warmup 2
+scripts/benchmark-no-node.sh --rpc-turns 500 --runs 6 --warmup 1
 ```
 
-동적 확장을 제외한 다섯 작업을 실행한다. 2026-12-21 Linux x64에서 작업별로 40회 측정한
-최대 RSS의 중앙값은 **72.91~76.79 MiB**였다. [측정 방법과 결과](docs/benchmark.md)에 실행 시간과 p95도 기록했다.
+첫 명령은 동적 확장을 제외한 다섯 작업을 실행한다. 다음 두 명령은 모델 500개를 등록한 뒤 한 번 요청하고
+종료하는 경우와 한 세션에 500번 연속 요청하는 경우를 각각 측정한다.
+
+2026-12-21 Linux x64에서 기존·일반·PGO 빌드를 교차 측정했다. 단일 요청의 시간 중앙값은
+**149.83 → 85.54 → 83.28 ms**, 최대 RSS 중앙값은 **71.72 → 58.13 → 33.18 MiB**였다.
+500턴 세션의 후속 요청 중앙값은 **50.32 → 19.28 → 17.77 ms**였다.
+[측정 방법과 원시 표본](docs/benchmark.md)에 실행 순서, p95, CPU 시간과 메모리도 기록했다.
 
 ### Node 번들과 비교
 
@@ -153,24 +197,34 @@ npm run bench -- --runs 3 --warmup 1 --scenario print --scenario rpc-warm
 Node 없이 실행한 결과는 `out/benchmark-no-node/report.json`에 남는다.
 새 프로세스의 실행 시간과 이미 실행 중인 RPC 워커의 후속 요청 시간은 따로 읽는다.
 
-Linux x64에서 40쌍씩 측정했을 때 단일 요청의 중앙값은 Node 862 ms, native 180 ms였다.
-실행별 최대 RSS 중앙값은 각각 101.75 MiB, 73.97 MiB였다. 동적 확장을 사용하면 별도 Node 프로세스까지
-포함해 각각 283.15 MiB, 240.66 MiB였다. [전체 대조 결과와 원시 표본](docs/benchmark.md#node-번들과-네이티브-워커-대조-결과)을 참고한다.
+같은 소스의 Node 번들과 PGO 워커를 Linux x64에서 40쌍씩 측정했다. 단일 요청의 시간 중앙값은
+각각 645.14 ms와 109.34 ms, 최대 RSS 중앙값은 85.00 MiB와 34.39 MiB였다. 동적 확장에서는
+별도 Node 프로세스까지 포함해 각각 223.23 MiB와 168.50 MiB였다.
+[전체 대조 결과와 원시 표본](docs/benchmark.md#node-번들과-네이티브-워커-대조-결과)을 참고한다.
 
 ## 현재 상태
 
-2026-12-12, Linux x64에서 측정. 수치는 `out/conformance/report.json`과 `out/probes/report.json`에서 다시 만들 수 있다.
+Linux x64 검증 결과는 `out/conformance/report.json`과 `out/probes/report.json`에서 확인할 수 있다.
 
-- conformance: 11개 시나리오(E0 4, E1 3, E3 4)가 Node 번들과 native 실행 파일 **모두에서 통과**했다. 두 런타임의
-  event stream, provider 요청, 작업 디렉터리 파일, 세션 파일도 정규화한 뒤 같았다(subtest 43/43). 키 순서(D2)와 시각,
-  ID, 서버 포트는 정규화 대상이다.
-- probe: 15/15가 기대값과 맞는다. 차이를 고정한 probe(`expect: diverges`)도 포함한다. [docs/probes.md](docs/probes.md)
-- 확장 host 5/5, 어댑터 차이 테스트(ignore-lite 11, diff-lite 6, cross-spawn-lite 6, proper-lockfile-lite 8,
-  hosted-git-info-lite 9, yaml/minimatch 4) 모두 통과.
-- native 실행 파일은 98.5 MiB다(디버그 정보 포함 release 빌드). 빌드에 약 9분 걸린다.
+- 11개 시나리오(E0 4, E1 3, E3 4)를 Node와 네이티브에서 각각 검증했다. 10개는 이벤트·모델 요청·작업 파일·세션을
+  정규화해 비교했고 결과가 일치했다. `rpc-abort`는 취소 시점이 달라 각 런타임의 중단 동작만 확인했다.
+  전체 43개 검사를 통과했다.
+- [컴파일러 검사](docs/probes.md) 15개가 기대값과 맞았다. 알려진 출력 차이와 빌드 실패도 포함한다.
+- `node --test --test-concurrency=1 test/*.test.mjs`로 워커와 어댑터 등 149개 검사,
+  `python3 -B test/benchmark_no_node_test.py -v`로 벤치마크 검사 10개를 통과했다.
+- [자동 압축 저장 오류](docs/benchmark.md#한-세션에서-rpc-500턴)를 수정한 뒤 Node와 일반 네이티브 워커가
+  압축·재시도 시나리오 11개를 각각 통과했다. [회귀 테스트](test/native-compaction.test.mjs)는 컨텍스트 초과 후
+  한 번만 재시도하고 다음 요청에도 요약을 유지하는지 확인한다.
+- 벤치마크에 사용한 실행 파일은 일반 빌드 68.48 MiB, PGO 빌드 58.85 MiB다. 이 머신에서 각각 약 16분과 30분 걸렸다.
+  일반 빌드의 출력에는 디버깅용 심볼과 LLVM 중간 파일이 포함되지 않는다.
 - 정확성: scriptc가 오류 없이 다르게 만드는 곳(layout 복사, SC6001)을 전수 조사했고, 결과가 달라지는 세 곳 중 둘을
   patch로 고쳤다. 나머지 하나는 문서화했다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 1.6
-- **Windows: native worker는 Linux에서 cross-build해서 만든다.** 공식 windows-x64 runtime pack에는 Intl(ICU)이 없어
+
+### 이전 Windows 검증 기록
+
+아래는 최적화 전에 얻은 결과다. 이번 빌드의 성능 및 호환성 검증은 Linux x64에서 진행했다.
+
+- **Windows용 네이티브 워커는 Linux에서 교차 컴파일한다.** 기존 공식 windows-x64 runtime pack에는 Intl(ICU)이 없어
   (SC3002) Pi가 빌드되지 않는다. [scriptc-intl-windows](https://github.com/seo-rii/scriptc-intl-windows)(비공개) overlay로
   pack에 ICU 78.3을 더하고 `SCRIPTC_TARGET=x86_64-windows-gnu`로 빌드하면 `pi-native.exe`(약 79 MiB)가 나온다.
   실행하는 데 필요했던 Pi 수정은 둘이다(patch 0027 실행 파일 위치, 0028 SIGHUP). **Wine에서 conformance를 돌리면
