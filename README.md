@@ -142,4 +142,6 @@ native 129 ms로 새로 실행할 때 차이가 컸다. 이미 실행 중인 RPC
 
 ## 라이선스
 
-Pi 소스와 그에 대한 patch·overlay(`upstream/pi`, `patches/pi`, `overlays/pi`)는 Pi의 MIT 라이선스(`upstream/pi/LICENSE`)를 따른다.
+Pi 소스와 그에 대한 patch·overlay(`upstream/pi`, `patches/pi`, `overlays/pi`)는
+[Pi의 MIT 라이선스](third-party/pi.LICENSE)를 따른다. 서브모듈을 받지 않은 경우에도 고지를 확인할 수 있도록
+`upstream/pi/LICENSE`를 그대로 포함했다. 다른 패키지에서 가져온 어댑터의 저작권과 라이선스 고지는 해당 소스에 있다.
