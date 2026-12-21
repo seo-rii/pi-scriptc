@@ -1,10 +1,9 @@
 // pi-scriptc adapter for "@silvia-odwyer/photon-node" (tsconfig paths map it here). The real package is
 // CommonJS + WASM loaded through fs.readFileSync, and values typed from it are Node-island values for scriptc.
-// Image processing is outside this build profile: utils/photon.ts (overlay) never loads a module, so nothing here
-// runs. This file only restates the members Pi's image code touches, with the package's signatures, so that code
-// type-checks and compiles without the package. Every operation throws if it is ever reached.
+// The worker starts a separate Node process when an image needs Photon. These declarations keep
+// the upstream code type-safe without importing the actual WASM module into the native binary.
 
-const UNAVAILABLE = "Image processing (Photon) is not included in the pi-scriptc native build profile";
+const UNAVAILABLE = "Photon must be called through the packaged image helper";
 
 export const SamplingFilter = {
 	Nearest: 1,

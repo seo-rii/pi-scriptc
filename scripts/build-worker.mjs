@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { esbuild, keepPiAiSideEffects } from "./build-ext-host.mjs";
+import { buildImageHost } from "./build-image-host.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -49,7 +50,7 @@ fs.mkdirSync(join(out, "native"), { recursive: true });
 // pi-package/ beside each artifact: Pi's package files in the layout of its npm package, without the JavaScript.
 // src/worker/package-dir.ts points PI_PACKAGE_DIR here, so both runtimes report the same name and version and name
 // the same docs in the system prompt, wherever the artifact is copied.
-function writePiPackage(dir) {
+async function writePiPackage(dir) {
 	const target = join(dir, "pi-package");
 	const upstreamPackage = join(root, "upstream", "pi", "packages", "coding-agent");
 	const stagedSrc = join(root, ".stage", "pi", "packages", "coding-agent", "src");
@@ -67,9 +68,16 @@ function writePiPackage(dir) {
 		recursive: true,
 		filter: (p) => !p.endsWith(".ts"),
 	});
+	await buildImageHost(target);
 }
-if (bundleIndex < 0 || !nativeOnly) writePiPackage(join(out, "node"));
-if (bundleIndex < 0 || !nodeOnly) writePiPackage(join(out, "native"));
+// The worker and the Node comparison use an identical, relocatable package.
+// A private extension bundle only ships one of the two.
+await writePiPackage(join(out, nativeOnly ? "native" : "node"));
+if (bundleIndex < 0) {
+	const other = join(out, nativeOnly ? "node" : "native", "pi-package");
+	fs.rmSync(other, { recursive: true, force: true });
+	fs.cpSync(join(out, nativeOnly ? "native" : "node", "pi-package"), other, { recursive: true });
+}
 
 if (!nativeOnly) {
 	await esbuild.build({

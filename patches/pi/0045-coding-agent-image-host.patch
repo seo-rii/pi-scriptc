@@ -1,0 +1,45 @@
+diff -u a/packages/coding-agent/src/utils/image-convert.ts b/packages/coding-agent/src/utils/image-convert.ts
+--- a/packages/coding-agent/src/utils/image-convert.ts
++++ b/packages/coding-agent/src/utils/image-convert.ts
+@@ -1,6 +1,6 @@
+ import { getCapabilities, type ImageTranscoder, setImageTranscoder } from "pi-src/tui/src/pi-scriptc/headless.ts";
+ import { applyExifOrientation } from "./exif-orientation.ts";
+-import { loadPhoton } from "./photon.ts";
++import { convertWithHost, loadPhoton } from "./photon.ts";
+ 
+ type Photon = NonNullable<Awaited<ReturnType<typeof loadPhoton>>>;
+ 
+@@ -23,8 +23,7 @@
+ export async function convertImageBytesToPng(bytes: Uint8Array): Promise<Uint8Array | null> {
+ 	const photon = await loadPhoton();
+ 	if (!photon) {
+-		// Photon not available, can't convert
+-		return null;
++		return convertWithHost(bytes);
+ 	}
+ 	return encodePng(photon, bytes);
+ }
+diff -u a/packages/coding-agent/src/utils/image-resize-core.ts b/packages/coding-agent/src/utils/image-resize-core.ts
+--- a/packages/coding-agent/src/utils/image-resize-core.ts
++++ b/packages/coding-agent/src/utils/image-resize-core.ts
+@@ -31,7 +31,7 @@
+ // 4.5MB of base64 payload. Provides headroom below Anthropic's 5MB limit.
+ const DEFAULT_MAX_BYTES = 4.5 * 1024 * 1024;
+ 
+-const DEFAULT_OPTIONS: Required<ImageResizeOptions> = {
++export const DEFAULT_OPTIONS: Required<ImageResizeOptions> = {
+ 	maxWidth: 2000,
+ 	maxHeight: 2000,
+ 	maxBytes: DEFAULT_MAX_BYTES,
+diff -u a/packages/coding-agent/src/utils/exif-orientation.ts b/packages/coding-agent/src/utils/exif-orientation.ts
+--- a/packages/coding-agent/src/utils/exif-orientation.ts
++++ b/packages/coding-agent/src/utils/exif-orientation.ts
+@@ -94,7 +94,7 @@
+ 	);
+ }
+ 
+-function getExifOrientation(bytes: Uint8Array): number {
++export function getExifOrientation(bytes: Uint8Array): number {
+ 	let tiffOffset = -1;
+ 
+ 	// JPEG: starts with FF D8
