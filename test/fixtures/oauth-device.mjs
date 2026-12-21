@@ -8,6 +8,19 @@ function record(event) {
 }
 
 async function fixture(url, init) {
+	if (String(url) === host + "/v1/chat/completions" && init?.method === "POST") {
+		const body = JSON.parse(init.body);
+		if (body.model !== "k3" || !body.stream || new Headers(init.headers).get("authorization") !== "Bearer fake-renewed") {
+			throw new Error("Expected the selected model and the refreshed OAuth token");
+		}
+		record("prompt");
+		const chunk = (delta, finish_reason) => "data: " + JSON.stringify({
+			id: "chat-fixture", object: "chat.completion.chunk", model: "k3", created: 1,
+			choices: [{ index: 0, delta, finish_reason }],
+		}) + "\n\n";
+		return new Response(chunk({ role: "assistant", content: "Signed in" }, null) + chunk({}, "stop") + "data: [DONE]\n\n",
+			{ headers: { "content-type": "text/event-stream" } });
+	}
 	const form = new URLSearchParams(init?.body);
 	if (init?.method === "POST" && form.has("client_id")) {
 		if (url === host + "/api/oauth/device_authorization") {

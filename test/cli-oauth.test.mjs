@@ -64,12 +64,29 @@ for (const runtime of ["node", "native"]) {
 		assert.ok(stored()[provider].expires > Date.now());
 		assert.deepEqual(events(), ["device", "poll", "refresh"]);
 
+		// Use the saved account for a non-interactive request. Only the device
+		// and model endpoints on the test domain are handled by our preload.
+		writeFileSync(join(env.PI_CODING_AGENT_DIR, "models.json"), JSON.stringify({
+			providers: { [provider]: { baseUrl: env.KIMI_CODE_OAUTH_HOST + "/v1" } },
+		}));
+		const manifest = join(cwd, "run.json");
+		const args = ["-p", "--no-session", "--no-extensions", "--no-context-files", "--run-manifest", manifest,
+			"--model", provider + "/k3", "hello"];
+		const reply = runtime === "native"
+			? run(0, binaries.native, args)
+			: run(0, process.execPath, [binaries.node, ...args]);
+		assert.equal(reply.trim(), "Signed in");
+		const runInfo = readFileSync(manifest, "utf8");
+		assert.equal(JSON.parse(runInfo).runtime, "node-cli");
+		assert.doesNotMatch(runInfo, /fake-/);
+		assert.deepEqual(events(), ["device", "poll", "refresh", "prompt"]);
+
 		authCommand(0, "logout", provider);
 		assert.ok(!stored()[provider]);
 		assert.equal(JSON.parse(authCommand(1, ...check, "--no-refresh")).status, "not_ready");
 		env.PI_TEST_DENY = "1";
 		assert.match(signIn(1), /denied/);
 		assert.ok(!stored()[provider]);
-		assert.deepEqual(events(), ["device", "poll", "refresh", "device", "poll"]);
+		assert.deepEqual(events(), ["device", "poll", "refresh", "prompt", "device", "poll"]);
 	});
 }

@@ -211,7 +211,7 @@ const substitutions = [
 		native: ".stage/pi/packages/ai/src/pi-scriptc/openrouter-native.ts",
 	},
 	{
-		// The built-in provider catalog. The profile has none: models come from models.json and extensions.
+		// The native worker includes OpenAI and Anthropic chat models alongside models.json and extensions.
 		specifier: "@earendil-works/pi-ai/providers/all",
 		real: ".stage/pi/packages/ai/src/providers/all.ts",
 		native: ".stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts",

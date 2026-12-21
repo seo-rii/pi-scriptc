@@ -11,6 +11,8 @@
 //   --run-manifest <file>               write this run's manifest (build profile, pins, argv) as JSON
 import * as fs from "node:fs";
 import * as os from "node:os";
+import { join } from "node:path";
+import { configureNativeCatalog, nativeCatalogProvider } from "pi-src/ai/src/pi-scriptc/providers-all-native.ts";
 import { applyAgentDirArg } from "pi-src/coding-agent/src/cli/agent-dir-arg.ts";
 import { type Args, normalizeSessionName, parseArgs } from "pi-src/coding-agent/src/cli/args.ts";
 import { processFileArguments } from "pi-src/coding-agent/src/cli/file-processor.ts";
@@ -26,6 +28,7 @@ import {
 	createAgentSessionServices,
 } from "pi-src/coding-agent/src/core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "pi-src/coding-agent/src/core/auth-guidance.ts";
+import { ReadOnlyAuthStorage } from "pi-src/coding-agent/src/core/auth-storage.ts";
 import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { resolveCliModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
@@ -68,6 +71,38 @@ function resolveWorkerMode(parsed: Args): WorkerMode {
 	if (parsed.mode === "json") return "json";
 	if (!parsed.print && process.stdin.isTTY && process.stdout.isTTY) return "interactive";
 	return "print";
+}
+
+// Check credential metadata only. Pi's full CLI owns OAuth resolution, refresh
+// and persistence. An explicitly selected API-key provider can stay native
+// even when there are other signed-in accounts in the same agent directory.
+async function configureHeadlessProviders(parsed: Args, agentDir: string): Promise<boolean> {
+	const authPath = join(agentDir, "auth.json");
+	const storedProviders: string[] = [];
+	const provider = nativeCatalogProvider(parsed.provider, parsed.model);
+	if (fs.existsSync(authPath)) {
+		try {
+			const credentials = await new ReadOnlyAuthStorage(authPath).list();
+			for (const credential of credentials) {
+				if (credential.type === "oauth") {
+					if (!parsed.apiKey && (!provider || provider === credential.providerId)) return true;
+				} else {
+					storedProviders.push(credential.providerId);
+				}
+			}
+		} catch {
+			fail("Cannot read provider credentials. Check the format and permissions of auth.json.");
+		}
+	}
+	if (
+		!parsed.apiKey && (!provider || provider === "anthropic") && !storedProviders.includes("anthropic") &&
+		!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN && !process.env.ANTHROPIC_OAUTH_TOKEN &&
+		process.env.ANTHROPIC_FEDERATION_RULE_ID && process.env.ANTHROPIC_ORGANIZATION_ID &&
+		process.env.ANTHROPIC_IDENTITY_TOKEN_FILE
+	) return true;
+	const needsCatalog = !provider && (Boolean(parsed.model) || fs.existsSync(join(agentDir, "models.json")));
+	configureNativeCatalog(provider, Boolean(parsed.apiKey), storedProviders, needsCatalog);
+	return false;
 }
 
 function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
@@ -235,7 +270,9 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		fail("--resume requires an interactive terminal. Use --session <path|id> or --continue for piped I/O.");
 	}
 	const mode = resolveWorkerMode(parsed);
-	const cliHost = mode === "interactive" || parsed.resume === true || parsed.listModels !== undefined;
+	const agentDir = getAgentDir();
+	const cliHost = mode === "interactive" || parsed.resume === true || parsed.listModels !== undefined ||
+		await configureHeadlessProviders(parsed, agentDir);
 	const cwd = process.cwd();
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	if (worker.runManifest) {
@@ -250,7 +287,6 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	if (cliHost) runCliHost(agentDirArg.args);
 	takeOverStdout();
 
-	const agentDir = getAgentDir();
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	const startupSettingsDiagnostics = collectSettingsDiagnostics(startupSettingsManager);
 	const envSessionDir = process.env[ENV_SESSION_DIR];
