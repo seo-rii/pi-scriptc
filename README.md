@@ -2,7 +2,7 @@
 
 [Pi](https://github.com/earendil-works/pi) 코딩 에이전트의 **원본 TypeScript**를 [scriptc](https://www.npmjs.com/package/scriptc) 0.5.2로
 네이티브 실행 파일로 컴파일하는 연구용 harness다. Pi 소스를 다시 쓰지 않고, 고정한 upstream 위에 작은 patch와 overlay만
-얹는다. 같은 소스에서 Node 번들도 만들어 두 실행 결과를 항상 비교한다.
+얹는다. 같은 소스로 Node 번들도 만들어 동작과 성능을 비교할 수 있다.
 
 > 상태: 진행 중. 아래 "현재 상태"를 본다.
 
@@ -38,7 +38,7 @@ Windows worker의 cross-build는 Intl overlay를 만든 zig 0.16.0으로 확인�
 `grep`/`find` 도구는 `rg`와 `fd`(`fdfind`)를 쓴다. conformance는 offline으로 돌리므로 미리 설치해야 한다.
 
 ```bash
-git clone --recurse-submodules <this repo> pi-scriptc
+git clone --recurse-submodules https://github.com/seo-rii/pi-scriptc.git
 ```
 
 ```bash
@@ -89,7 +89,24 @@ conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Nod
 
 ## 벤치마크
 
-위 빌드 절차로 두 워커를 함께 만든 뒤 실행한다. API 키나 외부 모델 호출은 필요 없다.
+두 벤치마크 모두 로컬 모의 서버를 사용한다. 외부 모델 호출이나 API 키는 필요 없다.
+Linux에서는 워커와 자식 프로세스의 메모리 사용량도 측정한다.
+
+### Node 없이 실행
+
+Linux에서 이미 빌드한 `pi-native`와 `pi-package/`, 빌드 시 생성된 `icudt*.dat`만 사용한다.
+측정 도구는 Bash, Bubblewrap(`bwrap`), Python 3.11 이상을 사용한다. Node는 빌드 단계에서 필요하다.
+
+```bash
+scripts/benchmark-no-node.sh --runs 40 --warmup 2
+```
+
+동적 확장을 제외한 다섯 작업을 실행한다. 2026-12-21 Linux x64에서 작업별로 40회 측정한
+최대 RSS의 중앙값은 **72.91~76.79 MiB**였다. [측정 방법과 결과](docs/benchmark.md)에 실행 시간과 p95도 기록했다.
+
+### Node 번들과 비교
+
+두 워커를 함께 빌드한 뒤 실행한다. 동적 확장 시나리오에는 두 워커 모두 별도 Node 프로세스를 사용한다.
 
 ```bash
 npm run bench
@@ -97,13 +114,13 @@ npm run bench -- --runs 3 --warmup 1 --scenario print --scenario rpc-warm
 ```
 
 기본값은 시나리오별로 예열 2쌍과 측정 20쌍이다. 매번 Node와 native의 실행 순서를 바꾸고, 동작 검증과
-결과 비교를 통과하면 중앙값·p95·배속을 출력한다. 원시 측정값은 `out/benchmark/report.json`에 남는다.
+결과 비교를 통과하면 중앙값·p95·배속을 출력한다. 원시 측정값은 `out/benchmark/report.json`에,
+Node 없이 실행한 결과는 `out/benchmark-no-node/report.json`에 남는다.
 새 프로세스의 실행 시간과 이미 실행 중인 RPC 워커의 후속 요청 시간은 따로 읽는다.
-[측정 방법과 결과](docs/benchmark.md)에서 비교 범위와 제약을 확인할 수 있다.
 
-2026-12-21 Linux x64에서 로컬 모의 서버로 40쌍씩 측정했다. 단일 `-p` 요청의 중앙값은 Node 647 ms,
-native 129 ms로 새로 실행할 때 차이가 컸다. 이미 실행 중인 RPC 워커에서는 후속 요청당 중앙값이
-15.39 ms에서 11.86 ms로 줄었다. 외부 모델의 응답 시간은 포함하지 않는다.
+Linux x64에서 40쌍씩 측정했을 때 단일 요청의 중앙값은 Node 862 ms, native 180 ms였다.
+실행별 최대 RSS 중앙값은 각각 101.75 MiB, 73.97 MiB였다. 동적 확장을 사용하면 별도 Node 프로세스까지
+포함해 각각 283.15 MiB, 240.66 MiB였다. [전체 대조 결과와 원시 표본](docs/benchmark.md#node-번들과-네이티브-워커-대조-결과)을 참고한다.
 
 ## 현재 상태
 
