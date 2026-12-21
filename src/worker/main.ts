@@ -4,7 +4,7 @@
 // pinned commit). Every step below calls Pi's own code: parseArgs, SessionManager, SettingsManager,
 // createAgentSessionServices / createAgentSessionFromServices, createAgentSessionRuntime, runPrintMode and
 // runRpcMode. Left out on purpose, and refused with an error when asked for:
-//   - interactive mode (the TUI), --resume (TUI picker), --export, `pi auth|install|config|mcp` subcommands;
+//   - interactive mode (the TUI), --resume (TUI picker), `pi auth|install|config|mcp` subcommands;
 //   - project-trust prompts: a project whose resources need trust must be trusted with --trust-project / settings;
 //   - Pi's built-in extensions (llama, codemode, tool-search, mcp). Extensions come from the static registry
 //     (compiled in) and from -e paths, which load through Pi's own loader into the Node sidecar host.
@@ -32,7 +32,6 @@ import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/ty
 import { resolveCliModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
 import type { CreateAgentSessionOptions } from "pi-src/coding-agent/src/core/sdk.ts";
-import { SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
 import { collectSettingsDiagnostics, deduplicateDiagnostics } from "pi-src/coding-agent/src/core/settings-diagnostics.ts";
 import { SettingsManager } from "pi-src/coding-agent/src/core/settings-manager.ts";
 import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnostics-stderr.ts";
@@ -44,6 +43,7 @@ import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src
 import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBundle } from "./bundle.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
+import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
 
 export type { StaticExtension } from "./flags.ts";
 
@@ -77,23 +77,7 @@ function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | u
 
 function refuseUnsupported(parsed: Args): void {
 	if (parsed.resume) fail("--resume needs the interactive session picker, which pi-native does not include");
-	if (parsed.export) fail("--export is not included in pi-native");
-	if (parsed.fork) fail("--fork is not included in pi-native yet");
 	if (parsed.mode === "rpc" && parsed.fileArgs.length > 0) fail("@file arguments are not supported in RPC mode");
-}
-
-function createSessionManager(parsed: Args, cwd: string, sessionDir: string | undefined): SessionManager {
-	if (parsed.noSession || parsed.help || parsed.listModels !== undefined) {
-		return SessionManager.inMemory(cwd, parsed.sessionId !== undefined ? { id: parsed.sessionId } : undefined);
-	}
-	if (parsed.session) {
-		// pi resolves an id prefix here as well; pi-native takes a session file path.
-		const sessionPath = resolvePath(parsed.session, cwd);
-		if (!fs.existsSync(sessionPath)) fail(`No session file at '${parsed.session}'`);
-		return SessionManager.open(sessionPath, sessionDir);
-	}
-	if (parsed.continue) return SessionManager.continueRecent(cwd, sessionDir);
-	return SessionManager.create(cwd, sessionDir, { id: parsed.sessionId });
 }
 
 function buildSessionOptions(
@@ -228,11 +212,20 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		console.log(
 			`pi-native ${VERSION} (pi-scriptc): Pi's print, JSON and RPC modes.\n` +
 			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})\n` +
+			"  -c, --continue                     Continue the latest session\n" +
+			"  --session <path|id>                Open a session by path or local ID prefix\n" +
+			"  --fork <path|id>                   Fork a session into the current directory\n" +
+			"  --export <file> [output]           Export a session to HTML and exit\n" +
 			"  --static-extensions all|none|a,b   Select compiled extensions\n" +
 			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
 		);
 		process.exit(0);
 	}
+	if (parsed.export !== undefined) {
+		await exportSession(parsed.export, parsed.messages[0]);
+		return;
+	}
+	validateSessionFlags(parsed);
 	refuseUnsupported(parsed);
 	const mode = resolveWorkerMode(parsed);
 	const cwd = process.cwd();
@@ -255,7 +248,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		(parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined) ??
 		(envSessionDir ? expandTildePath(envSessionDir) : undefined) ??
 		startupSettingsManager.getSessionDir();
-	const sessionManager = createSessionManager(parsed, cwd, sessionDir);
+	const sessionManager = await createSessionManager(parsed, cwd, sessionDir);
 	if (parsed.name !== undefined) {
 		const name = normalizeSessionName(parsed.name);
 		if (name === undefined) fail("--name requires a non-empty value");
