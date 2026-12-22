@@ -1,6 +1,6 @@
 --- a/packages/coding-agent/src/core/session-manager.ts
 +++ b/packages/coding-agent/src/core/session-manager.ts
-@@ -619,9 +619,24 @@
+@@ -619,9 +619,28 @@
  	}
  }
  
@@ -15,6 +15,10 @@
 +			if ((header.version ?? 1) < 2 && entry.type !== "session") {
 +				entry.id = "";
 +				entry.parentId = null;
++				if (entry.type === "compaction" && typeof entry.firstKeptEntryIndex === "number") {
++					// migrateV1ToV2 fills this from the retained message's new tree ID.
++					entry.firstKeptEntryId = "";
++				}
 +			}
 +			const message = entry.message;
 +			if (entry.type === "message" && message && typeof message === "object" &&
@@ -26,7 +30,7 @@
  		return JSON.parse(line) as FileEntry;
  	} catch {
  		// Skip malformed lines
-@@ -650,7 +665,7 @@
+@@ -650,7 +669,7 @@
  			let lineStart = 0;
  			let newlineIndex = text.indexOf("\n", lineStart);
  			while (newlineIndex !== -1) {
@@ -35,7 +39,7 @@
  				if (entry) entries.push(entry);
  				pending = "";
  				lineStart = newlineIndex + 1;
-@@ -660,7 +675,7 @@
+@@ -660,7 +679,7 @@
  		}
  
  		pending += decoder.end();
@@ -44,7 +48,7 @@
  		if (finalEntry) entries.push(finalEntry);
  	} finally {
  		closeSync(fd);
-@@ -826,7 +841,7 @@
+@@ -826,7 +845,7 @@
  			const rl = createInterface({ input: stream, crlfDelay: Infinity });
  			for await (const line of rl) {
  				signal?.throwIfAborted();
