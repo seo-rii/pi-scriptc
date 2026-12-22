@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -68,6 +68,31 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(readFileSync(file, "utf8"), encode(data));
 	});
 
+	test(`${runtime} exports legacy sessions in memory and protects linked destinations`, { skip }, (t) => {
+		const cwd = sandbox(t);
+		const data = session(cwd);
+		data[0].version = 1;
+		delete data[1].id;
+		delete data[1].parentId;
+		const raw = encode(data).trimEnd();
+		const source = join(cwd, "old.jsonl");
+		writeFileSync(source, raw);
+		linkSync(source, join(cwd, "pi-session-old.html"));
+		const collision = cli(runtime, cwd, "--export", source);
+		assert.equal(collision.status, 1);
+		assert.match(collision.stderr, /Cannot export over the source session/);
+		assert.equal(readFileSync(source, "utf8"), raw);
+		writeFileSync(join(cwd, "out.html"), "previous");
+		const result = cli(runtime, cwd, "--export", source, "out.html");
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(readFileSync(source, "utf8"), raw);
+		const payload = readFileSync(join(cwd, "out.html"), "utf8").match(/id="session-data" type="application\/json">([^<]+)/);
+		const copy = JSON.parse(Buffer.from(payload[1], "base64").toString());
+		assert.equal(copy.header.version, 3);
+		assert.ok(copy.entries[0].id);
+		assert.equal(copy.leafId, copy.entries[0].id);
+	});
+
 	test(`${runtime} forks by local prefix and exact ID without changing the source`, { skip }, async (t) => {
 		const flags = ["--mode", "json", "--session-dir", "{sessionDir}", "--no-context-files", "--no-extensions"];
 		const scenario = {
@@ -106,7 +131,7 @@ for (const runtime of ["node", "native"]) {
 		const flags = ["--mode", "json", "--session-dir", "shared", "--no-context-files", "--no-extensions"];
 		const scenario = {
 			name: "foreign",
-			files: { "shared/source.jsonl": encode(data) },
+			files: { "shared/source.jsonl": encode(data).trimEnd() },
 			steps: [
 				{ args: [...flags, "--fork", "shared/source.jsonl", "--session-id", "path-copy", "by path"] },
 				{ args: [...flags, "--fork", "source-i", "--session-id", "global-copy", "by prefix"] },
@@ -115,7 +140,7 @@ for (const runtime of ["node", "native"]) {
 		};
 		const { runs, files, cwd } = await runScenario(runtime, scenario, work);
 		for (const run of runs) assert.equal(run.exitCode, 0, run.stderr);
-		assert.equal(files["shared/source.jsonl"], encode(data));
+		assert.equal(files["shared/source.jsonl"], encode(data).trimEnd());
 		for (const id of ["path-copy", "global-copy"]) {
 			const file = Object.keys(files).find((name) => name.endsWith("_" + id + ".jsonl"));
 			assert.ok(file, id);

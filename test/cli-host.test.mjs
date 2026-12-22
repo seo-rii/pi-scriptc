@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { test } from "node:test";
@@ -36,7 +36,7 @@ const flags = [
 ];
 
 test("relocated CLI host runs private bundles and fresh TypeScript extensions without node_modules", async (t) => {
-	const { cwd, env, server } = await fixture(t, ["relocated-answer", "disabled-answer"]);
+	const { cwd, env, server } = await fixture(t, ["relocated-answer", "disabled-answer", "forked-answer"]);
 	const source = join(root, "upstream/pi/packages/coding-agent");
 	const dir = join(cwd, "build");
 	const pkg = join(dir, "pi-package");
@@ -83,6 +83,22 @@ test("relocated CLI host runs private bundles and fresh TypeScript extensions wi
 	assert.match(enabled.body.messages[0].content, /DYNAMIC_MARKER/);
 	assert.ok(enabled.body.tools.some((tool) => tool.function.name === "word_count"));
 	assert.ok(!disabled.body.tools.some((tool) => tool.function.name === "word_count"));
+
+	const sourceSession = join(cwd, "legacy.jsonl");
+	const timestamp = "2026-01-02T00:00:00.000Z";
+	const jsonl = [
+		{ type: "session", id: "original", cwd, version: 1, timestamp },
+		{ type: "message", timestamp, message: { role: "user", content: "question-before-fork", timestamp: 1 } },
+	].map((line) => JSON.stringify(line)).join("\n");
+	writeFileSync(sourceSession, jsonl);
+	const fork = spawnSync(process.execPath, [cli, ...flags, "--fork", sourceSession, "-p", "another question"], {
+		cwd, env, timeout: 30_000, encoding: "utf8",
+	});
+	assert.ifError(fork.error);
+	assert.equal(fork.status, 0, fork.stderr.slice(-1000));
+	assert.match(fork.stdout, /forked-answer/);
+	assert.equal(readFileSync(sourceSession, "utf8"), jsonl);
+	assert.match(JSON.stringify((await server.requests())[2].body.messages), /question-before-fork/);
 });
 
 // util-linux script gives both stdin and stdout a TTY. All argument text below is

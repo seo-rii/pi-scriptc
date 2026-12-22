@@ -1,6 +1,6 @@
 // Bundle the original Pi CLI alongside the worker. Use upstream TypeScript and
 // its path mappings, so the interactive terminal and SDKs use their real APIs.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { esbuild, keepPiAiSideEffects } from "./build-ext-host.mjs";
@@ -15,6 +15,15 @@ const photon = "../photon/photon_rs.cjs";
 const cliSources = {
 	name: "cli-sources",
 	setup(build) {
+		// Use the same read-only fork behavior as the native worker. Resolve its
+		// imports from upstream so Pi still gets the interactive implementations.
+		build.onLoad({ filter: /[\\/]core[\\/]session-manager\.ts$/ }, ({ path }) => {
+			if (path !== join(agent, "core", "session-manager.ts")) return;
+			return {
+				contents: readFileSync(join(root, ".stage/pi/packages/coding-agent/src/core/session-manager.ts"), "utf8"),
+				loader: "ts", resolveDir: dirname(path),
+			};
+		});
 		build.onResolve({ filter: /^pi-src\// }, ({ path }) => ({
 			path: join(upstream, "packages", path.slice("pi-src/".length)),
 		}));

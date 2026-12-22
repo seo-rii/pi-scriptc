@@ -1,7 +1,9 @@
 // Session operations shared by print, JSON and RPC startup. Keep standalone
 // export ahead of runtime creation so it needs neither a model nor extensions.
 import { existsSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import type { Args } from "pi-src/coding-agent/src/cli/args.ts";
+import { APP_NAME } from "pi-src/coding-agent/src/config.ts";
 import { exportFromFile } from "pi-src/coding-agent/src/core/export-html/index.ts";
 import { assertValidSessionId, SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
 import { resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
@@ -10,18 +12,19 @@ import { fail } from "./flags.ts";
 export async function exportSession(input: string, output?: string): Promise<void> {
 	if (!input || input.startsWith("--")) fail("--export requires a session file");
 	try {
-		// SessionManager.open would initialize an empty file. Export should
-		// leave its input alone, including when the output points back to it.
+		// Check the actual destination, including a default name that may be a
+		// hard link or symlink back to the JSONL file.
 		const source = resolvePath(input);
 		if (!existsSync(source)) fail(`File not found: ${source}`);
 		const stat = statSync(source);
 		if (!stat.isFile() || stat.size === 0) fail(`Invalid session file: ${source}`);
-		const target = output ? resolvePath(output) : undefined;
-		if (target && existsSync(target)) {
+		const name = output || `${APP_NAME}-session-${basename(source, ".jsonl")}.html`;
+		const target = resolvePath(name);
+		if (existsSync(target)) {
 			const dest = statSync(target);
 			if (stat.dev === dest.dev && stat.ino === dest.ino) fail("Cannot export over the source session");
 		}
-		const path = await exportFromFile(source, output);
+		const path = await exportFromFile(source, name);
 		console.log(`Exported to: ${path}`);
 	} catch (error) {
 		fail(error instanceof Error ? error.message : String(error));
