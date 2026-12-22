@@ -6,7 +6,7 @@ import type { Args } from "pi-src/coding-agent/src/cli/args.ts";
 import { APP_NAME } from "pi-src/coding-agent/src/config.ts";
 import { exportFromFile } from "pi-src/coding-agent/src/core/export-html/index.ts";
 import { assertValidSessionId, SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
-import { resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
+import { normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { fail } from "./flags.ts";
 
 export async function exportSession(input: string, output?: string): Promise<void> {
@@ -19,7 +19,9 @@ export async function exportSession(input: string, output?: string): Promise<voi
 		const stat = statSync(source);
 		if (!stat.isFile() || stat.size === 0) fail(`Invalid session file: ${source}`);
 		const name = output || `${APP_NAME}-session-${basename(source, ".jsonl")}.html`;
-		const target = resolvePath(name);
+		// Use the same normalization as exportFromFile. Resolving ".." before
+		// following a directory symlink could check a different destination.
+		const target = normalizePath(name);
 		if (existsSync(target)) {
 			const dest = statSync(target);
 			if (stat.dev === dest.dev && stat.ino === dest.ino) fail("Cannot export over the source session");
@@ -57,7 +59,9 @@ export function validateSessionFlags(parsed: Args): void {
 
 async function sessionPath(arg: string, cwd: string, sessionDir: string | undefined, fork: boolean): Promise<string> {
 	const path = resolvePath(arg, cwd);
-	if (arg.includes("/") || arg.includes("\\") || arg.endsWith(".jsonl") || (!fork && existsSync(path))) {
+	// Pi treats a bare name as an ID, even when a file shares its name.
+	// Use ./name to open a file without a .jsonl suffix.
+	if (arg.includes("/") || arg.includes("\\") || arg.endsWith(".jsonl")) {
 		if (!existsSync(path)) fail(`No session file at '${arg}'`);
 		return path;
 	}
