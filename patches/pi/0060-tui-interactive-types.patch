@@ -1,0 +1,120 @@
+--- a/packages/coding-agent/src/modes/interactive/components/settings-selector.ts
++++ b/packages/coding-agent/src/modes/interactive/components/settings-selector.ts
+@@ -184,12 +184,11 @@
+  * A submenu of true/false settings that are stored together in one settings object, such as `warnings`.
+  */
+-class ToggleSettingsSubmenu<K extends string> extends Container {
++class ToggleSettingsSubmenu extends Container {
+ 	private settingsList: SettingsList;
+ 
+ 	constructor(
+-		toggles: readonly ToggleSetting<K>[],
+-		values: Partial<Record<K, boolean>>,
+-		defaults: Record<K, boolean>,
+-		onChange: (key: K, value: boolean) => void,
++		toggles: readonly ToggleSetting<string>[],
++		isEnabled: (key: string) => boolean,
++		onChange: (key: string, value: boolean) => void,
+ 		onCancel: () => void,
+ 	) {
+@@ -200,5 +199,5 @@
+ 			label: toggle.label,
+ 			description: toggle.description,
+-			currentValue: (values[toggle.key] ?? defaults[toggle.key]) ? "true" : "false",
++			currentValue: isEnabled(toggle.key) ? "true" : "false",
+ 			values: ["true", "false"],
+ 		}));
+@@ -209,5 +208,5 @@
+ 			getSettingsListTheme(),
+ 			// Item ids are the toggle keys.
+-			(id, newValue) => onChange(id as K, newValue === "true"),
++			(id, newValue) => onChange(id, newValue === "true"),
+ 			onCancel,
+ 		);
+@@ -625,6 +624,8 @@
+ 					new ToggleSettingsSubmenu(
+ 						WARNING_TOGGLES,
+-						currentWarnings,
+-						SETTINGS_DEFAULTS.warnings,
++						(id) => {
++							const key = id as keyof WarningSettings;
++							return currentWarnings[key] ?? SETTINGS_DEFAULTS.warnings[key];
++						},
+ 						(key, value) => {
+ 							currentWarnings = { ...currentWarnings, [key]: value };
+@@ -642,7 +643,10 @@
+ 					new ToggleSettingsSubmenu(
+ 						NOTICE_TOGGLES,
+-						currentNotices,
+-						SETTINGS_DEFAULTS.notices,
+-						(key, shown) => {
++						(id) => {
++							const key = id as keyof NoticeSettings;
++							return currentNotices[key] ?? SETTINGS_DEFAULTS.notices[key];
++						},
++						(id, shown) => {
++							const key = id as keyof NoticeSettings;
+ 							currentNotices = { ...currentNotices, [key]: shown };
+ 							callbacks.onNoticeChange(key, shown);
+--- a/packages/coding-agent/src/modes/interactive/external-editor.ts
++++ b/packages/coding-agent/src/modes/interactive/external-editor.ts
+@@ -31,8 +31,8 @@
+ 			// editors (code, notepad.exe) from the cwd's \\wsl.localhost\... path (#11592).
+ 			// The cwd is intentionally not changed; failures are reported to the user instead.
+-			const child = spawn(editor, [...editorArgs, filePath], {
+-				stdio: "inherit",
+-				shell: process.platform === "win32",
+-			});
++			const args = [...editorArgs, filePath];
++			const child = process.platform === "win32"
++				? spawn(editor, args, { stdio: "inherit", shell: true })
++				: spawn(editor, args, { stdio: "inherit" });
+ 			child.on("error", () => resolve(null));
+ 			child.on("close", (code, signal) => resolve(code ?? signal));
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -471,5 +471,5 @@
+ 		});
+ 	}
+-	return Array.from(byId.values()).sort(compareProviders);
++	return Array.from(byId.values()).sort((a, b) => compareProviders({ id: a.id, name: a.name }, { id: b.id, name: b.name }));
+ }
+ 
+@@ -563,16 +563,14 @@
+ 		const transformations = diagnostic.details?.transformations;
+ 		if (!Array.isArray(transformations)) continue;
+-		const dropped = transformations.filter(
+-			(transformation): transformation is Record<string, unknown> =>
+-				typeof transformation === "object" &&
+-				transformation !== null &&
+-				(transformation as Record<string, unknown>).type === kind.droppedType,
+-		);
+-		if (dropped.length === 0) continue;
++		let count = 0;
+ 		const reasons = new Set<string>();
+-		for (const transformation of dropped) {
++		for (const raw of transformations) {
++			if (typeof raw !== "object" || raw === null) continue;
++			const transformation = raw as Record<string, unknown>;
++			if (transformation.type !== kind.droppedType) continue;
++			count++;
+ 			if (typeof transformation.reason === "string") reasons.add(transformation.reason);
+ 		}
+-		return { diagnostic: kind, count: dropped.length, reasons: [...reasons] };
++		if (count > 0) return { diagnostic: kind, count, reasons: [...reasons] };
+ 	}
+ 	return undefined;
+@@ -6188,5 +6186,5 @@
+ 		}
+ 		// The sort is stable, so a provider's account option stays above its API key option.
+-		return options.sort(compareProviders);
++		return options.sort((a, b) => compareProviders({ id: a.id, name: a.name }, { id: b.id, name: b.name }));
+ 	}
+ 
+@@ -6203,5 +6201,5 @@
+ 				};
+ 			})
+-			.sort(compareProviders);
++			.sort((a, b) => compareProviders({ id: a.id, name: a.name }, { id: b.id, name: b.name }));
+ 	}
+ 
