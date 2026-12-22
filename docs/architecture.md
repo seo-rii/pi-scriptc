@@ -177,7 +177,8 @@ pages the system needs to load on startup and during tool calls.
    streams a Markdown reply. The `regular` session also runs tools. Training uses separate inputs from the
    benchmarks and disables automatic extension loading and project context files.
 3. Verify the responses and file contents, merge the four processes' profiles and build the final executable
-   with `--profile-use`. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
+   with `--profile-use`. Drawing the terminal adds up to about 45 times the counts of print and RPC, so their
+   profiles are merged 48 times each. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
    to override the compiler driver. The choice of linker can affect memory measurements.
 4. Remove the temporary directory whether the build succeeds or fails. The distributed worker needs neither
    the profile nor the training server.

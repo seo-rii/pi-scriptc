@@ -199,9 +199,14 @@ if (!nodeOnly) {
 					PI_SCRIPTC_OUT: scratch, PI_PACKAGE_DIR: join(out, "native", "pi-package"), LLVM_PROFILE_FILE: pattern,
 				},
 			});
-			const raw = fs.readdirSync(scratch).filter((name) => name.endsWith(".profraw")).map((name) => join(scratch, name));
-			if (raw.length !== 4) throw new Error(`Expected profiles from 4 workers (print, RPC, two terminals), found ${raw.length}`);
-			scriptc(["merge-profiles", "-o", profile, ...raw]);
+			const [headless, terminal] = ["headless", "terminal"].map((kind) => {
+				const names = fs.readdirSync(scratch).filter((name) => name.startsWith(`${kind}-`) && name.endsWith(".profraw"));
+				if (names.length !== 2) throw new Error(`Expected profiles from 2 ${kind} workers, found ${names.length}`);
+				return names.map((name) => join(scratch, name));
+			});
+			// Drawing the terminal adds up to about 45 times the counts of print and RPC, which would make their code look
+			// rarely used. merge-profiles has no weights, so repeat the smaller profiles until both parts count the same.
+			scriptc(["merge-profiles", "-o", profile, ...Array(48).fill(headless).flat(), ...terminal]);
 			console.log("Building the optimized worker");
 			release.push("--profile-use", profile);
 		}

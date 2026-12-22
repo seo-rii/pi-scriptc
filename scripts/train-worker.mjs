@@ -71,9 +71,8 @@ const [LEFT, BACKSPACE, CTRL_D] = ["\x1b[D", "\x7f", "\x04"];
 // Stream a few characters per event.
 const stream = (text) => ({ text: text.match(/.{1,6}/gsu), chunkSplit: 160 });
 
-const scenario = {
-	name: "profile",
-	files: { "history.jsonl": history(EXCHANGES) },
+const headless = {
+	name: "headless",
 	steps: [
 		{ args: [...session, "-p", "Save a greeting."] },
 		{
@@ -83,6 +82,25 @@ const scenario = {
 				until: (event) => event.type === "agent_settled",
 			})),
 		},
+	],
+	turns: [
+		{ toolCalls: [{ id: "write", name: "write", arguments: { path: "greeting.txt", content: "안녕하세요\n" } }] },
+		{ text: ["Saved."] },
+		{ toolCalls: [{ id: "read", name: "read", arguments: { path: "greeting.txt" } }] },
+		{ text: ["안녕하세요"] },
+		{
+			toolCalls: [{
+				id: "edit", name: "edit",
+				arguments: { path: "greeting.txt", edits: [{ oldText: "안녕하세요", newText: "Good morning." }] },
+			}],
+		},
+		{ text: ["Good ", "morning."] },
+	],
+};
+const terminal = {
+	name: "terminal",
+	files: { "history.jsonl": history(EXCHANGES), "greeting.txt": "Good morning.\n" },
+	steps: [
 		{
 			args: [...flags, "--session", "history.jsonl"],
 			terminal: [
@@ -108,17 +126,6 @@ const scenario = {
 		},
 	],
 	turns: [
-		{ toolCalls: [{ id: "write", name: "write", arguments: { path: "greeting.txt", content: "안녕하세요\n" } }] },
-		{ text: ["Saved."] },
-		{ toolCalls: [{ id: "read", name: "read", arguments: { path: "greeting.txt" } }] },
-		{ text: ["안녕하세요"] },
-		{
-			toolCalls: [{
-				id: "edit", name: "edit",
-				arguments: { path: "greeting.txt", edits: [{ oldText: "안녕하세요", newText: "Good morning." }] },
-			}],
-		},
-		{ text: ["Good ", "morning."] },
 		stream(`${summary}\nFullscreen reply ends.`),
 		{ toolCalls: [{ id: "tui-read", name: "read", arguments: { path: "greeting.txt" } }] },
 		{
@@ -131,19 +138,32 @@ const scenario = {
 	],
 };
 
-// The worker finds no external tools. Its terminal driver needs script and stty from this process's PATH.
-const env = { ...process.env, PATH: join(outDir, "empty") };
-const { runs, files, requests } = await runScenario("native", scenario, join(outDir, "training"), undefined, { env });
-for (const run of runs) assert.equal(run.exitCode, 0, run.stderr);
-assert.equal(files["greeting.txt"], "좋은 아침입니다.\n");
-assert.equal(runs[0].stdout.trim(), "Saved.");
-assert.equal(requests.length, scenario.turns.length);
-assert.match(JSON.stringify(requests[2].body.messages), /Save a greeting/);
-assert.equal(runs[1].records.filter((event) => event.type === "agent_settled").length, 2);
-const results = runs[1].records.filter((event) => event.type === "tool_execution_end");
-assert.deepEqual(results.map((event) => [event.toolName, event.isError]), [["read", false], ["edit", false]]);
-assert.equal(results[0].result.content[0].text, "안녕하세요\n");
-// Typing, streaming and tool results must have reached the session, not only the screen.
-assert.match(JSON.stringify(requests[6].body.messages.at(-1)), /부산에서 갈 곳을 more detail로 알려 줘\?/);
-assert.match(JSON.stringify(requests[9].body.messages), /Fullscreen reply ends\..*Greeting 파일을 고쳐 줘/);
-console.log(`Collected profiles from ${runs.length} worker runs`);
+// build-worker.mjs tells the profiles apart by the scenario's name. The worker finds no external tools. Its terminal
+// driver needs script and stty from this process's PATH.
+async function train(scenario) {
+	const LLVM_PROFILE_FILE = process.env.LLVM_PROFILE_FILE.replace("%p", `${scenario.name}-%p`);
+	const env = { ...process.env, LLVM_PROFILE_FILE, PATH: join(outDir, "empty") };
+	const result = await runScenario("native", scenario, join(outDir, "training"), undefined, { env });
+	for (const run of result.runs) assert.equal(run.exitCode, 0, run.stderr);
+	assert.equal(result.requests.length, scenario.turns.length);
+	return result;
+}
+
+{
+	const { runs, files, requests } = await train(headless);
+	assert.equal(files["greeting.txt"], "Good morning.\n");
+	assert.equal(runs[0].stdout.trim(), "Saved.");
+	assert.match(JSON.stringify(requests[2].body.messages), /Save a greeting/);
+	assert.equal(runs[1].records.filter((event) => event.type === "agent_settled").length, 2);
+	const results = runs[1].records.filter((event) => event.type === "tool_execution_end");
+	assert.deepEqual(results.map((event) => [event.toolName, event.isError]), [["read", false], ["edit", false]]);
+	assert.equal(results[0].result.content[0].text, "안녕하세요\n");
+}
+{
+	// Typing, streaming and tool results must have reached the session, not only the screen.
+	const { files, requests } = await train(terminal);
+	assert.equal(files["greeting.txt"], "좋은 아침입니다.\n");
+	assert.match(JSON.stringify(requests[0].body.messages.at(-1)), /부산에서 갈 곳을 more detail로 알려 줘\?/);
+	assert.match(JSON.stringify(requests[3].body.messages), /Fullscreen reply ends\..*Greeting 파일을 고쳐 줘/);
+}
+console.log("Collected the training profiles");
