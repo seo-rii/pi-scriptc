@@ -68,6 +68,7 @@ export function cliHostOptions() {
 	};
 }
 
+/** Returns the metafiles of both builds. */
 export async function buildCliHost(dir, entry) {
 	const outdir = join(dir, "pi-package", "dist", "cli-host");
 	const options = cliHostOptions();
@@ -124,4 +125,5 @@ export async function buildCliHost(dir, entry) {
 		'await import("./cli-host/cli.js");',
 		"",
 	].join("\n"));
+	return [result.metafile, worker.metafile];
 }

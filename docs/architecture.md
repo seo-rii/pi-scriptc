@@ -176,6 +176,7 @@ pages the system needs to load on startup and during tool calls.
    pseudoterminal, once per renderer. The fullscreen session types, scrolls, opens a completion list and
    streams a Markdown reply. The `regular` session also runs tools. Training uses separate inputs from the
    benchmarks and disables automatic extension loading and project context files.
+   A build without a terminal skips the two terminal sessions.
 3. Verify the responses and file contents, merge the four processes' profiles and build the final executable
    with `--profile-use`. Drawing the terminal adds up to about 45 times the counts of print and RPC, so their
    profiles are merged 48 times each. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
@@ -267,9 +268,43 @@ directory nor a `PI_PACKAGE_DIR` override controls which host runs.
 For a conversion, `image-host.cjs` reads the image from stdin, returns the result and exits. The TUI uses
 the same Photon files.
 
-The release archives keep `icudt78l.dat` alongside the executable for ICU, together with the dynamic
-extension host and the full `pi-package/` tree. The [Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
+The release archives keep `icudt78l.dat` alongside the executable for ICU, together with the parts of
+`pi-package/` and the dynamic extension host that the variant uses. The [Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
 copies the ICU file from the verified runtime pack before packaging.
+
+### Release variants
+
+[`scripts/variants.mjs`](../scripts/variants.mjs) lists the builds a release ships. Each one keeps or leaves out two parts.
+
+| Part | Constant | What a build without it lacks |
+| --- | --- | --- |
+| Terminal | `PI_SCRIPTC_TERMINAL` | Pi's interactive mode, the `--resume` picker and the trust prompt |
+| Node hosts | `PI_SCRIPTC_NODE_HOSTS` | `pi-ext-host.mjs`, the packaged Pi CLI, Photon and all code that starts Node |
+
+`build-worker.mjs --variant` passes both constants to the compilers as `process.env` definitions, so a worker does
+not read them from its environment. The `import()` calls of the terminal modules test the constant in the same
+condition. esbuild and scriptc then drop the modules, about 330 of 1,235 source files. A command that needs a missing
+part ends with an error. A worker without Node hosts treats a discovered extension as an error,
+as the full worker does when Node is missing, because skipping it could drop a guard the user relies on.
+
+[`scripts/package-release.mjs`](../scripts/package-release.mjs) packs a build from a clean checkout. It reads
+`out/native/build.json`, which the build writes with its variant, target and bundled npm packages. The archive
+gets a `README.txt` and `licenses/` for that variant, and a `BUILD-INFO.json` with the commit, the checksums and the
+oldest glibc version that can run the worker.
+
+```bash
+node scripts/build-worker.mjs --pgo --variant headless
+node scripts/package-release.mjs --release v1.2.3
+```
+
+The [release workflow](../.github/workflows/release.yml) does this for all variants and tests every packed archive.
+Start it from the Actions tab with a version or push a `v*` tag. It uploads the archives and `SHA256SUMS`
+to a **draft release**. Check the draft and publish it by hand. Linux archives are built on Ubuntu 22.04 with profile-guided
+optimization. Windows archives need the `SCRIPTC_INTL_WINDOWS_TOKEN` secret described in the
+[Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux). Without it, the workflow warns
+and drafts the Linux archives. Build the Windows ones with the commands in that section, pack them with
+`SCRIPTC_INTL_WINDOWS` set to the overlay checkout, then add them and their checksums to the draft.
+Pull requests that change the release scripts run the same builds and tests without a draft.
 
 ## Extensions
 

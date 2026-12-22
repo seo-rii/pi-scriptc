@@ -22,6 +22,12 @@ export const binaries = {
 	extHost: path.join(outDir, "native", "pi-ext-host.mjs"),
 };
 
+/** The variant (scripts/variants.mjs) of the native build, or of a release archive unpacked in its place. */
+export function nativeVariant() {
+	const file = ["build.json", "BUILD-INFO.json"].map((name) => path.join(outDir, "native", name)).find((name) => fs.existsSync(name));
+	return file ? JSON.parse(fs.readFileSync(file, "utf8")).variant : "full";
+}
+
 export function sha256File(file) {
 	return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }

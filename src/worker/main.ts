@@ -48,6 +48,7 @@ import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
 import { createProjectTrustResolver } from "./project-trust.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
+import { HAS_NODE_HOSTS, HAS_TERMINAL } from "./variant.ts";
 
 export type { StaticExtension } from "./flags.ts";
 
@@ -212,6 +213,8 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 		nodeIslands: native ? [] : null,
 		piVersion: VERSION,
 		mode: input.mode,
+		terminal: HAS_TERMINAL,
+		nodeHosts: HAS_NODE_HOSTS,
 		argv: redactArgs(input.argv),
 		extensions: {
 			static: input.staticExtensions,
@@ -256,30 +259,42 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		process.exit(0);
 	}
 	if (parsed.help) {
-		console.log(
-			`pi-native ${VERSION} (pi-scriptc): interactive, print, JSON and RPC modes.\n` +
-			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})\n` +
-			"  -p, --print                        Print the result and exit instead of opening the TUI\n" +
-			"  --mode json|rpc                    Emit events or accept RPC commands\n" +
-			"  --model <provider/id>              Select a model, e.g. openai/gpt-4o\n" +
-			"  --provider <id> --model <model>    Select a provider and model separately\n" +
-			"  @<file>                            Attach text or an image to your prompt\n" +
-			"  --agent-dir <dir>                  Choose the directory for settings, models and credentials\n" +
-			"  -r, --resume                       Pick a saved session in the terminal\n" +
-			"  --tui-mode regular|fullscreen      Choose the terminal renderer\n" +
-			"  --node-tui                         Use the optional Node CLI for OAuth and other providers\n" +
-			"  -c, --continue                     Continue the latest session\n" +
-			"  --session <path|id>                Open a session by path or local ID prefix\n" +
-			"  --fork <path|id>                   Fork a session into the current directory\n" +
-			"  --export <file> [output]           Export a session to HTML and exit\n" +
-			"  auth login <provider>              Sign in with Pi (see auth --help for check and logout)\n" +
-			"  --list-models [search]             Show models in Pi's catalog\n" +
-			"  --static-extensions all|none|a,b   Select compiled extensions\n" +
-			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)\n" +
-			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.\n" +
-			"The terminal and --resume run natively. --node-tui, auth, saved OAuth, --list-models, image conversion and\n" +
-			"dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE).",
-		);
+		console.log([
+			`pi-native ${VERSION} (pi-scriptc): ${HAS_TERMINAL ? "interactive, " : ""}print, JSON and RPC modes.`,
+			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})`,
+			`  -p, --print                        Print the result and exit${HAS_TERMINAL ? " instead of opening the TUI" : ""}`,
+			"  --mode json|rpc                    Emit events or accept RPC commands",
+			"  --model <provider/id>              Select a model, e.g. openai/gpt-4o",
+			"  --provider <id> --model <model>    Select a provider and model separately",
+			"  @<file>                            Attach text or an image to your prompt",
+			"  --agent-dir <dir>                  Choose the directory for settings, models and credentials",
+			...(HAS_TERMINAL ? [
+				"  -r, --resume                       Pick a saved session in the terminal",
+				"  --tui-mode regular|fullscreen      Choose the terminal renderer",
+			] : []),
+			...(HAS_NODE_HOSTS ? [
+				"  --node-tui                         Use the optional Node CLI for OAuth and other providers",
+			] : []),
+			"  -c, --continue                     Continue the latest session",
+			"  --session <path|id>                Open a session by path or local ID prefix",
+			"  --fork <path|id>                   Fork a session into the current directory",
+			"  --export <file> [output]           Export a session to HTML and exit",
+			...(HAS_NODE_HOSTS ? [
+				"  auth login <provider>              Sign in with Pi (see auth --help for check and logout)",
+				"  --list-models [search]             Show models in Pi's catalog",
+			] : []),
+			"  --static-extensions all|none|a,b   Select compiled extensions",
+			...(HAS_NODE_HOSTS ? [
+				"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
+			] : []),
+			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.",
+			...(HAS_TERMINAL ? [`The terminal and --resume run natively.${HAS_NODE_HOSTS ? "" : " This build never starts Node."}`] : [
+				`This build has no terminal UI.${HAS_NODE_HOSTS ? "" : " It never starts Node."}`,
+			]),
+			HAS_NODE_HOSTS
+				? "--node-tui, auth, saved OAuth, --list-models, image conversion and dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE)."
+				: "OAuth, --list-models, image conversion and dynamic extensions need the standard build.",
+		].join("\n"));
 		process.exit(0);
 	}
 	if (parsed.export !== undefined) {
@@ -295,6 +310,14 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	const agentDir = getAgentDir();
 	const terminal = mode === "interactive" || parsed.resume === true;
 	if (worker.nodeTui && !terminal) fail("--node-tui requires an interactive terminal");
+	if (!HAS_TERMINAL && terminal && !worker.nodeTui) {
+		fail(
+			(parsed.resume
+				? "This build has no session picker. Use --continue or --session <path|id>"
+				: "This build has no terminal UI. Use -p <prompt>, --mode json or --mode rpc") +
+			", or start the standard pi-native build.",
+		);
+	}
 	const cliHost = worker.nodeTui || parsed.listModels !== undefined ||
 		(!terminal && await configureHeadlessProviders(parsed, agentDir));
 	const cwd = process.cwd();
@@ -321,7 +344,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		(parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined) ??
 		(envSessionDir ? expandTildePath(envSessionDir) : undefined) ??
 		startupSettingsManager.getSessionDir();
-	if (parsed.resume && !parsed.noSession && !parsed.session) {
+	if (process.env.PI_SCRIPTC_TERMINAL !== "0" && parsed.resume && !parsed.noSession && !parsed.session) {
 		// Load the terminal UI only when a screen opens. Its Markdown, editor and
 		// highlighting modules account for about half of the startup time.
 		const { pickSession } = await import("./session-picker.ts");
@@ -453,7 +476,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	const hasErrors = runtime.diagnostics.some((diagnostic) => diagnostic.type === "error");
 	if (mode !== "interactive" || hasErrors) writeDiagnosticsToStderr(startupDiagnostics);
 	if (hasErrors) {
-		if (mode === "interactive" && runtime.services.resourceLoader.getExtensions().errors.length > 0) {
+		if (HAS_NODE_HOSTS && mode === "interactive" && runtime.services.resourceLoader.getExtensions().errors.length > 0) {
 			process.stderr.write("Dynamic extensions need Node 22.19+. To skip them, use pi-native --no-extensions.\n");
 		}
 		process.exit(1);
@@ -481,7 +504,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		initialMessage = built.initialMessage;
 		initialImages = built.initialImages;
 	}
-	if (mode === "interactive") {
+	if (process.env.PI_SCRIPTC_TERMINAL !== "0" && mode === "interactive") {
 		const { InteractiveMode } = await import("pi-src/coding-agent/src/modes/interactive/interactive-mode.ts");
 		const terminalMode = new InteractiveMode(runtime, {
 			initialMessage,

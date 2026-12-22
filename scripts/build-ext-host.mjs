@@ -117,9 +117,15 @@ async function main() {
 		}
 	}
 
-	mkdirSync(dirname(outfile), { recursive: true });
+	const { outputs } = await buildExtHost(outfile, sourcemap);
+	const bytes = Object.values(outputs).reduce((sum, output) => sum + output.bytes, 0);
+	console.log(`${outfile} (${(bytes / 1024 / 1024).toFixed(1)} MiB)`);
+}
 
-	const result = await esbuild.build({
+/** Returns esbuild's metafile. */
+export async function buildExtHost(outfile, sourcemap = false) {
+	mkdirSync(dirname(outfile), { recursive: true });
+	const { metafile } = await esbuild.build({
 		absWorkingDir: root,
 		entryPoints: [join(root, "src", "ext-host", "host.ts")],
 		outfile,
@@ -149,9 +155,7 @@ async function main() {
 		plugins: [lazyVirtualModules, realJitiLoaders, keepPiAiSideEffects],
 		sourcemap,
 	});
-
-	const bytes = Object.values(result.metafile.outputs).reduce((sum, output) => sum + output.bytes, 0);
-	console.log(`${outfile} (${(bytes / 1024 / 1024).toFixed(1)} MiB)`);
+	return metafile;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();

@@ -1,10 +1,12 @@
 // Used by build-worker --pgo. Run an offline print session, continue it over RPC, then use both terminal renderers.
+// The arguments select the parts to run. A build without a terminal trains print and RPC only.
 // Keep this workload independent of the timed benchmarks. No user extensions or shell commands.
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { outDir, runScenario } from "../test/conformance/harness.mjs";
 
 assert.ok(process.env.PI_SCRIPTC_OUT && process.env.LLVM_PROFILE_FILE, "Run via build-worker.mjs --pgo");
+const parts = process.argv.slice(2);
 const flags = [
 	"--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files",
 ];
@@ -149,7 +151,7 @@ async function train(scenario) {
 	return result;
 }
 
-{
+if (parts.includes("headless")) {
 	const { runs, files, requests } = await train(headless);
 	assert.equal(files["greeting.txt"], "Good morning.\n");
 	assert.equal(runs[0].stdout.trim(), "Saved.");
@@ -159,7 +161,7 @@ async function train(scenario) {
 	assert.deepEqual(results.map((event) => [event.toolName, event.isError]), [["read", false], ["edit", false]]);
 	assert.equal(results[0].result.content[0].text, "안녕하세요\n");
 }
-{
+if (parts.includes("terminal")) {
 	// Typing, streaming and tool results must have reached the session, not only the screen.
 	const { files, requests } = await train(terminal);
 	assert.equal(files["greeting.txt"], "좋은 아침입니다.\n");

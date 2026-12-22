@@ -36,8 +36,25 @@ Set-Location .\pi-native-v0.2.0-windows-x64
 .\pi-native.exe
 ```
 
-Keep the executable, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together. To run Pi from
-any directory, add the extracted directory to your `PATH`. You can check the bundled Pi version with
+### Choose an archive
+
+Releases after v0.2.0 come in four variants for each platform. If you are not sure, take the one without a suffix.
+
+| Archive name ends with | Interactive terminal and `--resume` picker | Features that use Node |
+| --- | --- | --- |
+| `linux-x64`, `windows-x64` | Yes | Yes, once Node is installed |
+| `-headless` | No | Yes, once Node is installed |
+| `-no-node` | Yes | No |
+| `-headless-no-node` | No | No |
+
+The features that use Node are extensions loaded from files or packages, `--node-tui`, `auth`, OAuth accounts,
+`--list-models` and image conversion. All variants run print, JSON and RPC modes, sessions, HTML export and
+compiled extensions natively. A command that needs a missing part ends with a message that says so.
+
+### First steps
+
+Keep the executable, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together. The variants without Node have
+no `pi-ext-host.mjs`. To run Pi from any directory, add the extracted directory to your `PATH`. You can check the bundled Pi version with
 `pi-native --version`. The release tag and `BUILD-INFO.json` identify pi-scriptc itself.
 If you still see an error about the Pi CLI host at startup, run the executable in the extracted
 directory directly. Its `--help` output should list `--node-tui`.
@@ -109,6 +126,8 @@ directory when moving a build. Include `icudt*.dat` if the compiler emitted it.
 
 Use `--node-only` to build the Node bundle and extension host or `--native-only` for a native build.
 The default build strips symbols and removes intermediate LLVM files. Add `--debug-artifacts` to keep them.
+Add `--variant headless`, `--variant no-node` or `--variant headless-no-node` to build one of the
+[smaller variants](#choose-an-archive).
 
 For a Linux build optimized for the host machine, install Clang 19 or later with its profile
 runtime (`libclang-rt-dev` on Debian and Ubuntu), `ld.lld` and the util-linux `script` command. Then run the

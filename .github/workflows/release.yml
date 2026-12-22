@@ -1,0 +1,266 @@
+name: release
+
+# Build every variant in scripts/variants.mjs for Linux and Windows, test the packed archives and put them all in one
+# draft release. Publishing the draft is a manual step. See docs/architecture.md, "Release variants".
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Version to draft, such as v1.2.3. Publishing the draft creates the tag.
+        required: true
+  # A change to the release scripts builds and tests the archives, but drafts nothing.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/variants.mjs
+      - scripts/licenses.mjs
+      - scripts/package-release.mjs
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  RELEASE: ${{ inputs.release || (github.ref_type == 'tag' && github.ref_name) || 'v0.0.0-test' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: linux-x64 ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    # The worker runs with the C library it was built against or a later one. 22.04 has glibc 2.35.
+    container: ubuntu:22.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, headless, no-node, headless-no-node]
+    steps:
+      # The profile-guided build needs Clang 19 or later, which 22.04 does not have. ripgrep and fd are for the tests.
+      - name: Install Clang 20 and the tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git gnupg xz-utils binutils ripgrep fd-find
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main" > /etc/apt/sources.list.d/llvm.list
+          apt-get update
+          apt-get install -y --no-install-recommends clang-20 lld-20 libclang-rt-20-dev libc6-dev libstdc++-11-dev
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+          git config --global --add safe.directory '*'
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Pi's dependencies and the pinned toolchain
+        run: |
+          npm ci --prefix upstream/pi
+          npm ci --prefix toolchain
+
+      - name: Stage Pi (patches + overlays)
+        run: node scripts/stage.mjs
+
+      - name: Build the worker
+        run: node scripts/build-worker.mjs --pgo --variant ${{ matrix.variant }}
+
+      - name: Pack the archive
+        run: node scripts/package-release.mjs --release "$RELEASE"
+
+      # Test what users download, next to the Node bundle of the same variant.
+      - name: Unpack and test the archive
+        env:
+          PI_SCRIPTC_OUT: out/check
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: |
+          mkdir -p out/check/native
+          tar -xzf out/release/*.tar.gz -C out/check/native --strip-components=1
+          cp -r out/node out/check/node
+          cat out/check/native/BUILD-INFO.json
+          node --test --test-concurrency=1 test/variants.test.mjs test/conformance.test.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-native-linux-x64-${{ matrix.variant }}
+          path: out/release/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  # The Windows worker needs a private overlay, see windows-native-cross in ci.yml, which also pins its commit.
+  overlay:
+    runs-on: ubuntu-latest
+    outputs:
+      available: ${{ steps.check.outputs.available }}
+      ref: ${{ steps.check.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          OVERLAY_TOKEN: ${{ secrets.SCRIPTC_INTL_WINDOWS_TOKEN }}
+        run: |
+          echo "ref=$(sed -n 's/^ *OVERLAY_REF: *//p' .github/workflows/ci.yml)" >> "$GITHUB_OUTPUT"
+          if [ -n "$OVERLAY_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::SCRIPTC_INTL_WINDOWS_TOKEN is not set, so there are no Windows archives. Build them as described in docs/scriptc-findings.md, section 7.2, and add them to the draft."
+          fi
+
+  windows-build:
+    name: windows-x64 ${{ matrix.variant }} (cross-built on Linux)
+    needs: overlay
+    if: needs.overlay.outputs.available == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, headless, no-node, headless-no-node]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Check out scriptc-intl-windows
+        uses: actions/checkout@v4
+        with:
+          repository: seo-rii/scriptc-intl-windows
+          ref: ${{ needs.overlay.outputs.ref }}
+          token: ${{ secrets.SCRIPTC_INTL_WINDOWS_TOKEN }}
+          persist-credentials: false
+          path: .scriptc-intl-windows
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Install Pi's dependencies, the toolchain and the win32 runtime pack with the overlay
+        run: |
+          npm ci --prefix upstream/pi
+          npm ci --prefix toolchain
+          npm install --prefix toolchain --no-save --force @scriptc/runtime-win32-x64-msvc@0.5.2
+          pack="$PWD/toolchain/node_modules/@scriptc/runtime-win32-x64-msvc"
+          node .scriptc-intl-windows/bin/scriptc-intl-windows.mjs install --pack "$pack"
+          node .scriptc-intl-windows/bin/scriptc-intl-windows.mjs status --pack "$pack"
+          echo "SCRIPTC_RUNTIME_PACK=$pack" >> "$GITHUB_ENV"
+
+      - name: Stage Pi (patches + overlays)
+        run: node scripts/stage.mjs
+
+      - name: Build the worker
+        env:
+          SCRIPTC_TARGET: x86_64-windows-gnu
+        run: |
+          node scripts/build-worker.mjs --native-only --variant ${{ matrix.variant }}
+          cp "$SCRIPTC_RUNTIME_PACK/artifacts/icu/icudt78l.dat" out/native/
+          node .scriptc-intl-windows/test/pe-exports.mjs out/native
+
+      - name: Pack the archive
+        env:
+          SCRIPTC_INTL_WINDOWS: ${{ github.workspace }}/.scriptc-intl-windows
+        run: node scripts/package-release.mjs --release "$RELEASE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-native-windows-x64-${{ matrix.variant }}
+          path: out/release/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  windows-test:
+    name: windows-x64 ${{ matrix.variant }} (test on Windows)
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, headless, no-node, headless-no-node]
+    steps:
+      - name: Keep LF line endings (patches must match upstream byte for byte)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Pi's dependencies
+        run: npm ci --prefix upstream/pi
+
+      - name: Install ripgrep and fd
+        run: choco install ripgrep fd -y --no-progress
+
+      - name: Stage Pi and build the Node worker of this variant
+        run: |
+          node scripts/stage.mjs
+          node scripts/build-worker.mjs --node-only --variant ${{ matrix.variant }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pi-native-windows-x64-${{ matrix.variant }}
+          path: out/release
+
+      - name: Unpack and test the archive
+        env:
+          PI_SCRIPTC_OUT: out/check
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: |
+          7z x out/release/*.zip -oout/unpacked
+          mkdir -p out/check
+          mv out/unpacked/* out/check/native
+          cp -r out/node out/check/node
+          node --test --test-concurrency=1 test/variants.test.mjs test/conformance.test.mjs
+
+  draft:
+    needs: [linux, windows-build, windows-test]
+    # The Windows jobs are skipped without the overlay. Any failure stops the draft.
+    if: ${{ !failure() && !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pi-native-*
+          path: archives
+          merge-multiple: true
+
+      - name: Draft the release
+        working-directory: archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum pi-native-* > SHA256SUMS
+          cat SHA256SUMS
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          | Archive | Terminal UI | Features that use Node |
+          | --- | --- | --- |
+          | no suffix | Yes | Yes, with Node 22.19 or later installed |
+          | `-headless` | No | Yes, with Node 22.19 or later installed |
+          | `-no-node` | Yes | No |
+          | `-headless-no-node` | No | No |
+
+          Features that use Node are extensions loaded from files or packages, OAuth accounts, `--list-models` and image conversion.
+          All archives run print, JSON and RPC modes and compiled extensions natively.
+          NOTES
+          gh release create "$RELEASE" --draft --target "$GITHUB_SHA" --title "$RELEASE" \
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes pi-native-* SHA256SUMS

@@ -4,16 +4,20 @@
 //   out/native/pi-native     native binary (scriptc)
 //   out/*/pi-package/        Pi's package files (package.json, docs, themes) that each artifact reads
 // and the dynamic extension host both runs share, next to the native binary: out/native/pi-ext-host.mjs.
+// out/native/build.json records the variant and the bundled npm packages for scripts/package-release.mjs.
 //
-// Usage: node scripts/build-worker.mjs [--node-only | --native-only] [--pgo] [--debug-artifacts] [--out <dir>]
+// Usage: node scripts/build-worker.mjs [--node-only | --native-only] [--variant <name>] [--pgo] [--debug-artifacts] [--out <dir>]
+// --variant leaves out the terminal, everything that uses Node, or both. See scripts/variants.mjs.
 // The native build needs toolchain/ (npm ci --prefix toolchain) and takes several minutes.
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCliHost } from "./build-cli-host.mjs";
-import { esbuild, keepPiAiSideEffects } from "./build-ext-host.mjs";
+import { buildExtHost, esbuild, keepPiAiSideEffects } from "./build-ext-host.mjs";
 import { buildImageHost } from "./build-image-host.mjs";
+import { bundledPackages } from "./licenses.mjs";
+import { findVariant, variantDefines } from "./variants.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -21,6 +25,10 @@ const nodeOnly = args.includes("--node-only");
 const nativeOnly = args.includes("--native-only");
 const debugArtifacts = args.includes("--debug-artifacts");
 const pgo = args.includes("--pgo");
+const variantIndex = args.indexOf("--variant");
+const variantName = variantIndex < 0 ? "full" : args[variantIndex + 1];
+const variant = findVariant(variantName);
+const defines = variantDefines(variant);
 const outIndex = args.indexOf("--out");
 const out = outIndex >= 0 ? resolve(args[outIndex + 1]) : join(root, "out");
 const isWindows = process.platform === "win32";
@@ -68,6 +76,10 @@ if (bundleIndex < 0) {
 }
 fs.mkdirSync(join(out, "node"), { recursive: true });
 fs.mkdirSync(join(out, "native"), { recursive: true });
+// What the archive's licenses must cover: esbuild's reports, and the packages Pi ships as minified copies for HTML export.
+const metafiles = [];
+const copiedPackages = ["highlight.js", "marked", "marked-cjk-friendly"].map((name) => `upstream/pi/node_modules/${name}`);
+if (variant.nodeHosts) copiedPackages.push("upstream/pi/node_modules/@silvia-odwyer/photon-node");
 
 // pi-package/ beside each artifact: Pi's package files in the layout of its npm package, without the JavaScript.
 // src/worker/package-dir.ts points PI_PACKAGE_DIR here, so both runtimes report the same name and version and name
@@ -90,8 +102,7 @@ async function writePiPackage(dir) {
 		recursive: true,
 		filter: (p) => !p.endsWith(".ts"),
 	});
-	await buildImageHost(target);
-	await buildCliHost(dir, entry);
+	if (variant.nodeHosts) metafiles.push(await buildImageHost(target), ...(await buildCliHost(dir, entry)));
 }
 // The worker and the Node comparison use an identical, relocatable package.
 // A private extension bundle only ships one of the two.
@@ -102,8 +113,9 @@ if (bundleIndex < 0) {
 	fs.cpSync(join(out, nativeOnly ? "native" : "node", "pi-package"), other, { recursive: true });
 }
 
-if (!nativeOnly) {
-	await esbuild.build({
+// A native build needs no bundle, but compiles the packages this one names.
+if (!nativeOnly || bundleIndex < 0) {
+	const { metafile } = await esbuild.build({
 		absWorkingDir: root,
 		entryPoints: [entry],
 		nodePaths: bundleIndex < 0 ? [] : [join(root, "node_modules")],
@@ -121,16 +133,21 @@ if (!nativeOnly) {
 		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
 		legalComments: "none",
 		logLevel: "warning",
+		define: defines,
+		metafile: true,
+		write: !nativeOnly,
 		plugins: [keepPiAiSideEffects],
 	});
-	if (bundleIndex < 0) console.log(join(out, "node", "pi-worker.mjs"));
+	metafiles.push(metafile);
+	if (!nativeOnly && bundleIndex < 0) console.log(join(out, "node", "pi-worker.mjs"));
 }
-if (!nativeOnly && bundleIndex < 0) {
-	execFileSync(
-		process.execPath,
-		[join(root, "scripts", "build-ext-host.mjs"), "--outfile", join(out, "native", "pi-ext-host.mjs")],
-		{ stdio: "inherit" },
-	);
+if (bundleIndex < 0) {
+	const host = join(out, "native", "pi-ext-host.mjs");
+	fs.rmSync(host, { force: true });
+	if (variant.nodeHosts) {
+		metafiles.push(await buildExtHost(host));
+		console.log(host);
+	}
 }
 
 if (!nodeOnly) {
@@ -143,6 +160,7 @@ if (!nodeOnly) {
 	const build = [
 		"build", entry, '--define=process.env.PI_SCRIPTC_NATIVE="1"',
 		`--define=process.env.PI_SCRIPTC_WINDOWS_CONSOLE="${targetsWindows ? "1" : "0"}"`,
+		...Object.entries(defines).map(([name, value]) => `--define=${name}=${value}`),
 		// Compile the lazy CommonJS imports in load-semver.cjs into the native executable.
 		"--npm-static", "semver",
 	];
@@ -191,7 +209,8 @@ if (!nodeOnly) {
 			}
 			console.log("Building the instrumented worker for offline profile collection");
 			scriptc([...build, "--no-keep-llvm", "--profile-generate", pattern, "-o", join(scratch, "native", "pi-native")]);
-			execFileSync(process.execPath, [join(root, "scripts", "train-worker.mjs")], {
+			const kinds = variant.terminal ? ["headless", "terminal"] : ["headless"];
+			execFileSync(process.execPath, [join(root, "scripts", "train-worker.mjs"), ...kinds], {
 				stdio: "inherit",
 				env: {
 					// PATH is for the terminal driver. The worker itself gets an empty one.
@@ -199,7 +218,7 @@ if (!nodeOnly) {
 					PI_SCRIPTC_OUT: scratch, PI_PACKAGE_DIR: join(out, "native", "pi-package"), LLVM_PROFILE_FILE: pattern,
 				},
 			});
-			const [headless, terminal] = ["headless", "terminal"].map((kind) => {
+			const [headless, terminal = []] = kinds.map((kind) => {
 				const names = fs.readdirSync(scratch).filter((name) => name.startsWith(`${kind}-`) && name.endsWith(".profraw"));
 				if (names.length !== 2) throw new Error(`Expected profiles from 2 ${kind} workers, found ${names.length}`);
 				return names.map((name) => join(scratch, name));
@@ -213,6 +232,15 @@ if (!nodeOnly) {
 		scriptc([...build, ...release, "-o", output], pgo && !process.env.SCRIPTC_LINKER ? { SCRIPTC_LINKER: linker } : {});
 	} finally {
 		if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+	}
+	if (bundleIndex < 0) {
+		fs.writeFileSync(join(out, "native", "build.json"), `${JSON.stringify({
+			schema: "pi-scriptc/build@1",
+			variant: variantName,
+			target: process.env.SCRIPTC_TARGET ?? `${{ x64: "x86_64", arm64: "aarch64" }[process.arch]}-${isWindows ? "windows" : "linux"}-gnu`,
+			pgo,
+			packages: [...new Set([...bundledPackages(metafiles), ...copiedPackages])].sort(),
+		}, null, 2)}\n`);
 	}
 	const label = bundleIndex < 0 ? output : "Compiled native worker";
 	console.log(`${label} (${(fs.statSync(output).size / 1024 / 1024).toFixed(1)} MiB, ${((Date.now() - started) / 1000).toFixed(0)} s)`);
