@@ -1,0 +1,104 @@
+--- a/packages/coding-agent/src/core/bug-report-upload.ts
++++ b/packages/coding-agent/src/core/bug-report-upload.ts
+@@ -1,2 +1,3 @@
++import { randomUUID } from "node:crypto";
+ import type { BugReportBundle } from "./bug-report.ts";
+ import { bugReportFiles } from "./bug-report.ts";
+@@ -14,11 +15,19 @@
+ 	options: UploadBugReportOptions = {},
+ ): Promise<{ id: string }> {
+-	const body = new FormData();
++	// scriptc has fetch but no FormData. Pi supplies fixed ASCII part names
++	// and UTF-8 text payloads, so no binary conversion is necessary.
++	const boundary = "pi-" + randomUUID();
++	let body = "";
+ 	for (const file of bugReportFiles(bundle)) {
+-		body.append(file.name, new Blob([file.data], { type: file.contentType }), file.name);
++		body += "--" + boundary + "\r\n";
++		body += 'Content-Disposition: form-data; name="' + file.name + '"; filename="' + file.name + '"\r\n';
++		body += "Content-Type: " + file.contentType + "\r\n\r\n" + file.data + "\r\n";
+ 	}
++	body += "--" + boundary + "--\r\n";
++	const headers: Record<string, string> = { "Content-Type": "multipart/form-data; boundary=" + boundary };
++	if (options.token) headers.Authorization = "Bearer " + options.token;
+ 	const response = await fetch(new URL("/v1/bug-reports", options.gatewayUrl ?? getRadiusGatewayUrl()), {
+ 		method: "POST",
+-		headers: options.token ? { Authorization: `Bearer ${options.token}` } : undefined,
++		headers,
+ 		body,
+ 		signal: options.signal,
+--- a/packages/coding-agent/src/modes/interactive/components/settings-selector.ts
++++ b/packages/coding-agent/src/modes/interactive/components/settings-selector.ts
+@@ -13,5 +13,4 @@
+ 	type WheelScrollLines,
+ } from "@earendil-works/pi-tui";
+-import { formatHttpIdleTimeoutMs, HTTP_IDLE_TIMEOUT_CHOICES } from "../../../core/http-dispatcher.ts";
+ import { SETTINGS_DEFAULTS } from "../../../core/settings-defaults.ts";
+ import {
+@@ -74,5 +73,4 @@
+ 	transport: Transport;
+ 	sessionShareDestination: SessionShareDestination;
+-	httpIdleTimeoutMs: number;
+ 	cacheWarmingMode: CacheWarmingMode;
+ 	thinkingLevel: ThinkingLevel;
+@@ -115,5 +113,4 @@
+ 	onTransportChange: (transport: Transport) => void;
+ 	onSessionShareDestinationChange: (destination: SessionShareDestination) => void;
+-	onHttpIdleTimeoutMsChange: (timeoutMs: number) => void;
+ 	onCacheWarmingModeChange: (mode: CacheWarmingMode) => void;
+ 	onModelThinkingLevelChange: (provider: string, modelId: string, level: ThinkingLevel) => void;
+@@ -551,12 +548,4 @@
+ 				currentValue: config.sessionShareDestination,
+ 				values: ["auto", "gist", "radius"],
+-			},
+-			{
+-				id: "http-idle-timeout",
+-				label: "HTTP idle timeout",
+-				description:
+-					"Maximum idle gap while waiting for HTTP headers or body chunks. Disable for local models that pause longer than five minutes.",
+-				currentValue: formatHttpIdleTimeoutMs(config.httpIdleTimeoutMs),
+-				values: HTTP_IDLE_TIMEOUT_CHOICES.map((choice) => choice.label),
+ 			},
+ 			{
+@@ -951,11 +940,4 @@
+ 						callbacks.onSessionShareDestinationChange(newValue as SessionShareDestination);
+ 						break;
+-					case "http-idle-timeout": {
+-						const choice = HTTP_IDLE_TIMEOUT_CHOICES.find((item) => item.label === newValue);
+-						if (choice) {
+-							callbacks.onHttpIdleTimeoutMsChange(choice.timeoutMs);
+-						}
+-						break;
+-					}
+ 					case "cache-warming-mode":
+ 						callbacks.onCacheWarmingModeChange(newValue as CacheWarmingMode);
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -102,5 +102,4 @@
+ } from "../../core/extensions/index.ts";
+ import { FooterDataProvider, type ReadonlyFooterDataProvider } from "../../core/footer-data-provider.ts";
+-import { configureHttpDispatcher, formatHttpIdleTimeoutMs } from "../../core/http-dispatcher.ts";
+ import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.ts";
+ import { createCompactionSummaryMessage, createCustomMessage } from "../../core/messages.ts";
+@@ -2288,5 +2287,4 @@
+ 		setCapabilityOverrides(this.settingsManager.getTerminalCapabilityOverrides());
+ 		this.ensurePngTranscoder();
+-		configureHttpDispatcher(this.settingsManager.getHttpIdleTimeoutMs());
+ 		this.applyFullscreenScrollbarSetting();
+ 		if (this.renderer instanceof TuiAltScreen) {
+@@ -5269,5 +5267,4 @@
+ 					transport: this.settingsManager.getTransport(),
+ 					sessionShareDestination: this.settingsManager.getSessionShareDestination(),
+-					httpIdleTimeoutMs: this.settingsManager.getHttpIdleTimeoutMs(),
+ 					cacheWarmingMode: this.settingsManager.getCacheWarmingMode(),
+ 					thinkingLevel: this.settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL,
+@@ -5341,9 +5338,4 @@
+ 					onSessionShareDestinationChange: (destination) => {
+ 						this.settingsManager.setSessionShareDestination(destination);
+-					},
+-					onHttpIdleTimeoutMsChange: (timeoutMs) => {
+-						this.settingsManager.setHttpIdleTimeoutMs(timeoutMs);
+-						configureHttpDispatcher(timeoutMs);
+-						this.showStatus(`HTTP idle timeout: ${formatHttpIdleTimeoutMs(timeoutMs)}`);
+ 					},
+ 					onCacheWarmingModeChange: (mode) => {
