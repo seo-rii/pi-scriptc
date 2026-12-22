@@ -42,6 +42,13 @@ function encode(entries) {
 	return entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
 }
 
+function exportedSession(file) {
+	const html = readFileSync(file, "utf8");
+	const payload = html.match(/<script id="session-data" type="application\/json">([^<]+)<\/script>/);
+	assert.ok(payload);
+	return JSON.parse(Buffer.from(payload[1], "base64").toString());
+}
+
 for (const runtime of ["node", "native"]) {
 	const skip = !existsSync(binaries[runtime]) && !(runtime === "native" && process.env.PI_SCRIPTC_REQUIRE_NATIVE === "1");
 	test(`${runtime} exports an arbitrary session without a model or extension host`, { skip }, (t) => {
@@ -54,10 +61,7 @@ for (const runtime of ["node", "native"]) {
 			const output = args[0] ?? "pi-session-old session.html";
 			assert.equal(run.status, 0, run.stderr);
 			assert.equal(run.stdout.trim(), "Exported to: " + output);
-			const html = readFileSync(join(cwd, output), "utf8");
-			const payload = html.match(/<script id="session-data" type="application\/json">([^<]+)<\/script>/);
-			assert.ok(payload);
-			const exported = JSON.parse(Buffer.from(payload[1], "base64").toString());
+			const exported = exportedSession(join(cwd, output));
 			assert.deepEqual(exported.header, data[0]);
 			assert.deepEqual(exported.entries, data.slice(1));
 			assert.equal(exported.leafId, data[1].id);
@@ -86,11 +90,46 @@ for (const runtime of ["node", "native"]) {
 		const result = cli(runtime, cwd, "--export", source, "out.html");
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(readFileSync(source, "utf8"), raw);
-		const payload = readFileSync(join(cwd, "out.html"), "utf8").match(/id="session-data" type="application\/json">([^<]+)/);
-		const copy = JSON.parse(Buffer.from(payload[1], "base64").toString());
+		const copy = exportedSession(join(cwd, "out.html"));
 		assert.equal(copy.header.version, 3);
+		assert.equal(copy.entries.length, 1);
 		assert.ok(copy.entries[0].id);
 		assert.equal(copy.leafId, copy.entries[0].id);
+		assert.deepEqual(copy.entries[0].message, data[1].message);
+
+		const v2 = session(cwd);
+		v2[0].version = 2;
+		v2[1].message = { role: "hookMessage", content: "legacy message", customType: "test", display: true, timestamp: 1 };
+		const old = join(cwd, "v2.jsonl");
+		writeFileSync(old, encode(v2));
+		const v2Export = cli(runtime, cwd, "--export", old, "converted.html");
+		assert.equal(v2Export.status, 0, v2Export.stderr);
+		const saved = exportedSession(join(cwd, "converted.html"));
+		assert.deepEqual(saved.entries[0].message, { ...v2[1].message, role: "custom" });
+		assert.equal(readFileSync(old, "utf8"), encode(v2));
+	});
+
+	test(`${runtime} keeps v1 messages when forking an unversioned JSONL file`, { skip }, async (t) => {
+		const work = sandbox(t);
+		const data = session(work);
+		delete data[0].version;
+		delete data[1].id;
+		delete data[1].parentId;
+		const raw = encode(data).trimEnd();
+		const { runs, files, requests, sessions } = await runScenario(runtime, {
+			name: "legacy",
+			files: { "old.jsonl": raw },
+			args: ["--mode", "json", "--session-dir", "{sessionDir}", "--fork", "old.jsonl", "--no-extensions", "next"],
+			turns: [{ text: ["after fork"] }],
+		}, work);
+		assert.equal(runs[0].exitCode, 0, runs[0].stderr);
+		assert.equal(files["old.jsonl"], raw);
+		assert.match(JSON.stringify(requests[0].body.messages), /안녕/);
+		const copy = Object.values(sessions)[0].trim().split("\n").map((line) => JSON.parse(line));
+		assert.equal(copy[0].version, 3);
+		assert.ok(copy[1].id);
+		assert.equal(copy[1].parentId, null);
+		assert.deepEqual(copy[1].message, data[1].message);
 	});
 
 	test(`${runtime} forks by local prefix and exact ID without changing the source`, { skip }, async (t) => {
