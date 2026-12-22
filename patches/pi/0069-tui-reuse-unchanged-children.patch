@@ -1,0 +1,46 @@
+--- a/packages/tui/src/tui.ts
++++ b/packages/tui/src/tui.ts
+@@ -395,16 +395,21 @@
+ 	width: number,
+ 	previous: ChildLines | undefined,
+ ): ChildLines {
+-	const parts = children.map((child) => child.render(width));
+-	if (
+-		previous?.width === width &&
+-		previous.children.length === children.length &&
+-		children.every(
+-			(child, index) => child === previous.children[index] && sameLines(parts[index]!, previous.parts[index]!),
+-		)
+-	) {
+-		return previous;
++	// Every frame visits every component. Copy only from the first child that changed.
++	const reusable = previous?.width === width && previous.children.length === children.length ? previous : undefined;
++	let unchanged = reusable !== undefined;
++	let parts: (readonly string[])[] = [];
++	for (let index = 0; index < children.length; index++) {
++		const child = children[index]!;
++		const part = child.render(width);
++		if (reusable && unchanged) {
++			if (child === reusable.children[index] && sameLines(part, reusable.parts[index]!)) continue;
++			unchanged = false;
++			parts = reusable.parts.slice(0, index);
++		}
++		parts.push(part);
+ 	}
++	if (reusable && unchanged) return reusable;
+ 	const lines: string[] = [];
+ 	for (const part of parts) {
+ 		for (const line of part) lines.push(line);
+@@ -468,8 +473,10 @@
+ 	}
+ 
+ 	render(width: number): readonly string[] {
+-		this.childLines = renderChildLines(this.children, width, this.childLines);
+-		return this.childLines.lines;
++		const previous = this.childLines;
++		const next = renderChildLines(this.children, width, previous);
++		if (next !== previous) this.childLines = next;
++		return next.lines;
+ 	}
+ }
+ 
