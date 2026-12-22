@@ -172,9 +172,11 @@ pages the system needs to load on startup and during tool calls.
    `--profile-generate`.
 2. Run the [training scenario](../scripts/train-worker.mjs) against a local server with dedicated home and
    settings directories. In print mode, the worker writes a file containing Korean text. In RPC mode, it
-   resumes the same session, reads the file and edits it. Training uses separate inputs from the benchmarks
-   and disables automatic extension loading and project context files.
-3. Verify the responses and file contents, merge both processes' profiles and build the final executable
+   resumes the same session, reads the file and edits it. Then it opens a 24-turn conversation in a
+   pseudoterminal, once per renderer. The fullscreen session types, scrolls, opens a completion list and
+   streams a Markdown reply. The `regular` session also runs tools. Training uses separate inputs from the
+   benchmarks and disables automatic extension loading and project context files.
+3. Verify the responses and file contents, merge the four processes' profiles and build the final executable
    with `--profile-use`. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
    to override the compiler driver. The choice of linker can affect memory measurements.
 4. Remove the temporary directory whether the build succeeds or fails. The distributed worker needs neither

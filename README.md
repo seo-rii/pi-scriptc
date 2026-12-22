@@ -110,14 +110,16 @@ directory when moving a build. Include `icudt*.dat` if the compiler emitted it.
 Use `--node-only` to build the Node bundle and extension host or `--native-only` for a native build.
 The default build strips symbols and removes intermediate LLVM files. Add `--debug-artifacts` to keep them.
 
-For a Linux build optimized for the host machine, install Clang and `ld.lld` and run the following command.
+For a Linux build optimized for the host machine, install Clang, `ld.lld` and the util-linux
+`script` command, then run the following command.
 
 ```bash
 node scripts/build-worker.mjs --pgo
 ```
 
 The first compilation instruments the worker. It writes a file using a local mock server, resumes the session
-over RPC, then reads and edits the file. The second compilation uses that profile to lay out frequently
+over RPC, then reads and edits the file. It also reopens a conversation in both terminal modes to type,
+scroll, stream replies and run tools. The second compilation uses that profile to lay out frequently
 executed code together. Training runs offline. See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
 
 ## Bundle your own extensions

@@ -56,6 +56,9 @@ if (pgo && !process.env.SCRIPTC_LINKER) {
 		throw new Error("Install ld.lld for --pgo, or set SCRIPTC_LINKER to your own compiler driver.");
 	}
 }
+if (pgo && !spawnSync("script", ["--version"], { encoding: "utf8" }).stdout?.includes("util-linux")) {
+	throw new Error("Install util-linux script for --pgo. Its training uses the worker in a terminal.");
+}
 
 // bundle.mjs passes an isolated entry with its own imports. Never replace the normal registry for this build.
 const bundleIndex = args.indexOf("--bundle-entry");
@@ -180,12 +183,13 @@ if (!nodeOnly) {
 			execFileSync(process.execPath, [join(root, "scripts", "train-worker.mjs")], {
 				stdio: "inherit",
 				env: {
-					HOME: scratch, LANG: "C.UTF-8", PATH: scratch,
+					// PATH is for the terminal driver. The worker itself gets an empty one.
+					HOME: scratch, LANG: "C.UTF-8", PATH: process.env.PATH,
 					PI_SCRIPTC_OUT: scratch, PI_PACKAGE_DIR: join(out, "native", "pi-package"), LLVM_PROFILE_FILE: pattern,
 				},
 			});
 			const raw = fs.readdirSync(scratch).filter((name) => name.endsWith(".profraw")).map((name) => join(scratch, name));
-			if (raw.length !== 2) throw new Error("Expected profiles for both the print and RPC workers");
+			if (raw.length !== 4) throw new Error(`Expected profiles from 4 workers (print, RPC, two terminals), found ${raw.length}`);
 			scriptc(["merge-profiles", "-o", profile, ...raw]);
 			console.log("Building the optimized worker");
 			release.push("--profile-use", profile);
