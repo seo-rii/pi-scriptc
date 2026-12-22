@@ -142,11 +142,11 @@ jobs:
           PI_SCRIPTC_REQUIRE_NATIVE: "1"
         run: node --test test/native-fences.test.mjs
 
-      - name: Terminal (Node and native)
+      - name: Project trust and terminal (stock Pi, Node and native)
         if: ${{ !cancelled() && runner.os != 'Windows' }}
         env:
           PI_SCRIPTC_REQUIRE_NATIVE: "1"
-        run: node --test --test-concurrency=1 test/cli-host.test.mjs
+        run: node --test --test-concurrency=1 test/project-trust.test.mjs test/cli-host.test.mjs
 
       - name: Conformance (Node vs native)
         if: ${{ !cancelled() && runner.os != 'Windows' }}

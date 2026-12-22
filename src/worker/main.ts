@@ -47,8 +47,9 @@ import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBundle } from "./bundle.ts";
 import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
+import { createProjectTrustResolver } from "./project-trust.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
-import { interactiveTrust, pickSession } from "./terminal-startup.ts";
+import { pickSession } from "./session-picker.ts";
 
 export type { StaticExtension } from "./flags.ts";
 
@@ -343,7 +344,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 
 	// Only the first runtime uses the startup agent directory. A resumed session can have a
 	// different cwd, and untrusted projects must not reuse the trusted settings snapshot.
-	const trust = terminal ? interactiveTrust(agentDir, startupSettingsManager, parsed.projectTrustOverride, mode) : undefined;
+	const resolveTrust = createProjectTrustResolver(agentDir, startupSettingsManager, parsed.projectTrustOverride, mode);
 	let initialSettings = !terminal && sessionManager.getCwd() === cwd ? startupSettingsManager : undefined;
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
@@ -353,8 +354,9 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		projectTrustContext,
 	}) => {
 		const trustWarnings: AgentSessionRuntimeDiagnostic[] = [];
-		const decision = trust?.(cwd, projectTrustContext, (message) => trustWarnings.push({ type: "warning", message }));
-		const projectTrusted = decision?.projectTrusted ?? parsed.projectTrustOverride ?? true;
+		const { projectTrusted, resourceLoaderReloadOptions } = resolveTrust(
+			cwd, projectTrustContext, (message) => trustWarnings.push({ type: "warning", message }),
+		);
 		const settingsManager =
 			projectTrusted && initialSettings ? initialSettings : SettingsManager.create(cwd, agentDir, { projectTrusted });
 		initialSettings = undefined;
@@ -364,7 +366,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			settingsManager,
 			modelRuntimeSignal: AbortSignal.timeout(15_000),
 			extensionFlagValues: parsed.unknownFlags,
-			resourceLoaderReloadOptions: decision?.resourceLoaderReloadOptions,
+			resourceLoaderReloadOptions,
 			resourceLoaderOptions: {
 				packageCommandOutput: mode === "interactive" ? "capture" : "inherit",
 				disabledBuiltinExtensions: parsed.noMcp ? ["mcp"] : undefined,

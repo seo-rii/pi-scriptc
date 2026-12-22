@@ -212,6 +212,19 @@ out/native/pi-native --export ./session.jsonl report.html
 - `--export` writes a standalone HTML file. The default name is `pi-session-<name>.html` in the current directory.
   Check the contents before sharing it because the file includes the conversation and tool results.
 
+### Project trust
+
+A project can carry its own extensions, settings, skills and prompts in `.pi/` and `.agents/skills`. The
+interactive UI asks before loading them. Print, JSON and RPC modes cannot ask, so they skip these files until
+you decide, as stock Pi does.
+
+- `--approve` loads the project's files for one run. `--no-approve` ignores them even if you saved trust.
+- To save a decision, answer the prompt in the interactive UI or use `/trust` there.
+- `"defaultProjectTrust": "always"` in your own `settings.json` trusts every project without a decision.
+
+Releases up to v0.2.0 loaded project files in these modes without a decision. Add `--approve` to scripts that
+depend on them.
+
 ### OAuth
 
 Sign in from a terminal. These commands use an OpenAI Codex account.
@@ -264,7 +277,7 @@ After building both workers, run the startup, model, adapter and conformance tes
 ```bash
 node --test --test-concurrency=1 test/headless-startup.test.mjs test/model-config.test.mjs \
   test/rpc-history.test.mjs test/openai-lite.test.mjs test/semver.test.mjs test/ext-host.test.mjs
-node --test test/conformance.test.mjs test/native-compaction.test.mjs \
+node --test test/conformance.test.mjs test/native-compaction.test.mjs test/project-trust.test.mjs \
   test/native-fences.test.mjs
 ```
 

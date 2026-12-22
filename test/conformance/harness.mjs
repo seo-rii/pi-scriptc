@@ -106,7 +106,8 @@ function listFiles(dir, base = dir) {
 
 /**
  * Run one worker build on a scenario.
- * scenario: { name, turns, args, files?, settings?, rpc?: [{ send, until? }], timeoutMs?, steps?: [{ args, rpc? }] }
+ * scenario: { name, turns, args, files?, agentFiles?, settings?, rpc?: [{ send, until? }], timeoutMs?, steps?: [{ args, rpc? }] }
+ * files are written to the working directory, agentFiles to the agent directory. "{cwd}" in their JSON strings is the working directory.
  * An rpc `send` may be a function of the records seen so far (to answer an extension_ui_request by id).
  * `until` matches only new records after that send. rpcMs measures each send through its matching record.
  * The stock Pi CLI has its own Node entry point and does not accept the worker's --run-manifest flag.
@@ -118,12 +119,17 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 	const agentDir = path.join(work, "agent");
 	const sessionDir = path.join(work, "sessions");
 	fs.mkdirSync(cwd, { recursive: true });
-	for (const [file, content] of Object.entries(scenario.files ?? {})) {
-		fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
-		fs.writeFileSync(path.join(cwd, file), content);
-	}
+	const cwdInJson = JSON.stringify(fs.realpathSync(cwd)).slice(1, -1);
+	const writeFiles = (dir, files) => {
+		for (const [file, content] of Object.entries(files ?? {})) {
+			fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+			fs.writeFileSync(path.join(dir, file), content.replaceAll("{cwd}", cwdInJson));
+		}
+	};
+	writeFiles(cwd, scenario.files);
 	const server = await startServer(scenario.turns, work);
 	writeAgentDir(agentDir, server.baseUrl, scenario.settings, scenario.modelCompat);
+	writeFiles(agentDir, scenario.agentFiles);
 	const runs = [];
 	let requests = null;
 	try {

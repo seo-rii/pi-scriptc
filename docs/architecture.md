@@ -224,8 +224,13 @@ body assembled from Pi's fixed filenames and UTF-8 report data.
 `--resume` requires a terminal. The session picker runs before the worker opens a session or
 initializes providers. Print mode starts redirecting ordinary output only after the picker closes,
 so the Windows console receives the picker's Unicode text and control sequences directly. On cancellation the worker exits successfully. On selection it continues in
-the requested mode, so `--resume -p` opens the picker and prints a single answer. The worker resolves
-project trust for the selected session's working directory before loading project resources.
+the requested mode, so `--resume -p` opens the picker and prints a single answer.
+
+Every mode resolves project trust for the session's working directory before loading project resources.
+`src/worker/project-trust.ts` follows Pi's order: `--approve` or `--no-approve`, a `project_trust` extension,
+the saved decision, then `defaultProjectTrust` from the user's settings. Only the interactive terminal can ask.
+Print, JSON and RPC modes skip the resources of an undecided project, as stock Pi does.
+`test/project-trust.test.mjs` runs the same projects through stock Pi and both workers.
 
 `--node-tui` selects the packaged CLI in `src/worker/cli-host.ts`. The child process inherits the
 terminal and the worker returns its exit code. A saved OAuth account alone never selects that path
