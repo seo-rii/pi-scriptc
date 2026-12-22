@@ -135,6 +135,19 @@ jobs:
           grep -oE "error SC(3002|8005|8010)" "$log" | sort | uniq -c
           ! grep -E "error SC[0-9]+" "$log" | grep -vqE "SC(3002|8005|8010)"
 
+      # The build passes when scriptc defers a statement it cannot compile. The statement then throws at run time.
+      - name: No unreviewed statements that throw in the native worker
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        env:
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: node --test test/native-fences.test.mjs
+
+      - name: Terminal (Node and native)
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        env:
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: node --test --test-concurrency=1 test/cli-host.test.mjs
+
       - name: Conformance (Node vs native)
         if: ${{ !cancelled() && runner.os != 'Windows' }}
         env:

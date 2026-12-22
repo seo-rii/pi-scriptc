@@ -229,6 +229,23 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(readFileSync(auth, "utf8"), contents);
 	});
 
+	test(`${runtime} renders links and images in new answers, resumed sessions and the changelog`, { skip }, async (t) => {
+		// marked builds both in one function that scriptc once compiled to a throw. It ended the terminal.
+		const { env, server } = await fixture(t, [
+			'See [the guide](https://example.com/guide), [titled](https://example.com/titled "Title") and ![diagram](https://example.com/a.png). first-end',
+			"second-end",
+		]);
+		const first = await terminal(runtime, env.HOME, args + " --tui-mode regular question-one", [["first-end", "\x04"]]);
+		for (const text of ["the guide", "titled", "diagram"]) assert.ok(first.includes(text), text);
+		const resumed = await terminal(runtime, env.HOME, args + " --tui-mode regular --continue", [
+			["first-end", "question-two\r"],
+			["second-end", "/changelog\r"],
+			["What's New", "\x04"],
+		]);
+		assert.ok(resumed.includes("the guide"));
+		assert.equal((await server.requests()).length, 2);
+	});
+
 	test(`${runtime} accepts Unicode input, keeps context and resumes from the picker without a CLI host`, { skip }, async (t) => {
 		const home = sandbox(t);
 		const server = await startServer(["**answer-one**", "second-reply", "resumed-reply", "fourth-answer"].map((text) => ({ text: [text] })), home);

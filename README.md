@@ -264,7 +264,8 @@ After building both workers, run the startup, model, adapter and conformance tes
 ```bash
 node --test --test-concurrency=1 test/headless-startup.test.mjs test/model-config.test.mjs \
   test/rpc-history.test.mjs test/openai-lite.test.mjs test/semver.test.mjs test/ext-host.test.mjs
-node --test test/conformance.test.mjs test/native-compaction.test.mjs
+node --test test/conformance.test.mjs test/native-compaction.test.mjs \
+  test/native-fences.test.mjs
 ```
 
 The following tests use temporary home directories and local mock servers. On Linux, install `script`

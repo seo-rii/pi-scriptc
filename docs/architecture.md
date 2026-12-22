@@ -38,17 +38,19 @@ start a separate process on demand.
 1. Copy `src`, `examples`, `docs` and `package.json` from each package matching `upstream/pi/packages/*` into
    `.stage/pi.next`. Pi normally generates `packages/ai/src/providers/data` from online catalogs and leaves
    it out of Git. The build uses a pinned copy in `vendor/pi-model-data` so every checkout gets the same
-   catalog. The script links the installed dependencies and applies **declaration-only** fixes from
-   `patches/deps/declarations.json` to their `.d.mts` files. The only current fix affects the `'~unsafe'`
-   field of TypeBox's `TUnsafe`. The JavaScript that runs in Node stays unchanged. If a dependency update
-   leaves neither the original text nor the replacement in the file, staging fails.
+   catalog. The script links the installed dependencies and applies two sets of small fixes to them.
+   `patches/deps/declarations.json` changes only `.d.mts` files. Its one fix affects the `'~unsafe'` field of
+   TypeBox's `TUnsafe`. `patches/deps/javascript.json` rewrites single expressions without changing their
+   result, for both the Node and native builds. Its one fix lets scriptc compile the function in `marked`
+   that builds links and images. If a dependency update leaves neither the original text nor the
+   replacement in the file, staging fails.
 2. Apply `patches/pi/*.patch` in filename order with `git apply`. A skipped or rejected patch stops staging.
 3. Copy `overlays/pi/**` over the staged files. The manifest distinguishes replacements from new modules.
 4. Run the [model validator generator](../scripts/gen-model-check.mjs). It imports `ModelsConfigSchema` from
    the new tree and uses TypeBox's `Code` to generate a standalone validator, including the regular expressions
    in the schema.
 5. Generate `tsconfig.json` with the adapter paths and `tsconfig.upstream-sdk.json` with the upstream dependencies.
-6. Record the upstream commit, hashes of the patches, overlays and model validator, dependency declaration fixes
+6. Record the upstream commit, hashes of the patches, overlays and model validator, dependency fixes
    and the hash of the model data manifest in `.stage/stage-manifest.json`. Write `src/generated/build-info.ts`,
    move the prepared tree into `.stage/pi` and generate the static extension registry.
 

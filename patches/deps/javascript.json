@@ -1,0 +1,12 @@
+{
+	"comment": "Behavior-preserving rewrites of single expressions in Pi's installed dependencies, applied by scripts/stage.mjs to upstream/pi/node_modules. Both the Node and native builds use the rewritten file. Add one only when scriptc would otherwise compile the expression to a statement that throws at run time and Pi reaches it (test/native-fences.test.mjs). See docs/scriptc-findings.md, section 4.",
+	"patches": [
+		{
+			"package": "marked",
+			"file": "lib/marked.esm.js",
+			"from": "i=e.title||null,o=l[1].replace(",
+			"to": "i=e.title?e.title:null,o=l[1].replace(",
+			"why": "outputLink() builds every [text](url) link and ![alt](url) image. In the full worker scriptc 0.5.2 rejects `string || null` here (SC1042) and defers the statement, so the native terminal exited on the first link in an answer. Both expressions turn a missing or empty title into null."
+		}
+	]
+}

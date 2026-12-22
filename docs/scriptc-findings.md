@@ -257,6 +257,13 @@ enumeration failed at runtime. Patch 0062 enumerates keys through `Record<string
 native renderer probe matched the Node output in 14 comparisons, including streaming updates, changes
 to link targets, tables, Hangul, emoji and line wrapping at widths of 20 and 64 columns.
 
+That probe missed a fence in the complete worker. `marked` builds links and images in one function with
+`title || null`, which the full program compiled to a throw (`SC1042`). The first `[text](url)` in an answer,
+`/changelog` and resuming a session with a link each ended the terminal. Small programs with the same
+version of `marked` compiled the expression. `patches/deps/javascript.json` writes it as `title ? title : null`.
+[native-fences.test.mjs](../test/native-fences.test.mjs) compares the deferred statements in the worker's build log
+with a reviewed list, and [cli-host.test.mjs](../test/cli-host.test.mjs) renders links in the real terminal.
+
 ### 4.3 Handing the terminal back to the editor
 
 In the complete Linux worker, an input callback still received a key after the session picker or
@@ -304,8 +311,9 @@ compilation rules. We saw two kinds of islands in npm dependencies.
   the available memory even on the full worker.
 - **Gap islands** cover packages that scriptc aims to compile but cannot yet handle completely. The build
   succeeds. Unsupported statements compile to **guards that throw when executed**, called fences
-  ("deferred to runtime" in coverage). Only running the affected path reveals the problem. A fence in
-  module initialization can terminate the program at startup.
+  ("deferred to runtime" in coverage). The build log lists them under "statements defer to run time", and
+  `test/native-fences.test.mjs` fails on any that has not been reviewed. A fence in module initialization
+  can terminate the program at startup.
 
 The table summarizes the Pi worker's coverage report in `reached` mode.
 
@@ -316,6 +324,7 @@ The table summarizes the Pi worker's coverage report in `reached` mode.
 | `hosted-git-info` and `lru-cache` | Gap, resolved | Writing to a record with a dynamic key in `addHost` | **During module initialization.** | The hosted-git-info-lite adapter supplies `fromUrl` and the fields Pi reads. |
 | `cross-spawn`, `which` and `isexe` | Gap, resolved | Nonliteral spawnSync options and using `process.chdir` as a value | Only on Windows. | Use the cross-spawn-lite adapter. Native execution on Windows remains unverified. |
 | `diff` | Gap, resolved | Compound assignment to a field in `formatPatch` | **Yes.** An edit deleting all file contents failed in the native build. | diff-lite re-exports the original package and ports only `formatPatch`. |
+| `marked` | Gap, resolved | `title \|\| null` in the function that builds links and images | **Yes.** Any inline link or image ended the native terminal. | `patches/deps/javascript.json` rewrites the expression. |
 | `yaml` | Gap, remaining | `delete this.directives` | No. Pi uses only `parse(text)` with versions 1.1 and 1.2. | No workaround needed. See [yaml-minimatch-native.test.mjs](../test/yaml-minimatch-native.test.mjs). |
 | `minimatch` | Gap, remaining | A class extending a computed expression in `defaults` | No. Neither Pi nor its dependencies call `defaults`. | No workaround needed. The same test covers this case. |
 | `ignore` | Gap, resolved | The REPLACERS tuple, among other issues | Yes. | Use the ignore-lite adapter. |
