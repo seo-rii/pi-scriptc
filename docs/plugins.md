@@ -2,7 +2,7 @@
 
 Pi calls its plugins *extensions*: a module whose default export is a factory `(pi: ExtensionAPI) => void`
 that registers tools, event handlers, commands and so on. pi-scriptc supports them in two ways and keeps the two
-labelled separately in every report, as the plan (section 9) requires.
+labelled separately in every report, as the plan (section 9) requires. The table covers the native headless worker.
 
 | Level | What runs | Engine | Where the factory runs |
 | --- | --- | --- | --- |
@@ -89,8 +89,17 @@ with your configured model, run the following.
 out/bundle/pi-native --no-extensions --static-extensions all -p "Count the words in this sentence."
 ```
 
-Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` still means dynamic
-loading and requires Node and a separately built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit the host.
+Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` in the native headless worker
+requires Node and a separately built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit that extension host.
+
+### Interactive sessions and OAuth
+
+The TUI, the `--resume` selector and requests using a saved OAuth account run Pi's full CLI in Node.
+Both a stock build and a private bundle include that CLI under `pi-package/dist/`. The CLI uses the same
+compiled extension selection and loads runtime extensions through Pi's own loader in the same process.
+Its manifest shows `runtime` as `node-cli` and reports explicit dynamic extensions as `in-process`.
+For example, `out/bundle/pi-native --resume --static-extensions all` uses the bundled factories after selection.
+Set `PI_SCRIPTC_NODE` to choose a Node executable (22.19 or later).
 
 ## Dynamic extension host protocol (`pi-ext-host/1`)
 

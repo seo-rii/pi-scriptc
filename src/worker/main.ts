@@ -1,5 +1,5 @@
 // pi-native: native print, JSON, RPC and session operations. Start the packaged
-// Pi CLI only for commands that need its interactive terminal or OAuth flows.
+// Pi CLI for its interactive terminal, full catalog and account flows.
 //
 // This is a trimmed copy of the non-interactive path of Pi's main() (packages/coding-agent/src/main.ts at the
 // pinned commit). Every step below calls Pi's own code: parseArgs, SessionManager, SettingsManager,
@@ -247,16 +247,22 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})\n` +
 			"  -p, --print                        Print the result and exit instead of opening the TUI\n" +
 			"  --mode json|rpc                    Emit events or accept RPC commands\n" +
+			"  --model <provider/id>              Select a model, e.g. openai/gpt-4o\n" +
+			"  --provider <id> --model <model>    Select a provider and model separately\n" +
+			"  @<file>                            Attach text or an image to your prompt\n" +
+			"  --agent-dir <dir>                  Choose the directory for settings, models and credentials\n" +
 			"  -r, --resume                       Pick a saved session in the terminal\n" +
 			"  -c, --continue                     Continue the latest session\n" +
 			"  --session <path|id>                Open a session by path or local ID prefix\n" +
 			"  --fork <path|id>                   Fork a session into the current directory\n" +
 			"  --export <file> [output]           Export a session to HTML and exit\n" +
-			"  auth login <provider>              Sign in with Pi (see auth --help)\n" +
+			"  auth login <provider>              Sign in with Pi (see auth --help for check and logout)\n" +
 			"  --list-models [search]             Show models in Pi's catalog\n" +
 			"  --static-extensions all|none|a,b   Select compiled extensions\n" +
 			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)\n" +
-			"Interactive mode, the session picker, auth and full catalog use Node 22.19+ (PI_SCRIPTC_NODE).",
+			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.\n" +
+			"Interactive mode, --resume, auth, saved OAuth, --list-models, image conversion and\n" +
+			"dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE).",
 		);
 		process.exit(0);
 	}

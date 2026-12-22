@@ -4,20 +4,23 @@
 네이티브 실행 파일로 컴파일하는 연구용 harness다. Pi 소스를 다시 쓰지 않고, 고정한 upstream 위에 작은 patch와 overlay만
 얹는다. 같은 소스로 Node 번들도 만들어 동작과 성능을 비교할 수 있다.
 
-> 상태: 진행 중. 아래 "현재 상태"를 본다.
+## 지원 범위
 
-## 범위
+`pi-native` 하나로 터미널에서 대화하거나 스크립트에서 실행할 수 있다. **API 키로 실행하는 일반적인
+print·JSON·RPC 작업에는 Node가 필요 없다.** 대화형 화면과 계정 로그인은 함께 배포하는 원본 Pi CLI가 맡는다.
 
-포함(headless worker):
+| 작업 | 실행 방식 |
+| --- | --- |
+| `-p`, `--mode json`, `--mode rpc` | 네이티브 워커 |
+| 세션 저장, `--continue`, `--session`, `--fork`, `--export` | 네이티브로 가능. `--export`는 모델이나 확장도 시작하지 않는다 |
+| OpenAI Responses, Anthropic Messages, OpenAI 호환 Chat Completions | API 키와 네이티브 HTTP 스트리밍 |
+| PNG·JPEG·GIF·WebP 입력 | 크기 제한 안에서는 원본을 전송한다. 변환이나 축소가 필요할 때 Node와 Photon을 실행한다 |
+| TUI, `--resume` 선택기, `--list-models`, `auth`, 저장된 OAuth 계정 사용 | 요청한 명령 동안 원본 Pi CLI를 Node에서 실행한다 |
+| 정적 확장과 동적 확장 | [확장 지원 수준](#확장-지원-수준)에 따라 네이티브 실행 또는 Node 호스트를 사용한다 |
 
-- print(`-p`), json(`--mode json`), rpc(`--mode rpc`) 모드
-- OpenAI 호환 chat completions provider 하나 (`models.json`으로 지정)
-- 내장 도구 `read`, `write`, `edit`, `ls`, `grep`, `find`, `bash`
-- 세션 저장과 `--continue`
-- 확장(플러그인): 정적(컴파일 포함) + 동적(Node sidecar) — [docs/plugins.md](docs/plugins.md)
-
-포함하지 않음: interactive TUI, `--resume` 선택기, `--export`, `--fork`, 다른 provider API(Anthropic, Bedrock,
-Responses API 등), 이미지 처리, OAuth 로그인. 요청하면 명시적으로 거부하거나 오류를 낸다.
+네이티브 워커에는 `read`, `write`, `edit`, `ls`, `grep`, `find`, `bash` 도구가 있다.
+Bedrock 등 나머지 SDK와 이미지 생성은 네이티브 API에 포함되지 않는다.
+Node가 필요한 기능은 Node 22.19 이상을 사용한다. 경로를 직접 지정하려면 `PI_SCRIPTC_NODE`를 설정한다.
 
 ## 확장 지원 수준
 
@@ -28,11 +31,12 @@ Responses API 등), 이미지 처리, OAuth 로그인. 요청하면 명시적으
 | E2 | 정적 확장의 command, UI dialog(rpc) | 예 | 같음 |
 | E3 | 실행 시 지정하는 동적 확장 (`-e path.ts`, settings, package) | 예, **Node 필요** | Pi 원본 loader + Node sidecar(실제 jiti)가 모듈만 import |
 
-E3에서도 handler 순서, 차단, 결과 수정은 native 쪽 Pi 원본 runner가 결정한다. sidecar는 확장 코드를 실행하는 곳일 뿐이다.
+헤드리스 E3에서는 네이티브 Pi runner가 handler 순서, 차단, 결과 수정을 결정한다.
+TUI와 OAuth처럼 Pi CLI 전체를 실행하는 경우에는 같은 정적 확장 목록을 사용하고 동적 확장도 그 프로세스에서 실행한다.
 
 ## 빌드
 
-필요한 것: git, Node 22 이상(비교군·테스트), 그리고 `toolchain`이 설치하는 Node 24 + scriptc 0.5.2. native 링크에는
+빌드에는 git, Node 22.19 이상(비교군·테스트), 그리고 `toolchain`이 설치하는 Node 24와 scriptc 0.5.2가 필요하다. native 링크에는
 Linux(glibc)에서 clang, Windows 대상에는 zig 0.15.2 이상이 필요하다(0.14.1은 scriptc 0.5.2 runtime 링크에 실패).
 Windows worker의 cross-build는 Intl overlay를 만든 zig 0.16.0으로 확인했다([docs/scriptc-findings.md](docs/scriptc-findings.md) 7.2). Pi의
 `grep`/`find` 도구는 `rg`와 `fd`(`fdfind`)를 쓴다. conformance는 offline으로 돌리므로 미리 설치해야 한다.
@@ -58,6 +62,8 @@ node scripts/build-worker.mjs
 ```
 
 결과물은 `out/node/pi-worker.mjs`(Node 번들), `out/native/pi-native`(native), `out/native/pi-ext-host.mjs`(동적 확장 호스트)다.
+복사할 때는 실행 파일 옆의 **`pi-package/`를 통째로** 옮긴다. 이 디렉터리에 Pi의 테마, HTML 템플릿,
+대화형 CLI, 이미지 처리 코드와 WASM이 들어 있다. 대상 머신에 Pi나 전용 npm 패키지를 따로 설치할 필요는 없다.
 `--node-only`로 Node 번들과 확장 호스트를, `--native-only`로 네이티브 워커를 따로 빌드할 수 있다.
 기본 빌드는 바이너리의 심볼을 제거하고 중간 LLVM 파일을 남기지 않는다. 디버깅할 때는 `--debug-artifacts`를 추가한다.
 
@@ -83,7 +89,7 @@ out/bundle/pi-native --help
 ```
 
 이렇게 만든 워커는 두 확장을 기본으로 켠다. 빌드할 때는 Node와 scriptc가 필요하다.
-정적 확장만 사용하면 실행할 때는 Node가 필요 없다. 다른 머신으로 옮길 때는 `pi-package/`를 포함한
+정적 확장 자체는 네이티브 워커에서 Node 없이 실행한다. 다른 머신으로 옮길 때는 `pi-package/`를 포함한
 출력 디렉터리 전체를 복사한다.
 
 이미 빌드한 CLI로 파일이나 폴더를 넣을 수도 있다. 아래 예시의 경로는 자신의 확장 경로로 바꾼다.
@@ -103,12 +109,82 @@ out/native/pi-native bundle ./my-extension.ts -e team=./plugins/team --out out/t
 
 ## 실행
 
+### 모델과 이미지
+
+OpenAI는 `OPENAI_API_KEY`, Anthropic은 `ANTHROPIC_API_KEY`를 환경에 설정한 뒤 실행할 수 있다.
+두 제공자의 채팅 모델 목록은 빌드에 포함된다. 제공자 ID를 명시하면 여러 계정이 있을 때도 사용할 모델을 정확히 고를 수 있다.
+
 ```bash
-out/native/pi-native -p "README를 요약해" --provider fixture --model fixture-model --static-extensions word-count --run-manifest run.json
+out/native/pi-native -p --model openai/gpt-4o "작업 디렉터리의 README를 요약해"
+out/native/pi-native --mode json --model anthropic/claude-sonnet-4-6 "변경한 파일을 설명해"
+out/native/pi-native -p --model openai/gpt-4o @screenshot.png "표에 있는 수치를 읽어 줘"
+```
+
+이미지 입력을 지원하는 모델에 `@파일`을 전달한다. `read` 도구로 읽은 이미지에도 같은 제한을 적용한다.
+기본 한도는 가로와 세로 각각 2,000픽셀, Base64로 인코딩한 크기 4.5 MiB 미만이다.
+모델별 제한이 있으면 해당 값을 사용한다. 변환이 필요한데 Node를 실행할 수 없으면 이미지가 생략됐다는 안내를 남긴다.
+
+사용자 지정 서버는 에이전트 디렉터리의 `models.json`에 등록한다. `api`에 `openai-completions`,
+`openai-responses`, `anthropic-messages` 중 서버가 지원하는 형식을 지정한다. 아래는 로컬 엔드포인트의 예다.
+
+```json
+{
+  "providers": {
+    "local": {
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "apiKey": "LOCAL_MODEL_KEY",
+      "models": [{ "id": "my-model" }]
+    }
+  }
+}
+```
+
+### 대화와 세션
+
+입출력이 모두 터미널이면 기본으로 TUI가 열린다. 입력을 파이프로 보내거나 출력을 리다이렉트하면 자동으로 print 모드가 된다.
+
+```bash
+out/native/pi-native
+out/native/pi-native --resume
+out/native/pi-native --resume -p "선택한 대화의 다음 작업을 정리해"
+out/native/pi-native --continue -p "방금 설명한 부분을 더 자세히 알려 줘"
+out/native/pi-native --fork ./session.jsonl --session-id review-copy -p "이 대화를 검토해"
+out/native/pi-native --session review-copy -p "검토 내용을 요약해"
+out/native/pi-native --export ./session.jsonl report.html
+```
+
+`--resume`에서 Enter로 대화를 고르고 Esc로 취소한다. 파이프에서는 `--session <경로 또는 ID>`나
+`--continue`를 쓴다. `--fork`는 파일 경로나 세션 ID 접두사를 받아 현재 디렉터리용 복사본을 만든다.
+다른 프로젝트의 세션도 복제할 수 있다. `--export`의 출력 이름을 생략하면 현재 디렉터리에
+`pi-session-<이름>.html`을 만든다. HTML에 대화와 도구 결과가 포함되므로 공유 전에 내용을 확인한다.
+
+### OAuth 로그인
+
+터미널에서 원하는 제공자로 로그인한다. 아래 예는 OpenAI Codex 계정을 사용한다.
+
+```bash
+out/native/pi-native auth login openai-codex
+out/native/pi-native auth check --provider openai-codex --json
+out/native/pi-native --list-models openai-codex
+out/native/pi-native auth logout openai-codex
+```
+
+TUI에서는 `/login`을 사용할 수 있다. 자격 증명은 원본 Pi와 같은 에이전트 디렉터리의 `auth.json`에 저장한다.
+별도 디렉터리를 지정하려면 각 명령에 `--agent-dir <경로>`를 붙이거나 `PI_CODING_AGENT_DIR`를 설정한다.
+OAuth 계정으로 `-p`를 실행하면 Pi CLI가 토큰을 갱신하고 요청도 처리한다. 저장된 OAuth 계정이 있고 제공자를
+명시하지 않으면 원본 Pi가 계정을 선택한다. 예를 들어 다른 계정을 유지하면서 로컬 서버를 네이티브로 쓰려면
+`--model local/my-model`을 지정한다.
+
+### 확장과 실행 기록
+
+```bash
+out/native/pi-native -p "README 단어 수를 세어 줘" --model local/my-model --static-extensions word-count --run-manifest run.json
 ```
 
 - `--static-extensions all|none|a,b`로 실행할 정적 확장을 고른다. 일반 빌드의 기본값은 `none`, `bundle`로 만든 워커의 기본값은 `all`이다.
-- `--run-manifest <file>` : 빌드·런타임·확장 정보를 JSON으로 기록. API 키 인자는 `<redacted>`로 남고, 세션 내용은 쓰지 않는다.
+- `--run-manifest <file>`로 빌드·런타임·확장 정보를 JSON으로 기록한다. Pi CLI로 넘긴 실행은 `runtime`이
+  `node-cli`다. API 키 인자는 `<redacted>`로 가리며 `auth` 명령은 기록하지 않는다. 명령줄에 넣은 일반 프롬프트는 기록된다.
 - 동적 확장(`-e`)은 `PI_SCRIPTC_EXT_HOST`(기본: 실행 파일 옆 `pi-ext-host.mjs`)와 `PI_SCRIPTC_NODE`(기본: `node`)를 쓴다.
   워커는 첫 동적 확장을 불러올 때 Node를 한 번 시작한다. 같은 워커의 다른 동적 확장과 RPC 요청도 이 프로세스를 쓴다.
   확장이 도구를 등록하거나 첫 프롬프트를 변경할 수 있어 등록 코드는 첫 모델 요청 전에 실행한다.
@@ -132,6 +208,16 @@ node --test --test-concurrency=1 test/headless-startup.test.mjs test/model-confi
 node --test test/conformance.test.mjs test/native-compaction.test.mjs
 ```
 
+다음 검사는 임시 홈과 로컬 모의 서버를 사용한다. Linux에서 터미널과 OAuth 기기 로그인을 검증할 때는
+util-linux의 `script`가 필요하다. 실제 계정, 브라우저, 유료 API를 사용하지 않는다.
+
+```bash
+PI_SCRIPTC_REQUIRE_NATIVE=1 node --test --test-concurrency=1 \
+  test/session-commands.test.mjs test/image-input.test.mjs test/cli-host.test.mjs \
+  test/cli-dispatch.test.mjs test/cli-oauth.test.mjs test/native-catalog.test.mjs \
+  test/anthropic.test.mjs test/responses.test.mjs
+```
+
 ```bash
 node scripts/run-probes.mjs
 ```
@@ -142,6 +228,7 @@ conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Nod
 ## 벤치마크
 
 벤치마크는 로컬 모의 서버를 사용한다. 외부 모델 호출이나 API 키는 필요 없다.
+아래 수치는 TUI와 새 제공자 지원을 추가하기 전에 측정한 헤드리스 워커의 기록이다.
 Linux에서는 워커와 자식 프로세스의 메모리 사용량도 측정한다.
 플러그인 비교에는 동적 확장 호스트를 개선한 일반 빌드를 사용했다.
 그 아래의 Node 없는 실행과 PGO 결과는 `bundle` 명령과 자동 압축 저장 수정을 추가하기 전에 측정했다.

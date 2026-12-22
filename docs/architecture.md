@@ -49,15 +49,16 @@ Pi의 최소 Node(22.19)와 scriptc 개발 도구가 요구하는 Node(24)를 �
 
 ## native profile의 경계
 
-native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). island가 필요한 코드는 profile에서 빼거나 대체한다.
+native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). 대화형 CLI, 동적 확장, 이미지 변환에
+필요한 Node 코드는 별도 프로세스에서 실행한다. [명령별 실행 방식](../README.md#지원-범위)을 참고한다.
 
 | 영역 | 처리 | 근거 |
 | --- | --- | --- |
-| `openai` SDK | `openai-lite` adapter (chat completions 스트리밍만) | SDK 전체는 coverage 단계에서 메모리 부족, 타입 표현 불가 |
-| Responses API | 호출 시 명시적 오류 | profile 밖 |
+| OpenAI SDK | `openai-lite`가 Chat Completions와 Responses의 HTTP 요청 및 SSE 디코딩을 공유한다 | SDK 전체의 타입과 런타임을 컴파일할 필요가 없다 |
+| Anthropic SDK | `anthropic-lite`가 Messages HTTP 응답을 Pi에 전달한다 | 원본 Pi가 SSE, 추론, 도구 호출과 스레드 재시도를 처리한다 |
 | `chalk` | `chalk-lite` (chalk 6의 색상 감지 이식) | chalk의 동적 객체 모델 |
 | `highlight.js` | `highlight-lite` (escape만, 강조 없음) | CJS island |
-| Photon(이미지) | `photon-lite` (호출 시 오류), `loadPhoton()`은 null | WASM/CJS. 이미지 처리는 profile 밖 |
+| Photon(이미지) | 크기·포맷·EXIF 방향은 워커에서 확인하고 변환만 `image-host.cjs`에서 처리한다 | Photon은 CommonJS와 WASM을 함께 로드한다 |
 | `readline` | `line-reader.ts` | child process stdout에 대한 `createInterface` 미지원 |
 | `ignore` (gitignore 규칙) | `ignore-lite` (ignore@7.0.8의 TS 이식, 쓰는 API만) | npm 패키지가 gap island(SC8005). Node에서 실제 패키지와, native에서 Node와 출력이 같은지 `test/ignore-lite.test.mjs`가 확인 |
 | `proper-lockfile` (auth, settings, trust, MCP OAuth, 업데이트 lock) | `proper-lockfile-lite` (proper-lockfile@4.1.2와 retry@0.12.0의 lock 경로 이식) | `fs`를 값으로 전달(gap fence), retry·signal-exit는 object-model island. signal 정리는 빠짐(scriptc에 `process.listeners`가 없음, adapter 머리말). `test/proper-lockfile-lite.test.mjs`가 확인 |
@@ -66,9 +67,9 @@ native profile은 **Node islands를 쓰지 않는다**(`nodeIslands: []`). islan
 | `diff` | `diff-lite` (실제 패키지 재수출 + `formatPatch` 이식) | 파일을 모두 지우는 edit에서 native fence |
 | 확장 import(jiti) | Node sidecar (`ext-sidecar.ts`) | jiti/Babel은 런타임 TS 컴파일러 |
 | 확장 모듈 해석 | `extension-resolution-sidecar.ts` (patch 0014) | `require.resolve`, 전체 패키지 가상 모듈 표 |
-| 등록된 API 구현 | `builtin-apis-native.ts` (patch 0015): `openai-completions` 하나 | 나머지 10개 API(Bedrock, Anthropic, Codex WebSocket 등)가 미지원 기능을 많이 씀 |
-| 내장 provider 카탈로그 | `providers-all-native.ts`: 빈 카탈로그 | 모델은 `models.json`과 확장에서 온다. 카탈로그 전체가 OAuth 동적 import를 끌어들임 |
-| `compat.ts`의 재수출(이미지 생성, legacy alias) | `compat-surface-native.ts` (patch 0016) | 위와 같음 |
+| 등록된 API 구현 | `builtin-apis-native.ts`에 `openai-completions`, `openai-responses`, `anthropic-messages`를 등록한다 | 런타임에 모듈 경로를 계산하는 동적 import를 피한다 |
+| 내장 provider 카탈로그 | `providers-all-native.ts`가 OpenAI와 Anthropic 채팅 모델을 제공한다 | 고정된 JSON을 사용해 OAuth 모듈을 불러오지 않고도 API 키로 실행한다 |
+| `compat.ts`의 재수출(이미지 생성, legacy alias) | `compat-surface-native.ts` (patch 0016) | 전체 SDK의 지연 로딩 코드를 네이티브 의존성에서 제외한다 |
 | OpenRouter 카탈로그 개인화 | `openrouter-native.ts`: 카탈로그를 그대로 반환 | 내장 OpenRouter provider가 profile에 없음 |
 
 ### profile 치환(substitution)
@@ -99,7 +100,9 @@ HTTP 대기 시간 설정을 읽을 때는 파서만 불러온다. 패키지 버
 `models.json`을 읽을 때 미리 생성한 `Check`를 호출하고, 실패한 경우에만 원래 스키마와 `Errors`로 진단을 만든다.
 [검사기 생성 스크립트](../scripts/gen-model-check.mjs)는 공급자·모델·재정의에서 이름과 제약이 모두 같은
 필드를 찾아 컴파일용 복사본에만 TypeBox 참조를 넣는다. 이렇게 하면 같은 검사 코드가 여러 번 생성되지 않는다.
-JSON을 읽어서 새로 만든 객체는 바로 재귀적으로 동결한다.
+Node에서는 JSON을 읽어서 새로 만든 객체를 재귀적으로 동결한다. scriptc는 `modelOverrides`처럼
+키가 동적인 중첩 객체에서 `Object.freeze`를 지원하지 않아, 네이티브 워커는 원본을 내부에 보관하고
+`getProvider()`를 호출할 때 복사본을 준다.
 목록을 합칠 때는 채팅 모델별 첫 위치를 `Map`에 기록해 같은 ID를 원래 위치에서 교체한다.
 모델과 공급자 설정에 API와 기본 URL이 모두 있으면 기존 모델을 순회해 기본값을 찾는 단계도 생략한다.
 
@@ -110,6 +113,9 @@ JSON을 읽어서 새로 만든 객체는 바로 재귀적으로 동결한다.
 
 `openai-lite`의 SSE 디코더는 한 줄과 빈 줄이 한 청크에 오면 바로 처리한다. 여러 줄이 한꺼번에 오면
 줄바꿈을 한 번 정규화한 뒤 분리한다. 청크 끝의 미완성 줄과 CR 상태는 다음 청크까지 보존한다.
+요청별 모델 옵션은 원본 객체에서 복사한다. scriptc가 제네릭 타입에 선언된 필드만 복사하면서
+세션 ID, 추론 강도, 캐시 설정을 누락하는 문제를 막는다. 스트림 시작 시점에는 첫 메시지를 복사해 둔다.
+소비자가 시작 이벤트를 읽기 전에 도착한 델타나 응답 ID가 시작 이벤트에 섞이지 않도록 하기 위해서다.
 
 ### 긴 대화에서 반복되는 작업
 
@@ -160,7 +166,33 @@ print·json 모드는 끝날 때 동적 확장 host를 명시적으로 종료한
 `ref`/`unref`가 없어서, host가 프로세스를 붙잡지 않게 하는 일을 child 하나의 `ref`/`unref`로만 한다. Node에서는 열린 pipe가
 프로세스를 붙잡으므로 명시적 종료가 필요하다. rpc 모드는 입력이 끝나면 Pi 원본 `shutdown()`이 `process.exit`로 끝낸다.
 
-interactive TUI, `--resume` 선택기, `--export`, `--fork`는 포함하지 않았고 요청하면 명시적으로 거부한다.
+### 세션과 터미널
+
+`src/worker/session-commands.ts`는 `--export`를 모델 초기화 전에 처리한다. 예전 JSONL을 내보낼 때는
+메모리에서 형식을 갱신한다. `--fork`는 현재 디렉터리의 세션 ID와 접두사를 먼저 확인하고,
+다른 프로젝트까지 검색해 새 세션에 원본 경로를 기록한다. 두 명령은 원본의 마지막 줄도 수정하지 않는다.
+
+입력과 출력이 모두 TTY이고 print·JSON·RPC 모드를 지정하지 않았으면 `src/worker/cli-host.ts`가
+원본 Pi CLI를 실행하고 표준 입출력을 물려준다. `--resume`은 터미널에서만 허용하며 선택이 끝나면
+`--resume -p` 같은 나머지 옵션도 같은 CLI에서 처리한다. 원본 프로세스의 종료 코드를 반환한다.
+
+### 계정과 모델
+
+`auth`는 Pi의 전용 인자 파서로 직접 전달한다. 일반 프롬프트로 해석하거나 실행 기록에 남기지 않는다.
+워커는 헤드리스 요청에서 `ReadOnlyAuthStorage.list()`로 저장된 제공자 ID와 인증 종류를 확인한다.
+인라인 키가 없고 선택한 계정이 OAuth이면 토큰 처리와 모델 호출을 함께 원본 Pi CLI에 맡긴다.
+제공자를 생략해 계정 선택이 필요한 경우도 같다. Anthropic의 워크로드 ID 연동은 전체 SDK를 쓰는 이 경로에서 처리한다.
+저장된 API 키, 환경 변수, `--api-key`는 네이티브에서 해석할 수 있다.
+
+### 배포 디렉터리
+
+`scripts/build-cli-host.mjs`는 고정된 Pi CLI와 모델 데이터에 워커의 확장 목록을 연결한다.
+`pi-package/dist/pi-cli-host.mjs`가 진입점이고, SDK와 OAuth 모듈은 `dist/cli-host/`에서 필요한 시점에 불러온다.
+실행할 코드는 항상 워커 파일 옆에서 찾는다. 프로젝트나 `PI_PACKAGE_DIR`가 가리키는 위치에서 호스트를 실행하지 않는다.
+
+`scripts/build-image-host.mjs`는 이미지 처리에 쓰는 Photon과 WASM을 `pi-package/dist/photon/`에 함께 둔다.
+워커가 변환을 요청하면 `image-host.cjs`가 표준 입력으로 받은 이미지를 처리해 결과를 반환하고 종료한다.
+TUI는 같은 Photon 파일을 사용한다.
 
 ## 확장
 
