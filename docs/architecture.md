@@ -214,7 +214,9 @@ and credential types. If the user supplies no inline key and the selected accoun
 handles both token management and the model request. The CLI also handles account selection when the
 provider is unspecified and OAuth credentials are present, Anthropic workload identity federation through
 the full SDK, and `--list-models`. The native worker can resolve stored API keys, environment variables and
-`--api-key`.
+`--api-key`. In RPC mode, a `models.json` file can configure a second provider using only an endpoint
+and a key. The worker makes both built-in catalogs available for resolution so `set_model` can select
+that provider after startup. Pi still filters the available models by credentials.
 
 ### Distribution layout
 
@@ -226,6 +228,10 @@ directory nor a `PI_PACKAGE_DIR` override controls which host runs.
 `scripts/build-image-host.mjs` places Photon and its WebAssembly file under `pi-package/dist/photon/`.
 For a conversion, `image-host.cjs` reads the image from stdin, returns the result and exits. The TUI uses
 the same Photon files.
+
+The release archives keep `icudt78l.dat` alongside the executable for ICU, together with the dynamic
+extension host and the full `pi-package/` tree. The [Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
+copies the ICU file from the verified runtime pack before packaging.
 
 ## Extensions
 

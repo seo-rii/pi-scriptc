@@ -376,6 +376,18 @@ See `out/conformance/report.json` and `out/probes/report.json` after running the
 - A review of silent layout-copy differences and all 728 SC6001 warnings identified three behavior
   changes. Patches address two. See [the remaining difference](docs/scriptc-findings.md#16-review-of-all-728-sc6001-warnings-reachable-from-the-worker).
 
+### Windows x64 release checks
+
+The v0.1.0 cross-build ships a 62.3 MiB `pi-native.exe`. Under Wine 11 on Linux, the extracted
+executable and Windows Node 22.23.3 each passed 23 checks covering session files, CLI dispatch,
+images and OpenAI Responses.
+
+All 10 comparable conformance scenarios produced matching output. Both runtimes also passed
+the separate cancellation check. The suite reported **40 of 43 checks passed**. In one scenario,
+Git Bash printed a Cygwin warning before `safe`, failing both exact-output checks and their parent.
+The protected files were unchanged and both disallowed operations were blocked. The Windows
+native CI job was skipped. See the [build and test notes](docs/scriptc-findings.md#72-building-the-native-windows-worker-on-linux).
+
 ### Earlier Windows results
 
 These results predate the performance optimizations.

@@ -315,16 +315,28 @@ Building directly on a Windows host remains blocked.
 
 ### 7.2 Building the native Windows worker on Linux
 
-Put Zig 0.16.0 on `PATH`. This is the version used to build the overlay and the combination we verified.
+Follow the [build instructions](../README.md#build) through the staging step and put Zig 0.16.0 on
+`PATH`. Building from source requires access to the private ICU overlay. If you only want to run Pi,
+download the [Windows x64 ZIP](https://github.com/seo-rii/pi-scriptc/releases) and extract it in full.
+
+Set `overlay` to your local checkout of `scriptc-intl-windows`. The commands below install the
+Windows runtime in the project toolchain and select that pack for the cross-build.
 
 ```bash
+overlay=/path/to/scriptc-intl-windows
+pack="$PWD/toolchain/node_modules/@scriptc/runtime-win32-x64-msvc"
 npm install --prefix toolchain --no-save --force @scriptc/runtime-win32-x64-msvc@0.5.2
-node <scriptc-intl-windows>/bin/scriptc-intl-windows.mjs install --pack toolchain/node_modules/@scriptc/runtime-win32-x64-msvc
-SCRIPTC_TARGET=x86_64-windows-gnu node scripts/build-worker.mjs --native-only
+node "$overlay/bin/scriptc-intl-windows.mjs" install --pack "$pack"
+node "$overlay/bin/scriptc-intl-windows.mjs" status --pack "$pack"
+SCRIPTC_RUNTIME_PACK="$pack" SCRIPTC_TARGET=x86_64-windows-gnu node scripts/build-worker.mjs
+cp "$pack/artifacts/icu/icudt78l.dat" out/native/
+node "$overlay/test/pe-exports.mjs" out/native
 ```
 
-The build produces `out/native/pi-native.exe` (about 79 MiB, PE32+, no export table) and `icudt78l.dat`
-(ICU data). Keep the data file in the same directory as the executable. The build took about five minutes.
+Ship `pi-native.exe`, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together from `out/native/`.
+The v0.1.0 cross-build produced a 62.3 MiB PE32+ executable with no export table. The compiler left the
+ICU data in the runtime pack, so the copy step above is explicit. An earlier build produced a roughly
+79 MiB executable and took about five minutes.
 
 To run conformance tests on Windows, build the Node worker and extension host on Windows with
 `node scripts/build-worker.mjs --node-only`, then put the two cross-compiled files in `out/native/`.
@@ -333,6 +345,16 @@ The private overlay repository requires a token with read access in the `SCRIPTC
 secret. Without it, the workflow issues a warning and skips both jobs.
 
 ### 7.3 Verification results
+
+For v0.1.0, we extracted the Windows x64 ZIP and ran the packaged executable under Wine 11 with
+Windows Node 22.23.3, Git for Windows 2.56.1.2, ripgrep 16.0.0 and fd 10.5.2. All 23 CLI dispatch,
+session, image and Responses tests passed in each runtime. The conformance suite matched all
+10 comparable scenarios, and both runtimes cancelled the RPC request correctly. The same
+`static-guards-print` warning described below accounts for the three failed checks out of 43.
+We verified the two protected files, both blocked tool calls and the final `safe` line separately.
+The test expectations are unchanged. These are Wine results. The native Windows CI job was skipped.
+
+#### Earlier tests
 
 **On Wine 9.0 (Linux), all 10 conformance scenarios that compare Node and native output matched after
 normalization.** The eleventh scenario, `rpc-abort`, sets `compare: false` and checks each runtime separately.
