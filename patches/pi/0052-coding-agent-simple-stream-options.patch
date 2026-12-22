@@ -1,0 +1,13 @@
+--- a/packages/coding-agent/src/core/provider-composer.ts
++++ b/packages/coding-agent/src/core/provider-composer.ts
+@@ -633,7 +633,9 @@
+ 	const streamWith = (
+ 		model: Model<Api>,
+ 		context: TranscriptContext,
+-		options: StreamOptions | undefined,
++		// pi-scriptc: preserve both call shapes. Narrowing to StreamOptions here drops
++		// reasoning and thinkingBudgets before streamSimple receives them.
++		options: StreamOptions | SimpleStreamOptions | undefined,
+ 		simple: boolean,
+ 	): AssistantMessageEventStream =>
+ 		lazyStream(
