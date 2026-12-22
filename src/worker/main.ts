@@ -37,7 +37,6 @@ import { collectSettingsDiagnostics, deduplicateDiagnostics } from "pi-src/codin
 import { SettingsManager } from "pi-src/coding-agent/src/core/settings-manager.ts";
 import { hasTrustRequiringProjectResources } from "pi-src/coding-agent/src/core/trust-manager.ts";
 import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnostics-stderr.ts";
-import { InteractiveMode } from "pi-src/coding-agent/src/modes/interactive/interactive-mode.ts";
 import { runPrintMode } from "pi-src/coding-agent/src/modes/print-mode.ts";
 import { runRpcMode } from "pi-src/coding-agent/src/modes/rpc/rpc-mode.ts";
 import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
@@ -49,7 +48,6 @@ import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
 import { createProjectTrustResolver } from "./project-trust.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
-import { pickSession } from "./session-picker.ts";
 
 export type { StaticExtension } from "./flags.ts";
 
@@ -324,6 +322,9 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		(envSessionDir ? expandTildePath(envSessionDir) : undefined) ??
 		startupSettingsManager.getSessionDir();
 	if (parsed.resume && !parsed.noSession && !parsed.session) {
+		// Load the terminal UI only when a screen opens. Its Markdown, editor and
+		// highlighting modules account for about half of the startup time.
+		const { pickSession } = await import("./session-picker.ts");
 		const selected = await pickSession(cwd, sessionDir, startupSettingsManager);
 		if (!selected) {
 			console.log("No session selected");
@@ -481,6 +482,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		initialImages = built.initialImages;
 	}
 	if (mode === "interactive") {
+		const { InteractiveMode } = await import("pi-src/coding-agent/src/modes/interactive/interactive-mode.ts");
 		const terminalMode = new InteractiveMode(runtime, {
 			initialMessage,
 			initialImages,

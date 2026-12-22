@@ -60,6 +60,40 @@ test("loading worker services omits interactive renderers, HTTP dispatcher and s
 	assert.deepEqual(modules.filter((name) => unwanted.test(name)), []);
 });
 
+// The services above can stay small while an import in src/worker loads the terminal for every mode. Follow only
+// static imports from the worker's entry. Dynamic ones load when a screen opens.
+test("print, JSON and RPC startup loads no interactive screen, editor or Markdown parser", async () => {
+	const entry = "src/worker/cli.ts";
+	const { metafile } = await esbuild.build({
+		absWorkingDir: root,
+		entryPoints: [entry],
+		outfile: join(work, "worker.mjs"),
+		bundle: true,
+		write: false,
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		tsconfig: join(root, "tsconfig.json"),
+		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
+		plugins: [keepPiAiSideEffects],
+		metafile: true,
+	});
+	const importers = new Map([[entry, undefined]]);
+	for (const file of importers.keys()) {
+		for (const { path, kind } of metafile.inputs[file]?.imports ?? []) {
+			if (kind !== "dynamic-import" && !importers.has(path)) importers.set(path, file);
+		}
+	}
+	const terminal = /\/marked\/|\/tui\/src\/(?:index|tui-(?:alt|main)-screen|components\/(?:editor|markdown))\.ts$|\/interactive-mode\.ts$|\/startup-ui\.ts$/;
+	assert.ok(Object.keys(metafile.inputs).filter((file) => terminal.test(file)).length >= 5, "the worker contains the terminal");
+	const loaded = [...importers.keys()].filter((file) => terminal.test(file)).map((file) => {
+		const chain = [file];
+		while (importers.get(chain[0])) chain.unshift(importers.get(chain[0]));
+		return chain.join(" -> ");
+	});
+	assert.deepEqual(loaded, []);
+});
+
 test("Unicode width and shared segmenters still work when requested", () => {
 	assert.equal(services.visibleWidth("a한👩‍💻"), 5);
 	assert.equal(services.getGraphemeSegmenter(), services.getGraphemeSegmenter());

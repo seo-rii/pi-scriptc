@@ -99,6 +99,10 @@ differences from differences in the selected implementations.
 
 The worker's theme and tool renderers import the Pi code they need from `tui/src/pi-scriptc/headless.ts`.
 This keeps the service layer independent of the interactive screen, editor and Markdown parser.
+`src/worker/main.ts` imports the terminal UI and the session picker with `import()` when a screen opens, and
+patch 0066 does the same for the project trust prompt. scriptc compiles those modules into the executable but
+runs their top-level code only at that point. `test/headless-startup.test.mjs` follows the static imports from
+`src/worker/cli.ts` and fails if one of them reaches the terminal modules.
 Extensions that import `@earendil-works/pi-tui` directly still see the full public API. The worker creates
 and shares each `Intl.Segmenter` for word and grapheme boundaries on first use.
 
