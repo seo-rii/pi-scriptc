@@ -58,5 +58,5 @@ export async function runProvider(t, runtime, { api, turns, model, args, files =
 	const records = stdout.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
 	const messages = records.filter((r) => r.type === "message_end" && r.message.role === "assistant").map((r) => r.message);
 	assert.ok(messages.length, stderr || stdout.slice(-500));
-	return { requests, messages, code, stderr };
+	return { requests, messages, records, code, stderr };
 }

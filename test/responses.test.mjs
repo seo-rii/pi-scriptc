@@ -69,6 +69,12 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(first.body.tools[0].type, "function");
 		assert.equal(first.body.tools[0].name, tool.name);
 		assert.equal(first.body.input.at(-1).content[0].text, "test prompt");
+		const starts = result.records.filter((r) => r.type === "message_start" && r.message.role === "assistant");
+		assert.equal(starts.length, 2);
+		for (const { message } of starts) {
+			assert.equal(message.responseId, undefined);
+			assert.deepEqual(message.content, []);
+		}
 		assert.equal(messages[0].stopReason, "toolUse");
 		assert.equal(messages[0].content[0].thinking, "Count");
 		assert.equal(messages[0].content[1].id, "call_1|fc_1");

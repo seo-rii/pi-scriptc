@@ -230,12 +230,6 @@ async function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>, isUser
 	}
 }
 
-function isResponseEvent(data: unknown): data is ResponseStreamEvent {
-	// Pi dispatches on type. Keep new and informational events available to
-	// onProviderStreamEvent even when they have no corresponding content block.
-	return isRecord(data) && typeof data.type === "string";
-}
-
 class ChunkStream {
 	private readonly response: Response;
 	private readonly controller: AbortController;
@@ -248,17 +242,9 @@ class ChunkStream {
 		this.isUserAborted = isUserAborted;
 	}
 
-	async *chat(): AsyncGenerator<ChatCompletionChunk> {
-		for await (const data of this.iterate()) yield data as ChatCompletionChunk;
-	}
-
-	async *responses(): AsyncGenerator<ResponseStreamEvent> {
-		for await (const data of this.iterate()) {
-			if (isResponseEvent(data)) yield data;
-		}
-	}
-
-	private async *iterate(): AsyncGenerator<unknown> {
+	// Cast the generator at the endpoint, never each payload. Providers can
+	// emit extra SSE event kinds and Pi handles them during iteration.
+	async *iterate(): AsyncGenerator<unknown> {
 		if (this.consumed) {
 			throw new OpenAIError("Cannot iterate over a consumed stream, use `.tee()` to split the stream.");
 		}
@@ -343,7 +329,7 @@ class Completions {
 
 	private async post(params: RealCreateParamsStreaming, options?: RequestOptions): Promise<StreamWithResponse<ChatCompletionChunk>> {
 		const result = await this.client.postStream("/chat/completions", params, options);
-		return { data: result.data.chat(), response: result.response };
+		return { data: result.data.iterate() as AsyncGenerator<ChatCompletionChunk>, response: result.response };
 	}
 }
 
@@ -360,7 +346,7 @@ class Responses {
 
 	private async post(params: ResponseCreateParamsStreaming, options?: RequestOptions): Promise<StreamWithResponse<ResponseStreamEvent>> {
 		const result = await this.client.postStream("/responses", params, options);
-		return { data: result.data.responses(), response: result.response };
+		return { data: result.data.iterate() as AsyncGenerator<ResponseStreamEvent>, response: result.response };
 	}
 }
 
