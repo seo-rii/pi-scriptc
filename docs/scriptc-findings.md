@@ -169,6 +169,7 @@ entry point can check a suspected site in a few seconds.
 | D8 | The native YAML parser rejects a block map containing an explicit `? key` followed by a normal `key:` with `TypeError: expected boolean at $[1].explicitKey`. | Skill and prompt frontmatter (rare) | Recorded as a known difference in [yaml-minimatch-native.test.mjs](../test/yaml-minimatch-native.test.mjs). |
 | D9 | POSIX character classes in globs (e.g. `[[:alpha:]]`) fail in the native build when `@isaacs/nonrecursive-glob-match` destructures a single-element tuple. | Package configuration patterns and `--models` globs (rare) | Recorded in the same [test](../test/yaml-minimatch-native.test.mjs). |
 | D10 | With proper-lockfile-lite, an unhandled fatal signal leaves the lock directory behind. scriptc lacks `process.listeners`, so the adapter cannot implement the full signal-exit behavior. | The next caller can acquire the lock after the stale timeout, as with SIGKILL in the original package. | Documented in the adapter's header comment. |
+| D11 | Native strings are stored as UTF-8. Reading `length` or an index on a string that contains any non-ASCII text scans it from the start and records an index for that string. V8 answers in constant time. | Appending to a string and checking its length in a loop takes quadratic time. | Patch 0068 collects the pieces of terminal output in an array and counts their lengths. See [section 4.2](#42-terminal-editor-and-markdown). |
 
 ## 3. Language and runtime features that blocked the build
 
@@ -263,6 +264,12 @@ That probe missed a fence in the complete worker. `marked` builds links and imag
 version of `marked` compiled the expression. `patches/deps/javascript.json` writes it as `title ? title : null`.
 [native-fences.test.mjs](../test/native-fences.test.mjs) compares the deferred statements in the worker's build log
 with a reviewed list, and [cli-host.test.mjs](../test/cli-host.test.mjs) renders links in the real terminal.
+
+Reopening a long session in `regular` mode was slow in the native terminal. The output writer appended each
+line to one string and read its `length` to keep chunks below 1 MiB, which is quadratic here (D11). Patch 0068
+counts the pieces instead. It also reads the previous frame's fields once per frame, because every line of the
+transcript passes through those loops. Patch 0069 builds a container's line array only after a child changed.
+[tui-render.test.mjs](../test/tui-render.test.mjs) checks the bytes written for large, changed and unchanged frames.
 
 ### 4.3 Handing the terminal back to the editor
 
