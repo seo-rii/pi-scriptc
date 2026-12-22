@@ -1,0 +1,9 @@
+--- a/packages/coding-agent/src/core/auth-guidance.ts
++++ b/packages/coding-agent/src/core/auth-guidance.ts
+@@ -6,5 +6,5 @@
+ export function getProviderLoginHelp(): string {
+ 	return [
+-		"Use /login to log into a provider via OAuth or API key. See:",
++		"Use /login for an API key. For OAuth, start pi-native --node-tui with Node 22.19+ installed. See:",
+ 		`  ${join(getDocsPath(), "providers.md")}`,
+ 		`  ${join(getDocsPath(), "models.md")}`,
