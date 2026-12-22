@@ -1,0 +1,61 @@
+--- a/packages/coding-agent/src/core/session-manager.ts
++++ b/packages/coding-agent/src/core/session-manager.ts
+@@ -630,7 +630,7 @@
+ }
+ 
+ /** Exported for testing */
+-export function loadEntriesFromFile(filePath: string): FileEntry[] {
++export function loadEntriesFromFile(filePath: string, repairFinalLine = true): FileEntry[] {
+ 	const resolvedFilePath = normalizePath(filePath);
+ 	if (!existsSync(resolvedFilePath)) return [];
+ 
+@@ -673,7 +673,7 @@
+ 		return [];
+ 	}
+ 
+-	if (pending) appendFileSync(resolvedFilePath, "\n");
++	if (repairFinalLine && pending) appendFileSync(resolvedFilePath, "\n");
+ 	return entries;
+ }
+ 
+@@ -1870,7 +1870,7 @@
+ 	): SessionManager {
+ 		const resolvedSourcePath = resolvePath(sourcePath);
+ 		const resolvedTargetCwd = resolvePath(targetCwd);
+-		const sourceEntries = loadEntriesFromFile(resolvedSourcePath);
++		const sourceEntries = loadEntriesFromFile(resolvedSourcePath, false);
+ 		if (sourceEntries.length === 0) {
+ 			throw new Error(`Cannot fork: source session file is empty or invalid: ${resolvedSourcePath}`);
+ 		}
+@@ -1880,6 +1880,8 @@
+ 			throw new Error(`Cannot fork: source session has no header: ${resolvedSourcePath}`);
+ 		}
+ 
++		// Upgrade the copy in memory before writing the new header. Never change the source.
++		migrateToCurrentVersion(sourceEntries);
+ 		const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(resolvedTargetCwd);
+ 		if (!existsSync(dir)) {
+ 			mkdirSync(dir, { recursive: true });
+--- a/packages/coding-agent/src/core/export-html/index.ts
++++ b/packages/coding-agent/src/core/export-html/index.ts
+@@ -6,7 +6,7 @@
+ import { normalizePath, resolvePath } from "../../utils/paths.ts";
+ import type { ToolDefinition } from "../extensions/types.ts";
+ import type { SessionEntry } from "../session-manager.ts";
+-import { SessionManager } from "../session-manager.ts";
++import { loadEntriesFromFile, SessionManager } from "../session-manager.ts";
+ 
+ /**
+  * Interface for rendering custom tools to HTML.
+@@ -298,7 +298,10 @@
+ 		throw new Error(`File not found: ${resolvedInputPath}`);
+ 	}
+ 
+-	const sm = SessionManager.open(resolvedInputPath);
++	// Opening a writable session would repair the last line or migrate an old file in place.
++	const entries = loadEntriesFromFile(resolvedInputPath, false);
++	if (entries.length === 0) throw new Error(`Invalid session file: ${resolvedInputPath}`);
++	const sm = SessionManager.inMemory(process.cwd(), undefined, entries);
+ 
+ 	const sessionData: SessionData = {
+ 		header: sm.getHeader(),

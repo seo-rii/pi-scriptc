@@ -1,0 +1,83 @@
+--- a/packages/ai/src/api/anthropic-messages.ts
++++ b/packages/ai/src/api/anthropic-messages.ts
+@@ -1,4 +1,4 @@
+-import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
++import Anthropic, { APIError, type ClientOptions } from "@anthropic-ai/sdk";
+ import type {
+ 	BetaInputTransformation,
+ 	BetaStopReason,
+@@ -388,7 +388,7 @@
+ }
+ 
+ /** The `error_code` Anthropic puts in `error.details` of thread rejections. */
+-function getThreadErrorCode(error: InstanceType<typeof Anthropic.APIError>): string | undefined {
++function getThreadErrorCode(error: APIError): string | undefined {
+ 	const body = error.error as { error?: { details?: { error_code?: unknown } } } | undefined;
+ 	const code = body?.error?.details?.error_code;
+ 	return typeof code === "string" ? code : undefined;
+@@ -410,7 +410,7 @@
+ 	try {
+ 		return { response: await send(thread.body), thread };
+ 	} catch (error) {
+-		if (signal?.aborted || !(error instanceof Anthropic.APIError)) throw error;
++		if (signal?.aborted || !(error instanceof APIError)) throw error;
+ 		const errorCode = getThreadErrorCode(error);
+ 		const startNewThread = errorCode !== undefined && NEW_THREAD_ERRORS.has(errorCode);
+ 		// The endpoint can't use threads: it can't thread this request, or it doesn't know the
+@@ -546,7 +546,7 @@
+ 	const merged: ProviderHeaders = {};
+ 	for (const headers of headerSources) {
+ 		if (headers) {
+-			Object.assign(merged, headers);
++			for (const [name, value] of Object.entries(headers)) merged[name] = value;
+ 		}
+ 	}
+ 	return merged;
+@@ -819,7 +819,7 @@
+ 						options?.signal?.aborted ||
+ 						disablePreferredStrictTools ||
+ 						!built.hasPreferredStrictTools ||
+-						!(error instanceof Anthropic.APIError) ||
++						!(error instanceof APIError) ||
+ 						error.status !== 400 ||
+ 						error.type !== "invalid_request_error" ||
+ 						!isStrictToolLimitErrorMessage(error.message)
+@@ -973,7 +973,9 @@
+ 								partial: output,
+ 							});
+ 						} else if (block.type === "toolCall" && open.arguments !== undefined) {
+-							Object.assign(block, open.arguments.finish());
++							const finished = open.arguments.finish();
++							block.arguments = finished.arguments;
++							block.argumentsError = finished.argumentsError;
+ 							stream.push({
+ 								type: "toolcall_end",
+ 								contentIndex: index,
+@@ -1694,7 +1696,8 @@
+ 				const split = splitErrorToolResultImages(toolMsg);
+ 				toolResults.push(convertToolResult(toolMsg, split?.content));
+ 				if (split) {
+-					errorImages.push({ type: "text", text: split.caption }, ...split.images.map(convertImageBlock));
++					errorImages.push({ type: "text", text: split.caption });
++					for (const image of split.images) errorImages.push(convertImageBlock(image));
+ 				}
+ 				j++;
+ 			}
+@@ -1725,7 +1728,7 @@
+ 						lastBlock.type === "tool_addition" ||
+ 						lastBlock.type === "tool_removal")
+ 				) {
+-					(lastBlock as any).cache_control = cacheControl;
++					lastBlock.cache_control = cacheControl;
+ 				}
+ 			} else if (typeof lastMessage.content === "string") {
+ 				lastMessage.content = [
+@@ -1734,7 +1737,7 @@
+ 						text: lastMessage.content,
+ 						cache_control: cacheControl,
+ 					},
+-				] as any;
++				];
+ 			}
+ 		}
+ 	}

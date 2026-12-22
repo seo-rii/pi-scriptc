@@ -1,0 +1,15 @@
+--- a/packages/ai/src/utils/event-stream.ts
++++ b/packages/ai/src/utils/event-stream.ts
+@@ -113,6 +113,12 @@
+ 	}
+ 
+ 	override push(event: AssistantMessageEvent): void {
++		// A provider reuses its output object as SSE chunks arrive. Preserve
++		// the start event even if the first chunk beats the consumer to it.
++		if (event.type === "start") {
++			super.push({ type: "start", partial: structuredClone(event.partial) });
++			return;
++		}
+ 		if (event.type === "done") this.#time(event.message);
+ 		else if (event.type === "error") this.#time(event.error);
+ 		super.push(event);

@@ -1,18 +1,18 @@
-// pi-native: Pi's headless agent (print, JSON and RPC modes) compiled to a native binary by scriptc.
+// pi-native: native print, JSON, RPC and session operations. Start the packaged
+// Pi CLI for its interactive terminal, full catalog and account flows.
 //
 // This is a trimmed copy of the non-interactive path of Pi's main() (packages/coding-agent/src/main.ts at the
 // pinned commit). Every step below calls Pi's own code: parseArgs, SessionManager, SettingsManager,
 // createAgentSessionServices / createAgentSessionFromServices, createAgentSessionRuntime, runPrintMode and
-// runRpcMode. Left out on purpose, and refused with an error when asked for:
-//   - interactive mode (the TUI), --resume (TUI picker), --export, `pi auth|install|config|mcp` subcommands;
-//   - project-trust prompts: a project whose resources need trust must be trusted with --trust-project / settings;
-//   - Pi's built-in extensions (llama, codemode, tool-search, mcp). Extensions come from the static registry
-//     (compiled in) and from -e paths, which load through Pi's own loader into the Node sidecar host.
+// runRpcMode. Headless extensions come from the static registry (compiled in)
+// and from -e paths, which load through Pi's own loader in the Node sidecar.
 // Worker-only flags (consumed before Pi's parser sees the arguments):
 //   --static-extensions <a,b|all|none>  override this build's default extension selection
 //   --run-manifest <file>               write this run's manifest (build profile, pins, argv) as JSON
 import * as fs from "node:fs";
 import * as os from "node:os";
+import { join } from "node:path";
+import { configureNativeCatalog, nativeCatalogProvider } from "pi-src/ai/src/pi-scriptc/providers-all-native.ts";
 import { applyAgentDirArg } from "pi-src/coding-agent/src/cli/agent-dir-arg.ts";
 import { type Args, normalizeSessionName, parseArgs } from "pi-src/coding-agent/src/cli/args.ts";
 import { processFileArguments } from "pi-src/coding-agent/src/cli/file-processor.ts";
@@ -28,11 +28,11 @@ import {
 	createAgentSessionServices,
 } from "pi-src/coding-agent/src/core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "pi-src/coding-agent/src/core/auth-guidance.ts";
-import type { ExtensionFactory, InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
+import { ReadOnlyAuthStorage } from "pi-src/coding-agent/src/core/auth-storage.ts";
+import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { resolveCliModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
 import type { CreateAgentSessionOptions } from "pi-src/coding-agent/src/core/sdk.ts";
-import { SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
 import { collectSettingsDiagnostics, deduplicateDiagnostics } from "pi-src/coding-agent/src/core/settings-diagnostics.ts";
 import { SettingsManager } from "pi-src/coding-agent/src/core/settings-manager.ts";
 import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnostics-stderr.ts";
@@ -43,38 +43,13 @@ import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBundle } from "./bundle.ts";
+import { runCliHost } from "./cli-host.ts";
+import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
+import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
 
-type WorkerMode = "print" | "json" | "rpc";
+export type { StaticExtension } from "./flags.ts";
 
-function fail(message: string): never {
-	process.stderr.write(`Error: ${message}\n`);
-	process.exit(1);
-}
-
-interface WorkerFlags {
-	staticExtensions: string | undefined;
-	runManifest: string | undefined;
-	piArgs: string[];
-}
-
-function takeWorkerFlags(args: string[]): WorkerFlags {
-	const piArgs: string[] = [];
-	let staticExtensions: string | undefined;
-	let runManifest: string | undefined;
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (arg === "--static-extensions" || arg === "--run-manifest") {
-			const value = args[i + 1];
-			if (value === undefined) fail(`${arg} requires a value`);
-			if (arg === "--static-extensions") staticExtensions = value;
-			else runManifest = value;
-			i++;
-			continue;
-		}
-		piArgs.push(arg);
-	}
-	return { staticExtensions, runManifest, piArgs };
-}
+type WorkerMode = "print" | "json" | "rpc" | "interactive";
 
 async function readPipedStdin(): Promise<string | undefined> {
 	if (process.stdin.isTTY) return undefined;
@@ -94,33 +69,47 @@ async function readPipedStdin(): Promise<string | undefined> {
 function resolveWorkerMode(parsed: Args): WorkerMode {
 	if (parsed.mode === "rpc") return "rpc";
 	if (parsed.mode === "json") return "json";
-	// Pi falls back to print mode whenever stdin or stdout is not a TTY; the worker has no interactive mode.
+	if (!parsed.print && process.stdin.isTTY && process.stdout.isTTY) return "interactive";
 	return "print";
+}
+
+// Check credential metadata only. Pi's full CLI owns OAuth resolution, refresh
+// and persistence. An explicitly selected API-key provider can stay native
+// even when there are other signed-in accounts in the same agent directory.
+async function configureHeadlessProviders(parsed: Args, agentDir: string): Promise<boolean> {
+	const authPath = join(agentDir, "auth.json");
+	const storedProviders: string[] = [];
+	const provider = nativeCatalogProvider(parsed.provider, parsed.model);
+	if (fs.existsSync(authPath)) {
+		try {
+			const credentials = await new ReadOnlyAuthStorage(authPath).list();
+			for (const credential of credentials) {
+				if (credential.type === "oauth") {
+					if (!parsed.apiKey && (!provider || provider === credential.providerId)) return true;
+				} else {
+					storedProviders.push(credential.providerId);
+				}
+			}
+		} catch {
+			fail("Cannot read provider credentials. Check the format and permissions of auth.json.");
+		}
+	}
+	if (
+		!parsed.apiKey && (!provider || provider === "anthropic") && !storedProviders.includes("anthropic") &&
+		!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN && !process.env.ANTHROPIC_OAUTH_TOKEN &&
+		process.env.ANTHROPIC_FEDERATION_RULE_ID && process.env.ANTHROPIC_ORGANIZATION_ID &&
+		process.env.ANTHROPIC_IDENTITY_TOKEN_FILE
+	) return true;
+	// RPC can switch providers after startup. A models.json entry may supply
+	// just the key and endpoint, inheriting all its models from the catalog.
+	const needsCatalog = (!provider && Boolean(parsed.model)) ||
+		((!provider || parsed.mode === "rpc") && fs.existsSync(join(agentDir, "models.json")));
+	configureNativeCatalog(provider, Boolean(parsed.apiKey), storedProviders, needsCatalog);
+	return false;
 }
 
 function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
 	return paths?.map((value) => (isLocalPath(value) ? resolvePath(value, cwd) : value));
-}
-
-function refuseUnsupported(parsed: Args): void {
-	if (parsed.resume) fail("--resume needs the interactive session picker, which pi-native does not include");
-	if (parsed.export) fail("--export is not included in pi-native");
-	if (parsed.fork) fail("--fork is not included in pi-native yet");
-	if (parsed.mode === "rpc" && parsed.fileArgs.length > 0) fail("@file arguments are not supported in RPC mode");
-}
-
-function createSessionManager(parsed: Args, cwd: string, sessionDir: string | undefined): SessionManager {
-	if (parsed.noSession || parsed.help || parsed.listModels !== undefined) {
-		return SessionManager.inMemory(cwd, parsed.sessionId !== undefined ? { id: parsed.sessionId } : undefined);
-	}
-	if (parsed.session) {
-		// pi resolves an id prefix here as well; pi-native takes a session file path.
-		const sessionPath = resolvePath(parsed.session, cwd);
-		if (!fs.existsSync(sessionPath)) fail(`No session file at '${parsed.session}'`);
-		return SessionManager.open(sessionPath, sessionDir);
-	}
-	if (parsed.continue) return SessionManager.continueRecent(cwd, sessionDir);
-	return SessionManager.create(cwd, sessionDir, { id: parsed.sessionId });
 }
 
 function buildSessionOptions(
@@ -192,6 +181,7 @@ function redactArgs(argv: string[]): string[] {
 interface RunManifestInput {
 	argv: string[];
 	mode: WorkerMode;
+	cliHost: boolean;
 	staticExtensions: string[];
 	dynamicExtensions: string[];
 }
@@ -206,7 +196,7 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 	const manifest = {
 		schema: "pi-scriptc/run-manifest@1",
 		build: BUILD_INFO,
-		runtime: native ? "native" : "node",
+		runtime: input.cliHost ? "node-cli" : native ? "native" : "node",
 		nodeVersion: native ? null : process.version,
 		nodeIslands: native ? [] : null,
 		piVersion: VERSION,
@@ -215,7 +205,7 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 		extensions: {
 			static: input.staticExtensions,
 			dynamic: input.dynamicExtensions,
-			dynamicHost: input.dynamicExtensions.length > 0 ? "node-sidecar" : null,
+			dynamicHost: input.dynamicExtensions.length > 0 ? (input.cliHost ? "in-process" : "node-sidecar") : null,
 		},
 		platform: process.platform,
 		arch: process.arch,
@@ -227,24 +217,6 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 	fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-export interface StaticExtension {
-	name: string;
-	factory: ExtensionFactory;
-}
-
-function selectStaticExtensions(available: StaticExtension[], spec: string): StaticExtension[] {
-	if (spec === "none" || spec === "") return [];
-	if (spec === "all") return [...available];
-	const selected: StaticExtension[] = [];
-	for (const name of spec.split(",")) {
-		const trimmed = name.trim();
-		const found = available.find((extension) => extension.name === trimmed);
-		if (!found) fail(`Unknown static extension "${trimmed}" (available: ${available.map((e) => e.name).join(", ")})`);
-		selected.push(found);
-	}
-	return selected;
-}
-
 export async function main(cliArgs: string[], available: StaticExtension[], bundled: boolean): Promise<void> {
 	if (cliArgs[0] === "bundle") {
 		runBundle(cliArgs.slice(1));
@@ -253,6 +225,9 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	const agentDirArg = applyAgentDirArg(cliArgs);
 	if (agentDirArg.kind === "error") fail(agentDirArg.message);
 	const worker = takeWorkerFlags(agentDirArg.args);
+	// Auth has a separate parser (--api-key is a switch there). Never interpret
+	// its arguments as messages or put a login invocation in a run manifest.
+	if (worker.piArgs[0] === "auth") runCliHost(worker.piArgs);
 	const parsed = parseArgs(worker.piArgs);
 	const spec = worker.staticExtensions ?? (bundled && !parsed.noExtensions ? "all" : "none");
 	const staticExtensions = selectStaticExtensions(available, spec);
@@ -271,28 +246,56 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	}
 	if (parsed.help) {
 		console.log(
-			`pi-native ${VERSION} (pi-scriptc): Pi's print, JSON and RPC modes.\n` +
+			`pi-native ${VERSION} (pi-scriptc): interactive, print, JSON and RPC modes.\n` +
 			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})\n` +
+			"  -p, --print                        Print the result and exit instead of opening the TUI\n" +
+			"  --mode json|rpc                    Emit events or accept RPC commands\n" +
+			"  --model <provider/id>              Select a model, e.g. openai/gpt-4o\n" +
+			"  --provider <id> --model <model>    Select a provider and model separately\n" +
+			"  @<file>                            Attach text or an image to your prompt\n" +
+			"  --agent-dir <dir>                  Choose the directory for settings, models and credentials\n" +
+			"  -r, --resume                       Pick a saved session in the terminal\n" +
+			"  -c, --continue                     Continue the latest session\n" +
+			"  --session <path|id>                Open a session by path or local ID prefix\n" +
+			"  --fork <path|id>                   Fork a session into the current directory\n" +
+			"  --export <file> [output]           Export a session to HTML and exit\n" +
+			"  auth login <provider>              Sign in with Pi (see auth --help for check and logout)\n" +
+			"  --list-models [search]             Show models in Pi's catalog\n" +
 			"  --static-extensions all|none|a,b   Select compiled extensions\n" +
-			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
+			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)\n" +
+			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.\n" +
+			"Interactive mode, --resume, auth, saved OAuth, --list-models, image conversion and\n" +
+			"dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE).",
 		);
 		process.exit(0);
 	}
-	refuseUnsupported(parsed);
+	if (parsed.export !== undefined) {
+		await exportSession(parsed.export, parsed.messages[0]);
+		return;
+	}
+	validateSessionFlags(parsed);
+	if (parsed.mode === "rpc" && parsed.fileArgs.length > 0) fail("@file arguments are not supported in RPC mode");
+	if (parsed.resume && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+		fail("--resume requires an interactive terminal. Use --session <path|id> or --continue for piped I/O.");
+	}
 	const mode = resolveWorkerMode(parsed);
+	const agentDir = getAgentDir();
+	const cliHost = mode === "interactive" || parsed.resume === true || parsed.listModels !== undefined ||
+		await configureHeadlessProviders(parsed, agentDir);
 	const cwd = process.cwd();
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	if (worker.runManifest) {
 		writeRunManifest(worker.runManifest, {
 			argv: cliArgs,
 			mode,
+			cliHost,
 			staticExtensions: staticExtensions.map((extension) => extension.name),
 			dynamicExtensions: resolvedExtensionPaths ?? [],
 		});
 	}
+	if (cliHost) runCliHost(agentDirArg.args);
 	takeOverStdout();
 
-	const agentDir = getAgentDir();
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	const startupSettingsDiagnostics = collectSettingsDiagnostics(startupSettingsManager);
 	const envSessionDir = process.env[ENV_SESSION_DIR];
@@ -300,7 +303,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		(parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined) ??
 		(envSessionDir ? expandTildePath(envSessionDir) : undefined) ??
 		startupSettingsManager.getSessionDir();
-	const sessionManager = createSessionManager(parsed, cwd, sessionDir);
+	const sessionManager = await createSessionManager(parsed, cwd, sessionDir);
 	if (parsed.name !== undefined) {
 		const name = normalizeSessionName(parsed.name);
 		if (name === undefined) fail("--name requires a non-empty value");

@@ -1,11 +1,12 @@
-/**
- * pi-scriptc native profile: stands in for api/builtin-apis.ts (patch 0015).
- *
- * The profile compiles in one API, OpenAI-compatible chat completions, and registers it directly: the upstream list
- * loads each implementation lazily through a runtime-computed dynamic import, which a native build cannot bound,
- * and every other API (Anthropic, Google, Bedrock, Codex WebSocket, ...) is outside the profile.
- */
-import { stream, streamSimple } from "../api/openai-completions.ts";
+// Statically register the pinned Pi stream implementations. Upstream uses
+// computed dynamic imports, which a native build cannot resolve (patch 0015).
+import * as anthropic from "../api/anthropic-messages.ts";
+import * as chat from "../api/openai-completions.ts";
+import * as responses from "../api/openai-responses.ts";
 import type { Api, ProviderStreams } from "../types.ts";
 
-export const BUILTIN_APIS: [Api, ProviderStreams][] = [["openai-completions", { stream, streamSimple }]];
+export const BUILTIN_APIS: [Api, ProviderStreams][] = [
+	["openai-completions", { stream: chat.stream, streamSimple: chat.streamSimple }],
+	["openai-responses", { stream: responses.stream, streamSimple: responses.streamSimple }],
+	["anthropic-messages", { stream: anthropic.stream, streamSimple: anthropic.streamSimple }],
+];

@@ -1,275 +1,383 @@
-# scriptc 0.5.2 감사 결과
+# Findings from compiling Pi with scriptc 0.5.2
 
-Pi를 islands-off native profile로 컴파일하면서 실제로 만난 문제를 기록한다. 각 항목에 재현 위치와 pi-scriptc의 대응을 적는다.
-여기 적지 않은 문제가 없다는 뜻은 아니다. 이 목록은 이 저장소가 지나간 경로에서 관찰한 것만 담는다.
+These are the issues we encountered while compiling Pi with Node islands disabled in the native profile.
+Each entry describes where to reproduce the issue and how pi-scriptc handles it. The findings cover
+only the code paths exercised by this repository. Other paths may have additional issues.
 
-## 1. 잘못된 컴파일과 layout 문제 (1.1, 1.2는 오류 없이 결과가 달라짐)
+## 1. Miscompilations and layout issues
 
-### 1.1 `Array.map` callback의 여러 object literal 모양 → 이후 멤버 쓰기 소실
+Sections 1.1 and 1.2 describe cases where the native build silently produces a different result.
 
-callback이 서로 다른 모양의 object literal을 반환하고 반환 타입이 추론되면, 결과 배열 원소에 나중에 쓴 멤버
-(대상 union의 한쪽에만 선언된 멤버)가 **오류 없이 사라진다**. Pi에서는 OpenAI tool 정의의 `cache_control` 표시가
-native에서만 빠졌다. 요청 본문 비교로 발견했다.
+### 1.1 Writes disappear when an `Array.map` callback returns different object shapes
 
-- 재현: `test/scriptc-repros/map-literal-layout-write-loss.ts` (`conv1`은 소실, 반환 타입을 명시한 `conv3`은 정상)
-- 대응: patch 0007에서 `tools.map((tool): OpenAI.Chat.Completions.ChatCompletionTool => …)`로 반환 타입 명시.
+When the callback returns object literals with different shapes and the compiler infers its return type,
+later writes to a property declared on only one member of the target union **silently disappear** from
+elements of the resulting array. In Pi, only the native build lost the `cache_control` marker on OpenAI
+tool definitions. Comparing request bodies exposed the difference.
 
-### 1.2 `FileHandle.createReadStream()` 비동기 반복이 끝나지 않음
+- Reproduce this with [map-literal-layout-write-loss.ts](../test/scriptc-repros/map-literal-layout-write-loss.ts).
+  `conv1` loses the write. `conv3` preserves it by declaring the callback's return type.
+- Patch 0007 adds the explicit return type `tools.map((tool): OpenAI.Chat.Completions.ChatCompletionTool => …)`.
 
-`for await (const chunk of handle.createReadStream())`가 native에서 한 번도 yield하지 않고, event loop가 비면서
-프로세스가 **종료 코드 0으로 조용히 끝난다**. Pi의 `read` 도구가 결과 없이 끝나는 증상으로 나타났다.
+### 1.2 Async iteration over `FileHandle.createReadStream()` never completes
 
-- 재현: `test/scriptc-repros/filehandle-readstream-hang.ts`
-- 대응: patch 0012에서 `handle.read` 반복(64 KiB)으로 바꿈. 작은 파일, 200 KB, 1바이트, `/proc` 파일에서 Node와 같음을 확인.
+In the native build, `for await (const chunk of handle.createReadStream())` never yields a chunk.
+The event loop drains and the process **exits silently with code 0**. Pi's `read` tool finished without
+returning a result.
 
-### 1.3 같은 interface가 문맥에 따라 다른 layout을 받음 (빌드 오류로 드러남)
+- Reproduce this with [filehandle-readstream-hang.ts](../test/scriptc-repros/filehandle-readstream-hang.ts).
+- Patch 0012 replaces the stream with a `handle.read` loop using 64 KiB chunks. Results matched Node for
+  small files, a 200 KB file, a one-byte file and files under `/proc`.
 
-Pi의 `Extension` interface 하나가 native 빌드 안에서 두 가지 layout으로 펼쳐졌다. 한쪽은 `toolRenderers`의 resolver
-반환형이 `unknown`으로 잘렸고, 다른 쪽은 도구 `execute`의 `onUpdate` 인자가 `(unknown) => void`로 잘렸다. 같은 파일에서
-둘 다 `Promise<Extension>`으로 선언한 두 함수 사이의 `return`조차 SC2002("record shapes must match exactly")로 거부됐다
-(`loader.ts`, `runner.ts`의 `emit` 인스턴스 27곳, `resource-loader.ts`). 진단의 타입 문자열은 4096자에서 잘려서 갈라지는
-지점을 직접 찾아야 했다(전체 로그에서 expected/got 문자열의 첫 차이 위치를 비교).
+### 1.3 The same interface gets different layouts in different contexts
 
-- 공통점: 잘린 두 곳 모두 `ToolDefinition<any, any, any>`를 `Pick`으로 다시 쓰는 타입(`ToolRenderers`, `ToolInfo`)과
-  `any` 기본값 generic(`AgentToolUpdateCallback<T = any>`)에 걸려 있었다. 원인을 컴파일러 안에서 확인하지는 못했다.
-- 작은 재현(같은 타입을 import해 같은 패턴을 쓰는 파일)에서는 재현되지 않았다. 전체 그래프에서 타입을 처음 만나는 경로에
-  따라 달라지는 것으로 보인다.
-- 대응: patch 0017에서 `ToolRenderers`와 `ToolInfo`를 `Pick` 대신 필드를 직접 적은 타입으로 바꿈. 이후 해당 오류 31개가
-  모두 사라졌다. 타입 검사(tsc) 결과는 그대로다.
+The native build expanded Pi's `Extension` interface into two layouts. One reduced the return type of
+a `toolRenderers` resolver to `unknown`. The other reduced the `onUpdate` parameter of a tool's `execute`
+method to `(unknown) => void`. Even a `return` between two functions declared to return `Promise<Extension>`
+in the same file failed with SC2002 ("record shapes must match exactly"). This affected `loader.ts`,
+27 instantiations of `emit` in `runner.ts` and `resource-loader.ts`. Type strings in diagnostics stop at
+4096 characters. To find where the layouts diverged, we compared the expected and actual strings in
+the full log and located the first differing character.
 
-### 1.3b 중첩 loop 안에서 `return`하는 함수의 마지막 `return undefined`
+- Both truncated types involved aliases (`ToolRenderers`, `ToolInfo`) that used `Pick` on
+  `ToolDefinition<any, any, any>`, and a generic with an `any` default (`AgentToolUpdateCallback<T = any>`).
+  We could not confirm the cause inside the compiler.
+- A small program importing the same types and using the same pattern compiled successfully.
+  The result seems to depend on which path in the full graph first encounters the type.
+- Patch 0017 spells out the fields of `ToolRenderers` and `ToolInfo` explicitly in place of `Pick`.
+  All 31 related errors disappeared. The tsc results stayed the same.
 
-`string | undefined`를 반환하는 함수가 중첩 loop 안에서 값을 반환하면, 끝의 `return undefined`가 native에서
-`undefined is not representable in the target union`을 던진다. 전체 프로그램에서는 호출하는 쪽의 SC2003으로 나타났다.
+### 1.3b A final `return undefined` after a return inside nested loops
 
-- 재현: `test/scriptc-repros/nested-loop-return-undefined.ts`
-- 대응: cross-spawn-lite의 `which`는 찾지 못하면 `""`를 반환한다.
+In a function returning `string | undefined` with a value-returning branch inside nested loops, the final
+`return undefined` throws `undefined is not representable in the target union` in the native build.
+In the full program the issue appeared as SC2003 at the call site.
 
-### 1.4 EventEmitter 이벤트 시그니처는 프로그램 전체에서 이름당 하나
+- Reproduce this with [nested-loop-return-undefined.ts](../test/scriptc-repros/nested-loop-return-undefined.ts).
+- The `which` function in cross-spawn-lite returns `""` when it cannot find the executable.
 
-scriptc는 이벤트 이름 하나에 인자 tuple 하나를 프로그램 전체에서 요구한다. 서로 다른 EventEmitter 하위 클래스라도
-`"data"`를 쓰면 모두 같은 인자 타입이어야 한다. **도달하지 않는 코드도 센다**: barrel로 import만 되고 한 번도 만들어지지
-않는 tui의 `StdinBuffer`(`"data"`에 string)가 컴파일러 자체 undici shim(`"data"`에 `Uint8Array`)과 충돌했다. 오류(SC2020
-"the event 'data' with conflicting argument types")는 shim 쪽에만 보고되고 원인 클래스를 가리키지 않는다.
+### 1.4 EventEmitter signatures must be unique per event name across the program
 
-- 재현: `test/scriptc-repros/event-name-signature-program-wide.ts`
-- 대응: patch 0020. 대화형 터미널(`StdinBuffer`, `ProcessTerminal`)을 profile 치환으로 뺐다([architecture.md](architecture.md)).
-- 참고: child stdout, `process.stdin`, `Readable` 타입 값의 listener(string, `Uint8Array`)는 충돌하지 않았다.
+scriptc requires one argument tuple per event name across the whole program. Even unrelated EventEmitter
+subclasses using `"data"` must agree on the argument types. **Unreachable code counts.** The TUI's
+`StdinBuffer` emits `"data"` with a string. Although Pi only imported it via a barrel and never instantiated
+it, it conflicted with the compiler's own undici shim, which uses `Uint8Array` for `"data"`. The diagnostic
+SC2020 ("the event 'data' with conflicting argument types") points only to the shim, leaving the class
+that triggered the conflict unidentified.
 
-### 1.5 다른 layout의 멤버에 넣은 배열은 복사된다 (SC6001, 오류 없이 결과가 달라짐)
+- Reproduce this with [event-name-signature-program-wide.ts](../test/scriptc-repros/event-name-signature-program-wide.ts).
+- Patch 0020 excludes interactive terminal classes (`StdinBuffer` and `ProcessTerminal`) from the native
+  profile through [module substitutions](architecture.md).
+- Listeners on child stdout, `process.stdin` and values typed as `Readable` accepted strings and
+  `Uint8Array` without this conflict.
 
-`filter()` 결과처럼 layout이 다른 배열을 object literal의 멤버에 넣으면 native는 멤버의 layout으로 **변환하며 새 배열을
-만든다**. Node에서는 두 이름이 한 배열이므로, 멤버를 통한 제자리 수정(`event.messages.push(...)`)이 원래 변수에 보이지
-않게 된다. Pi의 extension runner는 `{ type: "context", messages: visibleMessages }`를 handler에 주고 수정을
-`visibleMessages`로 다시 읽는다. 그래서 `context` handler의 제자리 수정이 native에서만 **조용히 사라졌다**(컴파일된 static
-extension과 sidecar extension 모두). `turn_end`/`agent_before_settle`의 `event.entries`도 같다.
+### 1.5 Storing an array in a field with a different layout copies it (SC6001)
 
-- 발견: dynamic extension conformance(`probe context` 메시지 누락). 확인: native runner에 임시 trace를 넣어 handler 직후
-  `event.messages.length = 2`, `visibleMessages.length = 1`을 관찰했다.
-- 재현: `probes/c06b-layout-copy.ts`(`expect: diverges`). 작은 재현에서는 scriptc가 SC6001 경고("converting ... copies
-  it ... under Node both names refer to one object")를 낸다. 전체 빌드에서는 경고 727개 중 25개만 출력되고 나머지는
-  "876 more warnings not shown"으로 숨는다. `scriptc coverage --print=diagnostics`가 전체 목록을 준다.
-- 대응: patch 0022에서 runner가 제자리 수정을 event 객체(`event.messages`, `event.entries`)에서 읽는다. Node에서는 같은
-  배열이라 동작이 같다.
+When an array such as the result of `filter()` has a different layout from the field in an object literal,
+the native runtime **creates a new array** when converting it to the field's layout. In Node, both names
+refer to a single array. In the native build, an in-place edit through the field (`event.messages.push(...)`)
+leaves the original variable unchanged.
 
-### 1.6 SC6001 전수 조사 (worker 진입점에서 도달하는 728곳)
+Pi's extension runner passes `{ type: "context", messages: visibleMessages }` to a handler and reads
+edits back through `visibleMessages`. In the native build, in-place edits by a `context` handler
+**silently disappeared** for both compiled static extensions and sidecar extensions. The same issue
+affected `event.entries` in `turn_end` and `agent_before_settle`.
 
-`scriptc coverage src/worker/cli.ts --coverage reached --print=diagnostics`로 SC6001 경고 728곳을 모두 뽑았다. 그중
-쓰기나 identity 비교가 복사본과 원본을 구별할 수 있는 곳을 조사했다. 판정마다 별도 검증자가 반박을 시도했다. 대부분은
-읽기만 하는 변환이라 무해했다. runner/SDK 98곳과 coding-agent 나머지 288곳 등은 결과가 같다. 결과가 달라지는 곳은 셋으로
-확인됐다.
+- A missing `probe context` message in the dynamic extension conformance test exposed the issue.
+  Temporary tracing in the native runner showed `event.messages.length = 2` and `visibleMessages.length = 1`
+  immediately after the handler returned.
+- [Probe C06b](../probes/c06b-layout-copy.ts) declares `expect: diverges`. In the small reproduction,
+  scriptc warns at the assignment with SC6001 ("converting ... copies it ... under Node both names refer
+  to one object"). The full build exposed only 25 warnings by default, making this one easy to miss
+  among 727 layout warnings. The abbreviated output included "876 more warnings not shown".
+  `scriptc coverage --print=diagnostics` prints the full list.
+- Patch 0022 makes the runner read edits back from the event object (`event.messages` and `event.entries`).
+  Node's behavior stays the same because both references already point to the same array.
 
-| 위치 | 무엇이 달라지나 | 처리 |
-| --- | --- | --- |
-| `agent-loop.ts` `streamAssistantResponse`: `Object.assign(await response.result(), { thinkingLevel })` | 교차 타입(`AssistantMessage & {...}`)은 자기 layout을 가진다. 그래서 loop context, `message_end` event, 반환값에 넣을 때마다 따로 복사됐다. native에서 `message_end` handler의 메시지 교체가 agent의 다음 요청 context와 `turn_end`에 닿지 않았다. `turn_end` boundary가 한 turn에 두 번 dispatch됐다(`_boundaryDispatchedMessages`는 identity 기반 `WeakSet`). 그래서 extension이 `turn_end`에 넣은 entry가 두 번 기록됐다 | patch 0024: 필드를 직접 대입해 평범한 `AssistantMessage`로 둔다(Node에서는 같은 객체에 같은 쓰기). 이것으로 `message_end` 교체가 다음 요청에 닿는다(conformance `dynamic-edge-cases`). 작은 재현에서는 identity도 돌아왔다. 전체 worker에서는 `turn_end` event가 여전히 다른 객체를 실었다. 복사하는 경로는 경고 목록에서 찾지 못했다. 그래서 patch 0026이 dispatch 확인에 내용 key fallback(native 전용)을 더하고, patch 0023이 entry ID를 내용으로 찾는다. Node에서는 두 fallback 모두 쓰이지 않는다 |
-| `openai-completions.ts` `addCacheControlToLastTextPart(content: ReadonlyArray<{ type: string }>)` | 역할별 content 배열이 helper 인자로 변환되며 복사됐다. 그래서 `cache_control` 표시가 복사본에만 쓰였다. compat `cacheControlFormat: "anthropic"`에서 이미 배열인 user/assistant/tool content의 마지막 text part에 표시가 빠진 채 요청이 나갔다(문자열 content와 tool 정의는 정상) | patch 0025: 표시한 part로 바꾼 새 배열을 content에 넣는다. 요청 body는 Node와 같다. conformance `provider-cache-control`이 고정 |
-| `agent-session.ts` `getSystemPromptOptions: () => this._currentBaseSystemPromptOptions()` | `NormalizedBuildSystemPromptOptions`를 `BuildSystemPromptOptions`로 돌려주며 얕게 복사한다. Node에서는 extension이 반환값의 최상위 필드를 바꾸면(`appendSystemPrompt = ...`) 살아 있는 기본 옵션이 바뀐다. native static extension에서는 그 쓰기가 사라진다(중첩 배열/객체 수정은 공유됨) | 기록만 함. 반환값 수정은 문서화된 API가 아니다. dynamic extension은 두 런타임 모두 snapshot을 받으므로 원래 닿지 않는다 |
+### 1.6 Review of all 728 SC6001 warnings reachable from the worker
 
-patch 0024 뒤 다시 뽑은 목록에는 728곳 대신 707곳이 남았다. `streamAssistantResponse`의 경고가 사라졌다. 남은 경고 중
-`finishTurn`과 `turn_end` event 사이의 경로에 있는 것은 없다. 그런데 native 전체 빌드에서 두 곳의 메시지 identity가 여전히
-달랐다(sidecar trace에서 turn_end handler가 turn마다 두 번 실행). 즉 **경고 없는 identity 차이**가 적어도 하나 있다. 원인은
-찾지 못했다. 그래서 identity에 기대는 native 경로에는 내용 기반 fallback(0023, 0026)을 두었다.
+We collected all 728 SC6001 warnings with
+`scriptc coverage src/worker/cli.ts --coverage reached --print=diagnostics`. We examined sites where a
+write or an identity check could distinguish a copy from the original, and a second reviewer challenged
+each assessment. Most conversions were read-only and harmless. The unaffected sites included 98 in the
+runner and SDK and 288 elsewhere in the coding agent. We confirmed three cases where the result changed.
 
-남은 위험: 경고 목록은 도달한 코드 기준이다. extension이 새 경로로 같은 패턴을 만들면 다시 생길 수 있다. 작은 재현에서는
-경고가 정확히 그 줄을 가리키므로, 의심되는 곳은 `zz-*.ts` 진입점으로 몇 초 안에 확인할 수 있다.
+#### Assistant messages in `agent-loop.ts`
 
-## 2. 관찰 가능한 런타임 차이 (문서화한 divergence)
+In `streamAssistantResponse`, `Object.assign(await response.result(), { thinkingLevel })` produced an
+intersection type (`AssistantMessage & {...}`) with its own layout. The runtime copied the message each
+time it stored it in the loop context, a `message_end` event or the return value. In the native build,
+replacing a message in a `message_end` handler had no effect on the agent's next request context or on
+`turn_end`. The same turn triggered the `turn_end` boundary twice because `_boundaryDispatchedMessages`
+is a `WeakSet` that relies on identity. An extension appending an entry at `turn_end` would record it twice.
 
-| ID | 내용 | 영향 | 처리 |
+Patch 0024 writes the field directly, keeping the value a plain `AssistantMessage`. In Node this writes
+the same field to the same object. A replacement in `message_end` now reaches the next request, as the
+`dynamic-edge-cases` conformance scenario verifies. The small reproduction also regained object identity.
+In the full worker the `turn_end` event still carried a different object, and the warning list did not
+reveal where the copy happened. Patch 0026 adds a native-only fallback that uses a content key to check
+for previous dispatch. Patch 0023 looks up the entry ID by content. Node uses neither fallback.
+
+#### Cache control in `openai-completions.ts`
+
+The helper `addCacheControlToLastTextPart(content: ReadonlyArray<{ type: string }>)` received copies of
+role-specific content arrays when they converted to the parameter type. Only the copies received the
+`cache_control` marker. With the compatibility option `cacheControlFormat: "anthropic"`, requests were
+missing the marker on the final text part of user, assistant and tool content that was already an array.
+String content and tool definitions were unaffected.
+
+Patch 0025 assigns a new array containing the marked part back to the content field. The request body now
+matches Node. The `provider-cache-control` conformance scenario covers this case.
+
+#### System prompt options in `agent-session.ts`
+
+The callback `getSystemPromptOptions: () => this._currentBaseSystemPromptOptions()` returns
+`NormalizedBuildSystemPromptOptions` as `BuildSystemPromptOptions`. This creates a shallow copy in the
+native build. In Node, an extension changing a top-level field of the return value (`appendSystemPrompt = ...`)
+changes the live base options. A native static extension loses that write. Changes to nested arrays and
+objects remain visible through both references.
+
+We left this difference in place because the API makes no guarantees about mutating the return value.
+Dynamic extensions already receive a snapshot in both runtimes, so changing their copy has no effect.
+
+#### Remaining uncertainty
+
+After patch 0024 the warning count fell from 728 to 707. The warning in `streamAssistantResponse` disappeared.
+None of the remaining warnings lay on the path from `finishTurn` to the `turn_end` event. The full native
+build still passed different message objects at those two points, and a sidecar trace showed the `turn_end`
+handler running twice per turn. This demonstrates at least one **identity difference without a warning**.
+The cause remains unknown, which is why the native paths that rely on identity have content-based fallbacks
+(patches 0023 and 0026).
+
+This review covered reachable code. Extensions that introduce the same pattern along new paths can trigger
+the issue again. In small reproductions the warning points to the exact line, so a temporary `zz-*.ts`
+entry point can check a suspected site in a few seconds.
+
+## 2. Observable runtime differences
+
+| ID | Observation | Impact | Handling |
 | --- | --- | --- | --- |
-| D1 | native `fetch` 오류에 `cause`가 없다. 스트림이 끊기면 Node는 `other side closed (UND_ERR_SOCKET)`, native는 `fetch failed`만 보고 | provider 오류 메시지 문구 | 허용 차이로 기록 (`experiments/probes/fetch-error-cause.ts`) |
-| D2 | `JSON.stringify` 키 순서: native는 선언된 멤버를 먼저 쓴다 | JSON 바이트열(의미는 같음) | conformance는 키를 정렬해 비교. 바이트 단위 동일성은 주장하지 않음 |
-| D3 | `spawnSync` 옵션 값이 `undefined`(`cwd: undefined`, 없는 선택 필드에서 읽은 `o.cwd`, `timeout`)면 native는 `TypeError: undefined is not representable ...`을 던진다. Node는 "없음"으로 취급 | 해당 호출 실패 | patch 0019의 `spawnProcessSync`는 호출자가 실제로 쓰는 `encoding`, `env`, `stdio`만 받고 `env`가 없으면 `process.env`를 넘긴다. 재현 `test/scriptc-repros/spawnsync-undefined-option.ts` |
-| D4 | 없는 명령의 `spawnSync`(ENOENT): Node는 `stdout`/`stderr`가 `null`, native는 `""` (`status`, `error.code`는 같음) | `null` 검사를 하는 호출자 | 기록만 함 |
-| D5 | `{ ...base, ...over } as U`(판별자 없는 record union)로 만든 값에서 다른 arm의 필드가 JSON에는 남지만 `"z" in v`는 native에서 `false` | `in` 검사 | 기록만 함. staged 소스에서 compat 객체에 `in`을 쓰는 곳은 찾지 못함(grep). 재현 `test/scriptc-repros/spread-union-in-operator.ts` |
-| D6 | `JSON.parse(text) as T`가 native에서는 **검사하는 변환**이다(모양이 다르면 실패) | 세션 파일의 오래된 줄 등 | probe C05, [probes.md](probes.md). 재현 `test/scriptc-repros/json-parse-as-checked-cast.ts` |
-| D8 | yaml: 명시적 `? key` 항목 뒤에 일반 `key:`가 오는 block map을 native는 `TypeError: expected boolean at $[1].explicitKey`로 거부 | skill/prompt frontmatter (드묾) | 기록만 함. `test/yaml-minimatch-native.test.mjs`가 알려진 차이로 고정 |
-| D9 | POSIX class glob(`[[:alpha:]]` 등): `@isaacs/nonrecursive-glob-match`의 한 원소 tuple 분해가 native에서 실패 | package 설정 패턴, `--models` glob (드묾) | 같음 |
-| D10 | proper-lockfile-lite: native에서 처리하지 않은 치명적 signal로 죽으면 lock 디렉터리가 남는다(scriptc에 `process.listeners`가 없어 signal-exit 규칙을 적용할 수 없음) | 다음 lock은 stale 시간 뒤에 가져감 (원본에서 SIGKILL 때와 같음) | adapter 머리말 |
-| D7 | spawn 실패 시 `close` 이벤트 시점, `process.argv`/`import.meta.url` 모양, `WebAssembly.Memory.grow` 없음 | 해당 API를 쓰는 코드 | probe C09, C10, C11b, [probes.md](probes.md) |
+| D1 | Native `fetch` errors lack `cause`. On a dropped stream Node reports `other side closed (UND_ERR_SOCKET)` and the native runtime reports only `fetch failed`. | Provider error text | Documented as an accepted difference in [fetch-error-cause.ts](../experiments/probes/fetch-error-cause.ts). |
+| D2 | Native `JSON.stringify` writes declared members first. | Different JSON bytes with the same meaning | Conformance tests sort keys before comparing. We make no claim of byte-for-byte equality. |
+| D3 | A `spawnSync` option set to `undefined` (`cwd: undefined`, `o.cwd` from a missing optional field, or `timeout`) throws `TypeError: undefined is not representable ...` in the native runtime. Node treats the option as absent. | The call fails. | Patch 0019 limits `spawnProcessSync` to the `encoding`, `env` and `stdio` options callers actually use, supplying `process.env` when `env` is missing. See [spawnsync-undefined-option.ts](../test/scriptc-repros/spawnsync-undefined-option.ts). |
+| D4 | For `spawnSync` with a missing command (ENOENT), Node returns `null` for `stdout` and `stderr`. Native returns `""`. Both runtimes agree on `status` and `error.code`. | Callers that check for `null` | Documented only. |
+| D5 | With `{ ...base, ...over } as U` for a record union without a discriminant, a field from the other variant survives in JSON but `"z" in v` returns `false` in the native build. | `in` checks | Documented only. A search of the staged source found no `in` checks on compatibility objects. See [spread-union-in-operator.ts](../test/scriptc-repros/spread-union-in-operator.ts). |
+| D6 | The native runtime treats `JSON.parse(text) as T` as a **checked cast** and rejects an incompatible shape. | Older session entries, among other cases | See [probe C05](probes.md#d-c05-the-native-runtime-checks-jsonparsetext-as-t) and [json-parse-as-checked-cast.ts](../test/scriptc-repros/json-parse-as-checked-cast.ts). |
+| D7 | The timing of `close` after a failed spawn and the values of `process.argv` and `import.meta.url` differ. `WebAssembly.Memory.grow` is missing. | Code using these APIs | See [probes C09, C10 and C11b](probes.md#d-c09-timing-of-close-after-a-spawn-failure). |
+| D8 | The native YAML parser rejects a block map containing an explicit `? key` followed by a normal `key:` with `TypeError: expected boolean at $[1].explicitKey`. | Skill and prompt frontmatter (rare) | Recorded as a known difference in [yaml-minimatch-native.test.mjs](../test/yaml-minimatch-native.test.mjs). |
+| D9 | POSIX character classes in globs (e.g. `[[:alpha:]]`) fail in the native build when `@isaacs/nonrecursive-glob-match` destructures a single-element tuple. | Package configuration patterns and `--models` globs (rare) | Recorded in the same [test](../test/yaml-minimatch-native.test.mjs). |
+| D10 | With proper-lockfile-lite, an unhandled fatal signal leaves the lock directory behind. scriptc lacks `process.listeners`, so the adapter cannot implement the full signal-exit behavior. | The next caller can acquire the lock after the stale timeout, as with SIGKILL in the original package. | Documented in the adapter's header comment. |
 
-## 3. 지원하지 않는 언어·런타임 기능 (빌드 거부)
+## 3. Language and runtime features that blocked the build
 
-| 기능 | 진단 | Pi에서 만난 위치 | 대응 |
+These restrictions describe the specific forms Pi used. The [probe results](probes.md#findings-that-changed-the-original-plan) show how a
+different form of the same API can change the diagnostic or compile successfully.
+
+| Feature | Diagnostic | Where Pi used it | Workaround |
 | --- | --- | --- | --- |
-| `as any`를 통한 쓰기 | 빌드 오류 | openai-completions 요청 파라미터 | patch 0007: index signature 인터페이스 |
-| `Object.assign` | 빌드 오류 | bash/powershell 도구 정의 | patch 0008: spread literal |
-| `Object.defineProperty` | 빌드 오류 | streaming-json | patch 0006: native 분기 |
-| 클래스 인스턴스에 대한 `Proxy` | 빌드 오류 | theme 전역 | patch 0008: 초기화 없는 `let` |
-| 라이브러리 함수를 값으로 사용 | 빌드 오류 | ls 도구의 `fsStat` | patch 0008: async wrapper |
-| `{} as Record<…>` (partialRecordAssertion) | `partialRecordAssertion:cyclic` (위치가 `theme.ts:1:1`로 표시됨) | `splitThemeColors` | patch 0008: `Partial<Record>`로 모은 뒤 한 번 단언 |
-| `in Object.prototype` | 빌드 오류 | schema compiler | patch 0003: 이름 목록으로 대체 |
-| 넓은 record의 aliasing 대입 | SC2021 | 비용 계산 tier | patch 0005: 필요한 값 복사 |
-| union 변환 | SC2003 | cache-control, ls stat | null 검사, wrapper |
-| `readline.createInterface`(child stdout) | island 필요 | grep/find | patch 0011 + `line-reader.ts` |
-| CJS `require`/`createRequire` | SC8005 (island 필요) | provider-env, 확장 loader | patch 0010, 0014 |
-| `worker_threads` | island 필요 | 이미지 resize worker | overlay `image-resize.ts`(in-process) |
-| 중첩된 generic 함수 선언 | SC1090 (top-level generic 함수 선언만 지원) | rpc 모드 `createDialogPromise<T>` | 의존 값을 인자로 받는 top-level 함수로 옮김 |
-| `process.stdin`을 `Readable` 인자로 전달 | SC1090 (`'WriteStream' values where 'Readable' is expected`) | rpc 모드 JSONL reader | stdin 전용 reader `attachJsonlStdinReader` |
-| `data` listener 인자가 `string \| Buffer` union | SC1090 (`Uint8Array` 또는 `string` 하나만) | 같은 곳 | `Uint8Array` listener + `StringDecoder` |
-| child stdio를 `net.Socket`으로 cast해 `ref`/`unref` | SC2003 (`Readable` → `Socket \| undefined`) | 확장 sidecar 연결 | child의 `ref`/`unref`만 사용, worker가 끝날 때 host를 명시적으로 종료 |
-| generic helper가 반환한 `readonly T[] \| undefined`를 `Array.isArray`로 좁혀 capture | SC1090 (runtime-optional capture) | sidecar ctx snapshot | helper 안에서 배열을 만들고 `!== undefined`로 좁힘 |
-| key를 바꾸는 mapped type으로 만든 generic 값의 rest binding (`const { open, ...rest } = options`) | SC1031, SC2008 | schema `obj`, `openObject` | patch 0018: destructuring에 generic이 아닌 타입을 붙임 |
-| `Record<string, V>`를 특정 record 타입으로 cast (`as unknown as T`도 꿰뚫어 봄) | SC2002 | compat schema 병합 | patch 0018: Record를 그대로 반환하고 런타임 모양이 없는 타입에서만 cast |
-| 서로 다른 literal record의 union에 `Object.entries`, `Record` 두 개의 spread | SC2020, SC1090 | 같은 곳 | patch 0018: 넓힌 타입으로 반복, 제자리 쓰기 |
-| class의 generic private method가 `<unknown>`으로 추가 인스턴스화됨 | SC1090 | schema compiler `dynamicLookup` | patch 0018: module 수준 generic 함수로 옮김 (작은 재현에서는 안 나옴) |
-| 해결되지 않은 generic 매개변수의 선택적 함수 멤버 호출 (`options.transformHeaders(...)`) | SC1090 | `models.ts` `applyAuth` | patch 0018: 타입을 명시한 local로 복사해 호출 |
-| 멤버 읽기 두 번째에 `Array.isArray` 좁히기가 적용되지 않음 (전체 프로그램에서만) | SC1090 | `streaming-json.ts` | patch 0018: local로 좁힘 |
-| `on`에 `() => void`가 넘어가는 프로그램에서 가변 인자 라이브러리 함수를 `() => void`로 저장 | SC1090 | proper-lockfile release | patch 0019: `() => release()`로 감쌈 |
-| `T = void`인 generic record를 destructuring | SC2001 | auth storage `withLock` | patch 0019: 멤버로 읽음 |
-| 하나의 record 값을 판별자 없는 record union으로 변환 (`as U`도 불가) | SC2003 | provider compat 병합, MCP 서버 설정 | patch 0019: spread literal로 만들거나 판별 arm별로 cast |
-| `spawnSync` 옵션 모양 (옵션은 inline literal, `env`는 `undefined`가 아닌 record, `stdio`는 literal·literal union·3-tuple) | SC1090 등 | `utils/child-process.ts` | patch 0019: 호출자가 쓰는 필드만 받는 `SpawnProcessSyncOptions` |
-| npm `ignore`@7.0.8 (replacer tuple 배열, union의 문자열 변환, `matcher.test` 호출) | SC8005 (gap island) | skills, package manager | `ignore-lite` adapter (차이 테스트 포함) |
+| Writes through `as any` | Build error | OpenAI Completions request parameters | Patch 0007 uses an interface with an index signature. |
+| `Object.assign` | Build error | Bash and PowerShell tool definitions | Patch 0008 uses an object literal with spread. |
+| `Object.defineProperty` | Build error | streaming-json | Patch 0006 adds a native branch. |
+| `Proxy` around a class instance | Build error | Global theme | Patch 0008 declares a `let` without an initializer. |
+| Using a library function as a value | Build error | `fsStat` in the ls tool | Patch 0008 adds an async wrapper. |
+| `{} as Record<…>` (partialRecordAssertion) | `partialRecordAssertion:cyclic` (reported at `theme.ts:1:1`) | `splitThemeColors` | Patch 0008 accumulates fields in a `Partial<Record>` and makes one final assertion. |
+| `in Object.prototype` | Build error | Schema compiler | Patch 0003 uses a list of names. |
+| Aliasing a wide record through assignment | SC2021 | Cost calculation tiers | Patch 0005 copies the required values. |
+| Union conversions | SC2003 | Cache control and ls stat | Check for null and use a wrapper. |
+| `readline.createInterface` on child stdout | Requires an island | grep and find | Patch 0011 and `line-reader.ts`. |
+| CommonJS `require` and `createRequire` | SC8005 (requires an island) | provider-env and the extension loader | Patches 0010 and 0014. |
+| `worker_threads` | Requires an island | Image resize worker | The [image-resize.ts overlay](../overlays/pi/packages/coding-agent/src/utils/image-resize.ts) checks images in process and starts a Node helper only for resizing or conversion. |
+| Nested generic function declarations | SC1090 (only top-level generic function declarations are supported) | `createDialogPromise<T>` in RPC mode | Move the function to module scope and pass its dependencies as arguments. |
+| Passing `process.stdin` as a `Readable` argument | SC1090 (`'WriteStream' values where 'Readable' is expected`) | RPC mode JSONL reader | Use `attachJsonlStdinReader`, a dedicated stdin reader. |
+| A `data` listener taking a `string \| Buffer` union | SC1090 (must be either `Uint8Array` or `string`) | Same JSONL reader | Use a `Uint8Array` listener and `StringDecoder`. |
+| Casting child stdio to `net.Socket` for `ref` and `unref` | SC2003 (`Readable` → `Socket \| undefined`) | Extension sidecar connection | Call `ref` and `unref` only on the child process and explicitly shut down the host when the worker exits. |
+| Capturing a generic helper's `readonly T[] \| undefined` result after narrowing it with `Array.isArray` | SC1090 (runtime-optional capture) | Sidecar context snapshot | Construct the array in the helper and narrow the result with `!== undefined`. |
+| Rest binding on a generic value from a mapped type with remapped keys (`const { open, ...rest } = options`) | SC1031, SC2008 | Schema `obj` and `openObject` | Patch 0018 gives the destructuring pattern a non-generic type. |
+| Casting `Record<string, V>` to a specific record type (even through `as unknown as T`) | SC2002 | Compatibility schema merge | Patch 0018 returns the Record unchanged and casts only where the type has no runtime shape. |
+| `Object.entries` on a union of different literal record types, spreading two `Record` values | SC2020, SC1090 | Same schema merge | Patch 0018 iterates over a widened type and writes in place. |
+| An extra `<unknown>` instantiation of a class's private generic method | SC1090 | Schema compiler `dynamicLookup` | Patch 0018 moves it to a module-level generic function. A small example failed to reproduce this. |
+| Calling an optional function member on an unresolved generic parameter (`options.transformHeaders(...)`) | SC1090 | `applyAuth` in `models.ts` | Patch 0018 copies the function to an explicitly typed local variable before calling it. |
+| Losing the `Array.isArray` narrowing on the second read of a member (full program only) | SC1090 | `streaming-json.ts` | Patch 0018 narrows a local variable. |
+| Storing a variadic library function as `() => void` in a program that passes `() => void` to `on` | SC1090 | proper-lockfile release | Patch 0019 wraps the call in `() => release()`. |
+| Destructuring a generic record with `T = void` | SC2001 | Auth storage `withLock` | Patch 0019 reads the individual members. |
+| Converting one record to a record union without a discriminant (even with `as U`) | SC2003 | Provider compatibility merge and MCP server configuration | Patch 0019 uses an object literal with spread or casts each variant separately. |
+| `spawnSync` option types (inline literal options, an `env` record that cannot be `undefined`, and a literal, literal union or three-element tuple for `stdio`) | SC1090 and others | `utils/child-process.ts` | Patch 0019 defines `SpawnProcessSyncOptions` with only the fields callers use. |
+| npm `ignore`@7.0.8 (array of replacer tuples, union-to-string conversion, `matcher.test` calls) | SC8005 (gap island) | Skills and package manager | Use the `ignore-lite` adapter and its differential tests. |
 
-## 4. 런타임 표현 오류
+## 4. Runtime representation errors
 
-| 메시지 | 위치 | 대응 |
+| Message | Where it occurred | Workaround |
 | --- | --- | --- |
-| `undefined is not representable in a Theme slot` | 초기화 전 theme 전역 | patch 0008 |
-| `undefined is not representable in the target union` | `tool-definition-wrapper.ts` ctx 인자 | patch 0008: 선택적 ctx 시그니처로 cast |
-| `expected object at $.~unsafe, got null` (시작 직후, `model-config.ts`의 `Type.Optional(ThinkingLevelMapSchema)`) | typebox `TUnsafe<T>`는 `'~unsafe': T`로 선언하지만 `Unsafe()`는 `null`을 저장한다. native는 선언된 field 타입을 런타임에 확인한다 | `patches/deps/declarations.json`: 설치된 typebox의 선언만 `T \| null`로 고친다(JS는 그대로). `scriptc types patch`의 selector 문법은 `~`가 든 멤버 이름을 표현하지 못해(`'TUnsafe.~unsafe' is not a selector`) 쓸 수 없었다 |
+| `undefined is not representable in a Theme slot` | The global theme before initialization | Patch 0008. |
+| `undefined is not representable in the target union` | The `ctx` argument in `tool-definition-wrapper.ts` | Patch 0008 casts to a signature with an optional `ctx`. |
+| `expected object at $.~unsafe, got null` (at startup, in `Type.Optional(ThinkingLevelMapSchema)` in `model-config.ts`) | TypeBox declares `'~unsafe': T` in `TUnsafe<T>`, but `Unsafe()` stores `null`. The native runtime checks the declared field type. | `patches/deps/declarations.json` changes only the installed TypeBox declaration to `T \| null`, leaving the JavaScript intact. The `scriptc types patch` selector syntax cannot express a member name containing `~` (`'TUnsafe.~unsafe' is not a selector`). |
 
-### 4.1 sidecar의 JSON 값과 checked cast
+### 4.1 JSON values and checked casts in the sidecar
 
-native에서 `unknown`(JSON) 값을 선언된 타입으로 cast하면 런타임에 검사한다. Node는 검사하지 않는다. 그래서 Pi가
-in-process에서 너그럽게 읽는 untyped(JS) extension의 값이 sidecar를 건너면 native에서만 실패했다. 실행 중 하나를 찾고
-(`ctx.ui.input(title, placeholder)`의 빠진 `opts`가 JSON `null`로 와서 `expected object | undefined at $, got null`),
-bridge 전체를 감사해 같은 종류를 모았다(검증된 항목 10개).
+The native runtime checks casts from `unknown` JSON values to declared types. Node erases these casts.
+Some values from untyped JavaScript extensions that Pi accepts in process therefore failed after crossing
+the sidecar boundary in the native build.
 
-| 값 | native 증상 | 대응 |
+The first case surfaced in `ctx.ui.input(title, placeholder)`. The missing `opts` argument arrived as JSON
+`null` and triggered `expected object | undefined at $, got null`. We reviewed the entire bridge and
+confirmed ten cases in the following groups.
+
+| Value | Native symptom | Handling |
 | --- | --- | --- |
-| 빠진 선택 인자 → `null` | action 실패 | host가 끝의 `undefined` 인자를 보내지 않음, native `optionalArg` |
-| `onUpdate`에 `content` 없는 partial | stdout listener에서 throw → **native process 종료** | `normalizeToolResult`, stdout 처리 전체를 try/catch (`(protocol)` 보고) |
-| tool에 `label`/`description` 없음 | import 실패, 늦은 등록은 process 종료 | host가 descriptor 필수 멤버를 채움 |
-| handler가 `true`나 null 멤버 반환 | `tool_call`이 cast 오류로 막힘, `tool_result` patch 전체 거부 | `normalizeHandlerValue` |
-| tool 결과에 `content` 없음 | malformed 오류 | upstream처럼 `content ?? []` |
-| `registerProvider`의 `oauth: { name }` 껍데기 | provider 전체 거부 | 함수가 든 멤버는 통째로 빼고 보고 |
-| `modelRegistry.complete`에 `timestamp` 없는 메시지 | cast 오류 | host가 Pi의 필수 멤버를 채움 |
-| `pi.events.emit(ch, undefined)` | listener가 `null`을 받음(양쪽 runtime) | `data` 멤버를 보내지 않음 |
+| Omitted optional arguments serialized as `null` | Action fails | The host omits trailing `undefined` arguments. The native worker uses `optionalArg`. |
+| Partial result passed to `onUpdate` without `content` | The stdout listener throws and **terminates the native process**. | Use `normalizeToolResult` and wrap the entire stdout handler in try/catch, reporting `(protocol)` errors. |
+| Tool without `label` or `description` | Import fails. Late registration terminates the process. | The host fills in required descriptor fields. |
+| A handler returning `true` or fields set to null | A cast error blocks `tool_call` or rejects the entire `tool_result` patch. | Use `normalizeHandlerValue`. |
+| Tool result without `content` | Malformed result error | Use `content ?? []`, as upstream does. |
+| An `oauth: { name }` stub in `registerProvider` | The entire provider is rejected. | Drop each field containing functions as a whole and report the omission. |
+| A message without `timestamp` passed to `modelRegistry.complete` | Cast error | The host supplies Pi's required fields. |
+| `pi.events.emit(ch, undefined)` | The listener receives `null` in both runtimes. | Omit the `data` field. |
 
-이 규칙은 `overlays/.../pi-scriptc/ext-wire.ts`에 있고 host와 native가 같은 함수를 쓴다. conformance 시나리오
-`dynamic-edge-cases`(`test/fixtures/extensions/edge.js`)가 두 runtime에서 확인한다. 감사에서 나온 기능 차이(dialog/
-`complete`의 abort signal, model catalog)도 고쳤다([plugins.md](plugins.md)).
+The host and the native worker share the functions in [ext-wire.ts](../overlays/pi/packages/coding-agent/src/pi-scriptc/ext-wire.ts). The
+`dynamic-edge-cases` conformance scenario ([edge.js](../test/fixtures/extensions/edge.js)) checks both
+runtimes. The review also exposed differences in abort signals for dialogs and `complete`, as well as differences
+in the model catalog. We fixed those too. See the [extension guide](plugins.md) for details.
 
-## 5. 진단과 도구 사용에서 알게 된 것
+## 5. Working with diagnostics and compiler tools
 
-- SC8005("calls into Node.js but no libnode pack")는 원인 모듈 이름을 항상 알려주지 않는다. 도구별 작은 entry로
-  bisect해서 원인(photon 타입, readline)을 찾았다.
-- `--define`은 상수 치환만 하고 죽은 분기를 제거하지 않는다. 실행되지 않는 분기도 컴파일 가능해야 한다.
-- `scriptc coverage`를 `openai` SDK 전체에 돌리면 메모리가 부족해 끝나지 않았다. SDK 대신 필요한 표면만 구현한
-  adapter를 쓰는 이유다.
-- `scriptc types patch <pkg> <selector> <type>`의 selector는 `Name.member` 꼴만 받는다. `TUnsafe.~unsafe`,
-  `TUnsafe['~unsafe']`, `TUnsafe["~unsafe"]`는 모두 거부되었다. 그런 멤버는 선언 파일을 직접 고쳐야 한다(4절).
-- 진단 문자열 일부(`partialRecordAssertion:cyclic`)는 문서에 없고 컴파일러 바이너리 안에서 찾아 의미를 확인했다.
-- SC8005(island 필요)는 다른 컴파일 오류가 모두 사라진 **뒤 단계**에서만 보고된다. 오류 수가 0에 가까워져도 island가
-  숨어 있을 수 있다.
-- 진단에 찍히는 타입 문자열은 4096자에서 잘린다. 큰 record 타입의 expected/got 차이는 전체 로그에서 두 문자열의 첫 차이
-  위치를 직접 비교해 찾았다.
-- 전체 프로그램에서만 나오고 같은 패턴의 작은 재현에서는 안 나오는 오류가 여럿 있었다(1.3, `dynamicLookup`,
-  `streaming-json`). 타입을 처음 만나는 경로에 따라 결과가 달라지는 것으로 보인다.
+- SC8005 ("calls into Node.js but no libnode pack") can omit the name of the offending module.
+  We isolated the causes (Photon types and readline) by bisecting with small entry points for individual tools.
+- `--define` substitutes constants but leaves dead branches in place. Even branches that never execute must compile.
+- `scriptc coverage` ran out of memory on the full `openai` SDK. An adapter implements the subset Pi needs.
+- The selector in `scriptc types patch <pkg> <selector> <type>` accepts only the `Name.member` form.
+  It rejected `TUnsafe.~unsafe`, `TUnsafe['~unsafe']` and `TUnsafe["~unsafe"]`. Such members require
+  a direct edit to the declaration file (section 4).
+- Some diagnostic strings, including `partialRecordAssertion:cyclic`, were undocumented.
+  We found them in the compiler binary to confirm what they meant.
+- SC8005 (island required) appears **only after** the compiler has cleared other compilation errors.
+  Even a nearly clean build can still hide an island.
+- Diagnostics truncate type strings at 4096 characters. For large records, we compared the expected and
+  actual strings in the full log to locate the first differing character.
+- Several errors appeared only in the full program (section 1.3, `dynamicLookup` and `streaming-json`).
+  Small programs using the same patterns compiled. The result seems to depend on which path first
+  encounters a type.
 
 ## 6. Node islands
 
-### 6.1 island 정책은 이 버전에서 "보고만" 한다
+### 6.1 Island policy flags are report-only in this version
 
-`scriptc build --help`에 따르면 `--node-islands`, `--node-island`는 0.5.2에서 report-only다. coverage는 build가 고를
-island를 보고하지만 build 자체는 예전처럼 컴파일한다. 그 결과 npm 패키지는 두 가지로 갈린다.
+According to `scriptc build --help`, `--node-islands` and `--node-island` are report-only in 0.5.2.
+Coverage reports which islands the build would select. The build itself continues to use its existing
+compilation rules. We saw two kinds of islands in npm dependencies.
 
-- **object-model island** (sloppy mode `this` 등): build가 Node를 부르는 코드로 남기고, libnode pack이 없으면
-  `SC8005 this program calls into Node.js`로 실패한다. 이 오류의 hint는 원인 패키지를 **이름으로 알려주지 않을 수 있다**.
-  `scriptc coverage <entry> --coverage reached`의 "Node islands" 절이 원인을 보여준다(전체 worker에서도 메모리 안에 끝남).
-- **gap island** (scriptc가 컴파일해야 하지만 아직 못 하는 패키지): build는 성공하고, 지원하지 않는 문장은
-  **실행될 때 던지는 fence**로 컴파일된다(coverage의 "deferred to runtime"). 빌드 성공만으로는 알 수 없고, 그 경로를
-  실행해야 드러난다. module 초기화 중에 실행되는 fence라면 프로그램이 시작하자마자 죽는다.
+- **Object-model islands** cover behavior such as sloppy-mode `this`. The compiler emits code that calls
+  into Node. Without a libnode pack the build fails with `SC8005 this program calls into Node.js`.
+  The hint **can omit the package name**. The "Node islands" section of
+  `scriptc coverage <entry> --coverage reached` identifies the package. This command finished within
+  the available memory even on the full worker.
+- **Gap islands** cover packages that scriptc aims to compile but cannot yet handle completely. The build
+  succeeds. Unsupported statements compile to **guards that throw when executed**, called fences
+  ("deferred to runtime" in coverage). Only running the affected path reveals the problem. A fence in
+  module initialization can terminate the program at startup.
 
-Pi worker에서 관찰한 것(coverage, reached 모드):
+The table summarizes the Pi worker's coverage report in `reached` mode.
 
-| 패키지 | 종류 | 첫 이유 | Pi에서 실행되는가 | 대응 |
+| Package | Kind and status | First reported cause | Does Pi execute this path? | Handling |
 | --- | --- | --- | --- | --- |
-| `retry`, `signal-exit` (proper-lockfile 의존) | object-model → 해결 | sloppy-mode `this` | 예 (`lockSync`/`lock`) | proper-lockfile-lite adapter (retry 이식, signal-exit는 `exit` listener만) |
-| `proper-lockfile` | gap → 해결 | `fs`를 값으로 전달 (lock, unlock, check) | 예: `lockSync`도 `lock`을 거침 | proper-lockfile-lite adapter |
-| `hosted-git-info` (+ `lru-cache`) | gap → 해결 | record에 동적 key로 쓰기 (`addHost`) | **module 초기화에서** | hosted-git-info-lite adapter (`fromUrl`과 Pi가 읽는 필드) |
-| `cross-spawn` (+ `which`, `isexe`) | gap → 해결 | 비-literal spawnSync 옵션, `process.chdir` 값 | Windows에서만 | cross-spawn-lite adapter (Windows native 실행은 미검증) |
-| `diff` | gap → 해결 | `formatPatch`의 필드 복합 대입 | **예**: 파일 내용을 모두 지우는 edit (native에서 edit 실패) | diff-lite: 실제 패키지를 다시 내보내고 `formatPatch`만 이식 |
-| `yaml` | gap (남음) | `delete this.directives` | 아니오: Pi는 `parse(text)`만 쓰고 version은 1.1/1.2뿐 | 없음. `test/yaml-minimatch-native.test.mjs` |
-| `minimatch` | gap (남음) | 계산식을 extends하는 class (`defaults`) | 아니오: Pi와 의존 패키지 모두 `defaults`를 부르지 않음 | 없음. 같은 테스트 |
-| `ignore` | gap → 해결 | REPLACERS tuple 등 | 예 | ignore-lite adapter |
+| `retry` and `signal-exit` (dependencies of proper-lockfile) | Object-model, resolved | Sloppy-mode `this` | Yes, in `lockSync` and `lock`. | The proper-lockfile-lite adapter ports retry and uses only an `exit` listener for signal-exit. |
+| `proper-lockfile` | Gap, resolved | Passing `fs` as a value in lock, unlock and check | Yes. Even `lockSync` calls `lock`. | Use the proper-lockfile-lite adapter. |
+| `hosted-git-info` and `lru-cache` | Gap, resolved | Writing to a record with a dynamic key in `addHost` | **During module initialization.** | The hosted-git-info-lite adapter supplies `fromUrl` and the fields Pi reads. |
+| `cross-spawn`, `which` and `isexe` | Gap, resolved | Nonliteral spawnSync options and using `process.chdir` as a value | Only on Windows. | Use the cross-spawn-lite adapter. Native execution on Windows remains unverified. |
+| `diff` | Gap, resolved | Compound assignment to a field in `formatPatch` | **Yes.** An edit deleting all file contents failed in the native build. | diff-lite re-exports the original package and ports only `formatPatch`. |
+| `yaml` | Gap, remaining | `delete this.directives` | No. Pi uses only `parse(text)` with versions 1.1 and 1.2. | No workaround needed. See [yaml-minimatch-native.test.mjs](../test/yaml-minimatch-native.test.mjs). |
+| `minimatch` | Gap, remaining | A class extending a computed expression in `defaults` | No. Neither Pi nor its dependencies call `defaults`. | No workaround needed. The same test covers this case. |
+| `ignore` | Gap, resolved | The REPLACERS tuple, among other issues | Yes. | Use the ignore-lite adapter. |
 
-native profile은 island를 하나도 쓰지 않는다. island가 필요한 코드는 위 표대로 profile에서 빼거나 대체했다.
-island 경계 자체의 동작(callback, Promise, Buffer, identity)은 probe C12에서 다룬다([probes.md](probes.md)).
+The native profile uses no Node islands. It excludes or replaces the paths that require them, as shown
+above. [Probe C12](probes.md#results) investigates the island boundary, where callbacks, Promises, Buffers and
+object identity matter. Without libnode the native build stops at SC8005, so the probe can record the
+Node behavior but cannot compare values across a live native bridge.
 
-## 7. Windows (계획의 주 대상)
+## 7. Windows, the project's original primary target
 
-### 7.1 막힌 것과 우회 방법
+### 7.1 Build and runtime issues
 
-scriptc 0.5.2 그대로는 Windows용 native worker를 만들 수 없다. 공식 windows-x64 runtime pack에 ICU가 없어서다.
-[scriptc-intl-windows](https://github.com/seo-rii/scriptc-intl-windows)(같은 계정의 비공개 저장소)가 이 pack에 ICU
-78.3 기반 Intl을 더하는 overlay다. 이것을 설치하고 **Linux에서 cross-build**하면 worker가 만들어진다(아래 7.2).
-Windows host에서 직접 빌드하는 길은 여전히 막혀 있다.
+The stock scriptc 0.5.2 toolchain cannot build a native Windows worker because the official windows-x64
+runtime pack lacks ICU. [scriptc-intl-windows](https://github.com/seo-rii/scriptc-intl-windows), a private
+repository under the same account, supplies an overlay that adds Intl based on ICU 78.3 to this pack.
+With the overlay installed, **cross-compiling on Linux** produces a Windows worker (section 7.2).
+Building directly on a Windows host remains blocked.
 
-| 현상 | 어디서 | 근거 / 지금 상태 |
+| Symptom | Environment | Evidence and current status |
 | --- | --- | --- |
-| `error SC3002: the windows-x64-msvc runtime pack has no Intl support: it carries no ICU, and only the linux-x64-gnu and macos-arm64 packs ... provide Intl` | Linux에서 `SCRIPTC_TARGET=x86_64-windows-gnu`로 worker 전체를 cross-build (`@scriptc/runtime-win32-x64-msvc@0.5.2`) | Pi는 도달 코드에서 Intl을 쓴다: `localeCompare` 25곳, `toLocaleString` 16곳, `String.prototype.normalize` 11곳, `toLocaleTimeString`, `Intl.Segmenter`(staged 소스 grep, 21개 파일). 이것들을 바꾸면 정렬·숫자 표기·grapheme 처리가 Node와 달라지므로 patch로 덮지 않았다. **scriptc-intl-windows overlay를 설치하면 해결된다** |
-| 빌드된 Windows worker가 시작하자마자 `ERR_INVALID_FILE_URL_PATH`로 끝남 (`config.ts`) | overlay로 cross-build한 worker를 Wine에서 실행 | native binary의 `import.meta.url`은 빌드한 기계의 소스 경로다. Linux에서 만든 Windows binary에는 `file:///home/...`이 들어가고, Windows의 `fileURLToPath`는 드라이브 문자가 없는 이 URL을 거부한다. patch 0027: native 빌드는 Pi의 Bun binary처럼 실행 파일 위치(`process.execPath`)로 자기 위치를 찾는다. 확장 loader의 `.ts` 판정도 URL의 pathname으로 바꿨다 |
-| `process.on("SIGHUP", …)`이 `uv_signal_start EINVAL`을 던짐 (print·rpc·interactive mode의 종료 처리) | 같은 worker를 Wine에서 실행 | scriptc의 Windows runtime은 C runtime의 `signal()`이 받는 신호(SIGINT, SIGTERM, SIGBREAK 등)만 등록한다(`scr_events.c`의 `scr_signal_on`). Windows의 Node는 콘솔 창 닫힘을 SIGHUP으로 흉내 내지만 scriptc는 그렇지 않다. patch 0028: native Windows 빌드는 SIGHUP을 등록하지 않는다. 그래서 콘솔 창을 닫을 때의 정리(세션 종료 처리)는 native Windows worker에서 돌지 않는다 |
-| Windows host에서 `diff`, `yaml`을 Node island 모듈로 분류 (`SC8010 re-exporting the Node island module 'diff/lib/index.js'`, `SC8005 ... no libnode pack is installed for windows-x64-msvc`) | GitHub Actions `windows-latest`의 어댑터 테스트 | 같은 fixture를 Linux에서 Windows 대상으로 cross-build하면 둘 다 정적으로 컴파일된다(`yaml-minimatch-native.ts`는 링크까지 성공). host에 따라 분류가 달라지는 scriptc 문제로 보인다. 원인은 확인하지 못했다. cross-build에는 영향이 없다 |
-| `diff-lite-native.ts`, `cross-spawn-lite-native.ts`의 Windows 대상 링크에서 `scr_rl_*`, `scr_sym_new`, `scr_sym_release`, `scr_stream_from_dyn_iter`가 정의되지 않음. 작은 프로그램에서는 `scr_warning_new`, `scr_warning_emit_deferred`도 | Linux에서 cross-build, `windows-latest`(cross-spawn-lite) | 정의는 pack에 있다(예: `scr_warning_new`는 `scr_async_dyn.o`). 쓰는 쪽 object(`scr_events.o` 등)만 링크에 들어가고 정의한 object는 그 프로그램의 기능 조건에 걸리지 않아 빠진다. Linux 링커는 쓰이지 않는 section의 미정의 참조를 넘기지만 `lld-link`는 오류로 낸다. Pi worker는 정의한 object들도 함께 끌어오므로 걸리지 않는다 |
-| `windows-latest`에서 worker를 빌드하면 scriptc 자체가 약 3분 뒤 아무 출력 없이 죽는다. 종료 코드는 실행마다 3221225725(0xC00000FD, `STATUS_STACK_OVERFLOW`) 또는 3221225477(0xC0000005, `ACCESS_VIOLATION`)이었다 | `windows-latest` (CI의 native worker 단계) | 컴파일러 프로세스의 crash다. Windows의 기본 thread stack이 Linux보다 작아서로 보이지만 확인하지 않았다. 그래서 Windows worker는 Linux에서 cross-build한다 |
-| zig 0.14.1로 링크하면 `undefined symbol: stat64i32`, `__chkstk` | `windows-latest`, cross-build 모두 | zig 0.15.2, 0.16.0, 0.17.1은 작은 프로그램과 `ignore-lite-native.ts`를 링크한다. 어댑터 CI는 0.15.2, Windows worker cross-build는 overlay를 만든 0.16.0을 쓴다 |
+| `error SC3002: the windows-x64-msvc runtime pack has no Intl support: it carries no ICU, and only the linux-x64-gnu and macos-arm64 packs ... provide Intl` | Cross-compiling the full worker on Linux with `SCRIPTC_TARGET=x86_64-windows-gnu` and `@scriptc/runtime-win32-x64-msvc@0.5.2` | Pi uses Intl in reachable code. A search across 21 staged files found 25 uses of `localeCompare`, 16 of `toLocaleString`, 11 of `String.prototype.normalize`, plus `toLocaleTimeString` and `Intl.Segmenter`. Replacing these could change sorting, number formatting and grapheme handling relative to Node, so we left the calls intact. **Installing the scriptc-intl-windows overlay resolves this error.** |
+| The Windows worker exits at startup with `ERR_INVALID_FILE_URL_PATH` in `config.ts`. | Running the cross-compiled worker with the overlay under Wine | The native binary's `import.meta.url` points to the build machine's source file. A Windows binary built on Linux contains `file:///home/...`. Windows `fileURLToPath` rejects that URL because it lacks a drive letter. Patch 0027 uses the executable path (`process.execPath`) to locate Pi in native builds, as Pi's Bun binary does. The extension loader now checks the URL pathname for `.ts`. |
+| `process.on("SIGHUP", …)` throws `uv_signal_start EINVAL` in shutdown handling for print, RPC and interactive modes. | Same worker under Wine | The Windows runtime in scriptc registers only signals accepted by the C runtime's `signal()`, such as SIGINT, SIGTERM and SIGBREAK (`scr_signal_on` in `scr_events.c`). Node on Windows emulates SIGHUP when the console window closes. scriptc lacks that behavior. Patch 0028 skips SIGHUP registration in native Windows builds. Closing the console window therefore bypasses session shutdown cleanup in the native Windows worker. |
+| A Windows host classifies `diff` and `yaml` as Node island modules (`SC8010 re-exporting the Node island module 'diff/lib/index.js'`, `SC8005 ... no libnode pack is installed for windows-x64-msvc`). | Adapter tests on GitHub Actions `windows-latest` | Both fixtures compile statically when cross-compiled from Linux for Windows. `yaml-minimatch-native.ts` also links successfully. This appears to be a host-dependent classification issue in scriptc. The cause is unconfirmed. Cross-compilation is unaffected. |
+| Windows links for `diff-lite-native.ts` and `cross-spawn-lite-native.ts` fail with undefined symbols `scr_rl_*`, `scr_sym_new`, `scr_sym_release` and `scr_stream_from_dyn_iter`. Small programs also hit `scr_warning_new` and `scr_warning_emit_deferred`. | Cross-compilation on Linux and `windows-latest` (cross-spawn-lite) | The pack contains the definitions, e.g. `scr_warning_new` in `scr_async_dyn.o`. The linker receives the referencing object (e.g. `scr_events.o`), but the program's feature selection omits the object containing the definition. The Linux linker tolerates unresolved references in unused sections. `lld-link` reports them as errors. The Pi worker pulls in the defining objects too, avoiding this problem. |
+| On `windows-latest`, scriptc itself exits without output about three minutes into the worker build. Exit codes varied between 3221225725 (0xC00000FD, `STATUS_STACK_OVERFLOW`) and 3221225477 (0xC0000005, `ACCESS_VIOLATION`). | Native worker step on `windows-latest` | The compiler process crashes. A smaller default thread stack on Windows than on Linux may explain it, but we have not confirmed this. We therefore cross-compile the Windows worker on Linux. |
+| Linking with Zig 0.14.1 fails with `undefined symbol: stat64i32` and `__chkstk`. | Both `windows-latest` and cross-compilation | Zig 0.15.2, 0.16.0 and 0.17.1 link small programs and `ignore-lite-native.ts`. Adapter CI uses 0.15.2. The Windows worker cross-build uses 0.16.0, the version used to build the overlay. |
 
-### 7.2 Windows native worker 만들기 (Linux에서)
+### 7.2 Building the native Windows worker on Linux
 
-zig 0.16.0이 `PATH`에 있어야 한다(overlay를 만든 버전이고, 이 조합으로 확인했다).
+Follow the [build instructions](../README.md#build) through the staging step and put Zig 0.16.0 on
+`PATH`. Building from source requires access to the private ICU overlay. If you only want to run Pi,
+download the [Windows x64 ZIP](https://github.com/seo-rii/pi-scriptc/releases) and extract it in full.
+
+Set `overlay` to your local checkout of `scriptc-intl-windows`. The commands below install the
+Windows runtime in the project toolchain and select that pack for the cross-build.
 
 ```bash
+overlay=/path/to/scriptc-intl-windows
+pack="$PWD/toolchain/node_modules/@scriptc/runtime-win32-x64-msvc"
 npm install --prefix toolchain --no-save --force @scriptc/runtime-win32-x64-msvc@0.5.2
-node <scriptc-intl-windows>/bin/scriptc-intl-windows.mjs install --pack toolchain/node_modules/@scriptc/runtime-win32-x64-msvc
-SCRIPTC_TARGET=x86_64-windows-gnu node scripts/build-worker.mjs --native-only
+node "$overlay/bin/scriptc-intl-windows.mjs" install --pack "$pack"
+node "$overlay/bin/scriptc-intl-windows.mjs" status --pack "$pack"
+SCRIPTC_RUNTIME_PACK="$pack" SCRIPTC_TARGET=x86_64-windows-gnu node scripts/build-worker.mjs
+cp "$pack/artifacts/icu/icudt78l.dat" out/native/
+node "$overlay/test/pe-exports.mjs" out/native
 ```
 
-결과는 `out/native/pi-native.exe`(약 79 MiB, PE32+, export table 없음)와 그 옆의 `icudt78l.dat`(ICU 데이터,
-실행 파일과 같은 디렉터리에 있어야 한다)다. 빌드에 약 5분 걸린다. Windows에서 conformance를 돌리려면 Windows에서
-`node scripts/build-worker.mjs --node-only`로 Node worker와 확장 host를 만들고, 이 두 파일을 `out/native/`에 넣는다.
-CI의 `windows-native-cross`, `windows-native-conformance` job이 이 순서대로 한다. overlay 저장소가 비공개이므로 그것을
-읽을 수 있는 token이 `SCRIPTC_INTL_WINDOWS_TOKEN` secret에 있어야 하고, 없으면 두 job은 경고만 남기고 건너뛴다.
+Ship `pi-native.exe`, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together from `out/native/`.
+The v0.1.0 cross-build produced a 62.3 MiB PE32+ executable with no export table. The compiler left the
+ICU data in the runtime pack, so the copy step above is explicit. An earlier build produced a roughly
+79 MiB executable and took about five minutes.
 
-### 7.3 확인한 것
+To run conformance tests on Windows, build the Node worker and extension host on Windows with
+`node scripts/build-worker.mjs --node-only`, then put the two cross-compiled files in `out/native/`.
+The `windows-native-cross` and `windows-native-conformance` CI jobs follow this sequence.
+The private overlay repository requires a token with read access in the `SCRIPTC_INTL_WINDOWS_TOKEN`
+secret. Without it, the workflow issues a warning and skips both jobs.
 
-- **Wine 9.0(Linux)에서 conformance가 Node와 native를 비교하는 10개 시나리오 모두 정규화된 출력이 같다**(11번째인
-  `rpc-abort`는 `compare: false`라 비교하지 않고 각 runtime의 확인만 한다. 둘 다 통과).
-  test runner, 모의 서버, Node worker는 Windows용 Node 24.24.0(`node.exe`)이 Wine에서 돌린다. 테스트 43개 중 40개가
-  통과했다. 실패한 3개는 모두 `static-guards-print` 한 시나리오(시나리오 자체와 그 안의 Node·native 확인)다. Wine에서 Git for Windows의 bash(MSYS2)가 출력 앞에 Cygwin 경고
-  (`Couldn't compute FAST_CWD pointer`)를 붙이기 때문이고, Node와 native가 똑같이 실패한다.
-  `scripts/wine/conformance.sh`가 이 방법을 스크립트로 둔 것이다. 필요한 것: Windows `node.exe`, Wine prefix의
-  `C:\Program Files\Git`(PortableGit), `PATH`의 `rg.exe`, `fd.exe`. Wine에 맞춘 우회 두 가지도 들어 있다:
-  `XDG_RUNTIME_DIR`가 없으면 Wine이 시작하다 죽는 것, 그리고 연결 전에 keep-alive를 설정하면 Wine에서 TCP 연결이
-  실패해 Node의 `fetch`가 안 되는 것(`scripts/wine/keepalive-after-connect.mjs`).
-- conformance 정규화가 JSON 안에 escape된 Windows 경로(백슬래시 두 개)를 가리지 못해 `dynamic-extension`이 실행
-  디렉터리 차이로 실패했다. 하네스를 고쳤다(Windows에서도 같은 문제가 났을 것이다).
-- 실제 Windows에서는 아직 돌리지 않았다. Wine은 Windows가 아니다. CI job이 준비되어 있지만 이 계정의 GitHub
-  Actions가 결제 문제로 job을 시작하지 않는 상태다(2026-12-13 기준).
+### 7.3 Verification results
 
-Windows에서 확인된 것(`windows-latest` CI, overlay 이전): Node 번들 worker와 Node sidecar(확장 E0–E3), Node 쪽
-conformance, 어댑터 테스트의 Node 부분, 그리고 `ignore-lite`의 native 빌드. CI의 Windows matrix job은 여전히
-Windows host에서의 native worker 빌드가 위의 알려진 오류로만 실패하는지 확인한다. toolchain이 바뀌어 빌드가
-성공하거나 새 오류가 나면 그 step이 실패해 드러난다.
+For v0.1.0, we extracted the Windows x64 ZIP and ran the packaged executable under Wine 11 with
+Windows Node 22.23.3, Git for Windows 2.56.1.2, ripgrep 16.0.0 and fd 10.5.2. All 23 CLI dispatch,
+session, image and Responses tests passed in each runtime. The conformance suite matched all
+10 comparable scenarios, and both runtimes cancelled the RPC request correctly. The same
+`static-guards-print` warning described below accounts for the three failed checks out of 43.
+We verified the two protected files, both blocked tool calls and the final `safe` line separately.
+The test expectations are unchanged. These are Wine results. The native Windows CI job was skipped.
+
+#### Earlier tests
+
+**On Wine 9.0 (Linux), all 10 conformance scenarios that compare Node and native output matched after
+normalization.** The eleventh scenario, `rpc-abort`, sets `compare: false` and checks each runtime separately.
+Both passed that check.
+
+- Windows Node 24.24.0 (`node.exe`) ran the test runner, mock server and Node worker under Wine.
+  Of 43 tests, 40 passed. All three failures came from `static-guards-print`, covering the scenario itself
+  and its Node and native checks. Under Wine, Bash from Git for Windows (MSYS2) prefixes its output with
+  a Cygwin warning (`Couldn't compute FAST_CWD pointer`). Both builds failed in the same way.
+- [scripts/wine/conformance.sh](../scripts/wine/conformance.sh) automates the run. It requires Windows
+  `node.exe`, PortableGit in `C:\Program Files\Git` inside the Wine prefix, and `rg.exe` and `fd.exe`
+  on `PATH`. It includes two Wine workarounds. Wine can crash during startup without `XDG_RUNTIME_DIR`.
+  Setting keep-alive before connecting can also cause TCP connections to fail in Wine, breaking Node's
+  `fetch`. [keepalive-after-connect.mjs](../scripts/wine/keepalive-after-connect.mjs) defers that setting.
+- The harness originally failed to normalize Windows paths escaped inside JSON (double backslashes).
+  Different working directories then caused `dynamic-extension` to fail. We fixed the harness.
+  The same problem likely would have affected a run on Windows.
+- At the time of this experiment, the cross-compiled worker had **only been tested under Wine**.
+  The CI jobs were ready, but as of 2026-12-13 a billing issue on this account prevented GitHub Actions
+  from starting them.
+
+Earlier `windows-latest` CI runs, before the overlay, verified the bundled Node worker, the Node sidecar
+(extension levels E0–E3), the Node conformance suite, the Node parts of the adapter tests and the native
+build of `ignore-lite`. The Windows matrix job still checks that building the native worker on a Windows
+host fails only with the known errors listed above. If a toolchain update makes the build succeed or
+introduces a new error, the step fails to flag that change.

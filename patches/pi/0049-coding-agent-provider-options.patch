@@ -1,0 +1,13 @@
+--- a/packages/coding-agent/src/core/model-runtime.ts
++++ b/packages/coding-agent/src/core/model-runtime.ts
+@@ -712,7 +712,9 @@
+ 			provider,
+ 			model: requestModel,
+ 			options: {
+-				...providerOptions,
++				// pi-scriptc: spreading the generic providerOptions cast keeps only base request
++				// fields. Spread the original rest object to retain sessionId, reasoning and cacheRetention.
++				...rawProviderOptions,
+ 				apiKey: providerOptions.apiKey ?? resolution.auth.apiKey,
+ 				headers,
+ 				env,

@@ -193,7 +193,7 @@ const substitutions = [
 		native: ".stage/pi/packages/coding-agent/src/pi-scriptc/extension-resolution-sidecar.ts",
 	},
 	{
-		// patch 0015: the registered API implementations. The profile compiles in openai-completions only.
+		// patch 0015: statically register Chat Completions, Responses and Anthropic Messages.
 		specifier: "pi-scriptc-builtin-apis",
 		real: ".stage/pi/packages/ai/src/api/builtin-apis.ts",
 		native: ".stage/pi/packages/ai/src/pi-scriptc/builtin-apis-native.ts",
@@ -211,7 +211,7 @@ const substitutions = [
 		native: ".stage/pi/packages/ai/src/pi-scriptc/openrouter-native.ts",
 	},
 	{
-		// The built-in provider catalog. The profile has none: models come from models.json and extensions.
+		// The native worker includes OpenAI and Anthropic chat models alongside models.json and extensions.
 		specifier: "@earendil-works/pi-ai/providers/all",
 		real: ".stage/pi/packages/ai/src/providers/all.ts",
 		native: ".stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts",
@@ -228,8 +228,11 @@ for (const substitution of substitutions) paths[substitution.specifier] = [`./${
 // Adapters that stand in for an npm package (see docs/architecture.md). tsconfig.upstream-sdk.json leaves them out,
 // so the Node baseline can also run against the real package.
 const adapters = {
+	"@anthropic-ai/sdk": ["./.stage/pi/packages/ai/src/pi-scriptc/anthropic-lite.ts"],
+	"@anthropic-ai/sdk/resources/beta/messages/messages.js": ["./.stage/pi/packages/ai/src/pi-scriptc/anthropic-types.ts"],
 	openai: ["./.stage/pi/packages/ai/src/pi-scriptc/openai-lite.ts"],
 	"openai/resources/chat/completions.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-chat-types.ts"],
+	"openai/resources/responses/responses.js": ["./.stage/pi/packages/ai/src/pi-scriptc/openai-responses-types.ts"],
 	chalk: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/chalk-lite.ts"],
 	"@silvia-odwyer/photon-node": ["./.stage/pi/packages/coding-agent/src/pi-scriptc/photon-lite.ts"],
 	ignore: ["./.stage/pi/packages/coding-agent/src/pi-scriptc/ignore-lite.ts"],

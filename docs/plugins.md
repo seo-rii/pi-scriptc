@@ -1,24 +1,23 @@
 # Plugins (Pi extensions) in pi-scriptc
 
-Pi calls its plugins *extensions*: a module whose default export is a factory `(pi: ExtensionAPI) => void`
-that registers tools, event handlers, commands and so on. pi-scriptc supports them in two ways and keeps the two
-labelled separately in every report, as the plan (section 9) requires.
+Pi calls its plugins *extensions*. Each extension is a module whose default export is a factory
+`(pi: ExtensionAPI) => void` that registers tools, event handlers and commands. You can compile extensions
+into the native headless worker or load them at runtime. Reports distinguish the two modes.
 
 | Level | What runs | Engine | Where the factory runs |
 | --- | --- | --- | --- |
-| E0 | no extensions; discovery is never run | none | — |
+| E0 | no extensions or discovery | none | — |
 | E1/E2 static | extensions selected with `bundle` or listed in `extensions/static.json`, compiled into the executable | none (native code) | native process |
 | E3 dynamic (hybrid) | any extension path given at run time (`-e path.ts`, settings, packages) | Node, in a separate *extension host* process | `pi-ext-host` (Node) |
 
-Both kinds end up as **original** `Extension` objects built by Pi's original loader and consumed by Pi's original
-`ExtensionRunner`. Static extensions are loaded with Pi's own `loadExtensionFromFactory`. Dynamic ones go through
-Pi's own `loadExtensions` / `loadExtensionsCached` in the native process too ("factory mode"): only the module import
-is replaced, so handler order, `tool_call` blocking, `tool_result` patching, tool wrapping, flags, the runtime's
-provider queue and `/reload` are decided by Pi's own code for both kinds.
+Pi's loader creates `Extension` objects for the same `ExtensionRunner` in both modes. Static extensions use
+`loadExtensionFromFactory`. For dynamic extensions the native process runs `loadExtensions` or
+`loadExtensionsCached` in factory mode and delegates the module import to the Node host. Pi controls handler
+order, `tool_call` blocking, `tool_result` patching, tool wrapping, flags, the provider queue and `/reload`.
 
 ## Build a worker with your extensions
 
-Use a pi-scriptc checkout with the [build dependencies](../README.md#빌드) installed. To build a native
+Use a pi-scriptc checkout with the [build dependencies](../README.md#build) installed. To build a native
 worker with just the word counter and the protected-paths guard, run the following in the checkout.
 
 ```sh
@@ -89,8 +88,17 @@ with your configured model, run the following.
 out/bundle/pi-native --no-extensions --static-extensions all -p "Count the words in this sentence."
 ```
 
-Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` still means dynamic
-loading and requires Node and a separately built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit the host.
+Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` in the native headless worker
+requires Node and a separately built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit that extension host.
+
+### Interactive sessions and OAuth
+
+The TUI, the `--resume` selector and requests using a saved OAuth account run Pi's full CLI in Node.
+Both a stock build and a private bundle include that CLI under `pi-package/dist/`. The CLI uses the same
+compiled extension selection and loads runtime extensions through Pi's own loader in the same process.
+Its manifest shows `runtime` as `node-cli` and reports explicit dynamic extensions as `in-process`.
+For example, `out/bundle/pi-native --resume --static-extensions all` uses the bundled factories after selection.
+Set `PI_SCRIPTC_NODE` to choose a Node executable (22.19 or later).
 
 ## Dynamic extension host protocol (`pi-ext-host/1`)
 
@@ -193,7 +201,7 @@ Current and legacy names share the same module namespace. The host also defers t
 until an extension reads them. Inside the ESM entry point, esbuild wraps the bundle in a function to keep
 Node built-ins local to the modules that use them.
 
-The self-contained host is about 8.9 MiB. The build preserves identifier names, minifies syntax and whitespace,
+The self-contained host is about 8.5 MiB. The build preserves identifier names, minifies syntax and whitespace,
 and escapes non-ASCII characters in a few internal regular expressions. This lets V8 store the bundle as a
 one-byte string. Extension source files are unaffected. The following modules stay outside the bundle.
 
@@ -201,7 +209,7 @@ one-byte string. Extension source files are unaffected. The following modules st
 - The optional accelerators that Pi also leaves external: `@silvia-odwyer/photon-node`, `bufferutil`,
   `utf-8-validate`, `kerberos`, `supports-color`.
 
-Extensions' own npm dependencies resolve from the extension's directory, as in Pi. The host needs Node 22 or later.
+Extensions' own npm dependencies resolve from the extension's directory, as in Pi. The host needs Node 22.19 or later.
 
 The test imports `lazyVirtualModules`, `realJitiLoaders` and `keepPiAiSideEffects` without starting a build.
 The in-process reference uses Pi's original eager module table.

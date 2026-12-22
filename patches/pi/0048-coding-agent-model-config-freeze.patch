@@ -1,0 +1,21 @@
+--- a/packages/coding-agent/src/core/model-config.ts
++++ b/packages/coding-agent/src/core/model-config.ts
+@@ -211,13 +211,16 @@
+ 		const providers = new Map<string, ModelsJsonProvider>();
+ 		for (const [providerId, provider] of Object.entries(parsed.providers)) {
+ 			// JSON.parse created this entire tree for this snapshot. No caller holds a mutable reference.
+-			providers.set(providerId, deepFreeze(provider));
++			providers.set(providerId, process.env.PI_SCRIPTC_NATIVE === "1" ? provider : deepFreeze(provider));
+ 		}
+ 		return new ModelConfig(providers);
+ 	}
+ 
+ 	getProvider(providerId: string): ModelsJsonProvider | undefined {
+-		return this.providers.get(providerId);
++		const provider = this.providers.get(providerId);
++		// scriptc cannot freeze nested JSON maps such as modelOverrides.
++		// Keep the native snapshot private by copying on read instead.
++		return provider && process.env.PI_SCRIPTC_NATIVE === "1" ? structuredClone(provider) : provider;
+ 	}
+ 
+ 	getProviderIds(): readonly string[] {

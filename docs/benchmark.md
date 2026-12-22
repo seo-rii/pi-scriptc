@@ -1,242 +1,286 @@
-# Pi 워커 실행 시간과 메모리 사용량
+# Pi worker latency and memory use
 
-단일 요청에서 **149.83 → 83.28 ms**, 실행별 최대 RSS에서 **71.72 → 33.18 MiB**를 기록했다.
-기존 네이티브 워커와 프로파일 기반 최적화(PGO)를 적용한 워커를 같은 머신에서 번갈아 실행한 중앙값이다.
-유휴 RPC 워커에 다음 질문을 보낼 때는 **7.63 → 5.45 ms**였다.
+For a single request, median elapsed time fell from **149.83 to 83.28 ms**, and median peak
+resident set size (RSS) fell from **71.72 to 33.18 MiB**. These results come from alternating
+the baseline native worker and a build with profile-guided optimization (PGO) on the same machine.
+For a follow-up request to an idle RPC worker, median latency fell from **7.63 to 5.45 ms**.
 
-로컬 OpenAI 호환 서버가 정해진 응답을 돌려준다. 아래 시간에는 워커 초기화, 도구 실행,
-요청 직렬화와 응답 처리가 포함된다. 외부 API의 네트워크 지연과 모델 추론 시간은 제외했다.
-모두 헤드리스 실행 결과다. [플러그인 비교](#플러그인-실행-방식-비교)에는 원본 Pi CLI도 포함했다.
-2026-12-21 측정에는 `bundle` 명령과 자동 압축 저장 수정이 들어가기 전의 실행 파일을 사용했다.
-2026-12-22 측정에는 두 변경을 모두 포함했다. 날짜는 한국 표준시 기준이다.
-사전 컴파일 비교에서는 일반 워커에 포함된 정적 확장을 `--static-extensions`로 선택했다.
+A local OpenAI-compatible server returns fixed responses. The timings include worker startup,
+tool execution, request serialization and response handling. They exclude network latency to
+external APIs and model inference time. All runs were headless. The [plugin comparison](#plugin-execution-modes)
+also includes the stock Pi CLI.
 
-## 네이티브 빌드 세 가지 비교
+The binaries measured on 2026-12-21 predate the `bundle` command and the fix for saving automatic
+compaction summaries. The 2026-12-22 measurements include both changes. All dates use Korea Standard
+Time. The precompiled runs used `--static-extensions` to select static extensions built into the
+standard worker distribution.
 
-각 칸은 **기존 → 일반 → PGO** 순서다. 기존 실행 파일은
-[이전 공개 측정](benchmarks/2026-12-21-linux-x64-no-node.json)과 SHA-256이 같다.
-일반과 PGO는 같은 최적화 소스에서 각각 기본 설정과 `--pgo`로 빌드했다.
-각 작업에서 빌드당 2회 예열 후 40회 측정했다. 세 빌드 모두 Node와 동적 확장 호스트가 없는 환경에서 실행했다.
+## Three native builds
 
-| 작업 | 시간 중앙값 (ms) | 최대 RSS 중앙값 (MiB) | CPU 시간 중앙값 (ms) |
+Each cell shows **baseline → standard → PGO**. The baseline executable has the same SHA-256 hash as
+the one in the [previously published results](benchmarks/2026-12-21-linux-x64-no-node.json).
+The standard and PGO builds use the same optimized source, built with the default settings and
+with `--pgo` respectively. Each workload ran 2 warmups and 40 measured iterations per build.
+All three builds ran in an environment without Node or the dynamic extension host.
+
+| Workload | Median time (ms) | Median peak RSS (MiB) | Median CPU time (ms) |
 | --- | ---: | ---: | ---: |
 | `print` | 149.83 → 85.54 → 83.28 | 71.72 → 58.13 → 33.18 | 105.25 → 52.37 → 45.39 |
 | `basic-static-tool` | 163.32 → 99.38 → 90.05 | 76.42 → 61.00 → 38.06 | 116.31 → 65.53 → 56.91 |
 | `file-tools` | 176.49 → 117.20 → 110.44 | 76.77 → 62.04 → 35.86 | 124.84 → 71.57 → 63.73 |
 | `session-continue` | 301.50 → 179.49 → 150.17 | 73.65 → 59.47 → 33.53 | 203.69 → 105.74 → 88.63 |
 | `rpc-warm` | 7.63 → 6.48 → 5.45 | 74.17 → 60.65 → 34.38 | 132.78 → 76.75 → 64.54 |
-| 모델 500개 · `print` | 571.61 → 101.14 → 88.37 | 74.59 → 60.05 → 34.17 | 458.69 → 61.32 → 52.72 |
+| `print` with 500 models | 571.61 → 101.14 → 88.37 | 74.59 → 60.05 → 34.17 | 458.69 → 61.32 → 52.72 |
 
-- 단일 요청의 p95는 190.39 → 125.84 → 109.29 ms였다. PGO는 일반 빌드와 비교해서도
-  최대 RSS 중앙값을 약 25 MiB 줄였다. 파일 작업을 포함한 새 프로세스 4종에서 PGO가 기존보다 빨랐던 회차는 160회 중 159회다.
-- `rpc-warm` 시간은 2~6번째 요청의 200개 표본이다. CPU 시간과 최대 RSS는 첫 요청과 종료까지 포함한
-  프로세스마다 한 표본씩 총 40개를 얻었다. PGO가 200개 중 171개 요청에서 기존보다 빨랐다.
-- 모델 500개를 등록한 경우, 같은 모델을 선택해 한 번 호출하고 종료하는 데 걸리는 시간은 84.5% 줄었다.
-  설정 검사 코드를 빌드할 때 미리 생성하고, 로딩 중 반복하던 설정 확인과 모델 검색을 줄였다.
-- 실행 파일 크기는 **98.52 → 68.48 → 58.85 MiB**다. 기존 실행 파일에서 심볼만 제거하면 87.98 MiB다.
-  이 수치에는 `pi-package/`, ICU 데이터, 동적 확장 호스트가 포함되지 않는다.
-  기존 배포 디렉터리의 ICU 파일은 그대로 제공했다. 새 Linux 빌드 두 개에는 별도의 ICU 파일이 생성되지 않았다.
+- Single-request p95 latency was 190.39 → 125.84 → 109.29 ms. PGO cut median peak RSS by about
+  25 MiB relative to the standard build. Across the 4 fresh-process workloads, including file
+  operations, PGO was faster than the baseline in 159 of 160 runs.
+- The 200 latency samples for `rpc-warm` cover requests 2–6. CPU time and peak RSS each have 40
+  samples, one per process, including the first request and shutdown. PGO was faster than the
+  baseline on 171 of 200 requests.
+- With 500 models registered, the time to select the same model, make one request and exit fell
+  by 84.5%. The build now generates the configuration validator ahead of time, and the worker
+  performs fewer repeated configuration checks and model lookups during loading.
+- Executable sizes were **98.52 → 68.48 → 58.85 MiB**. Stripping symbols alone brings the
+  baseline down to 87.98 MiB. These sizes exclude `pi-package/`, ICU data and the dynamic
+  extension host. The baseline kept the ICU file from its original distribution directory.
+  Neither new Linux build produced a separate ICU file.
 
-[기본 입력 원시 표본](benchmarks/2026-12-21-linux-x64-builds.json)과
-[모델 500개 원시 표본](benchmarks/2026-12-21-linux-x64-builds-500.json)에 실행 순서와 파일 해시를 기록했다.
-2026-12-21 Linux x64, AMD EPYC 7B12 논리 CPU 8개, Pi 1.10.0, scriptc 0.5.2, Python 3.11.2 환경이다.
-공유 머신에서 기본 입력 측정 시작과 종료 시 1분 평균 부하는 23.13과 19.20이었다.
-다른 시점의 수치를 빼서 효과를 추정하면 머신 부하의 영향을 함께 받는다.
+The raw samples for the [default input](benchmarks/2026-12-21-linux-x64-builds.json) and
+[500 models](benchmarks/2026-12-21-linux-x64-builds-500.json) include run order and file hashes.
+The 2026-12-21 tests ran on Linux x64 with 8 logical CPUs on an AMD EPYC 7B12, Pi 1.10.0,
+scriptc 0.5.2 and Python 3.11.2. The shared machine's 1-minute load average was 23.13 at the
+start of the default workload and 19.20 at the end. Comparisons across separate experiments
+also reflect changes in machine load.
 
-## 한 세션에서 RPC 500턴
+## 500 RPC turns in one session
 
-한 프로세스에 질문을 500개 보낸 뒤 종료하는 작업을 빌드마다 1회 예열하고 6회 측정했다.
-시간은 첫 요청을 제외한 2,994개 표본을 사용했다. 앞의 두 구간은 해당 요청들의 중앙값이다.
-세션당 CPU 시간과 최대 RSS는 6개 세션의 중앙값이다.
+Each run sent 500 prompts to one process and then shut it down. Each build ran 1 warmup and 6
+measured sessions. Excluding the first request of each session left 2,994 latency samples per
+build. The first two time columns show the median for each range of turns. CPU time and peak
+RSS are medians across the 6 sessions.
 
-| 빌드 | 2~100턴 (ms) | 401~500턴 (ms) | 전체 중앙값 / p95 (ms) | 전체 CPU 시간 (s) | 최대 RSS (MiB) |
+| Build | Turns 2–100 (ms) | Turns 401–500 (ms) | Overall median / p95 (ms) | Total CPU time (s) | Peak RSS (MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 기존 | 14.40 | 92.57 | 50.32 / 114.47 | 22.33 | 91.18 |
-| 일반 | 8.48 | 31.01 | 19.28 / 39.77 | 7.39 | 72.13 |
+| Baseline | 14.40 | 92.57 | 50.32 / 114.47 | 22.33 | 91.18 |
+| Standard | 8.48 | 31.01 | 19.28 / 39.77 | 7.39 | 72.13 |
 | PGO | 7.03 | 29.26 | 17.77 / 36.66 | 6.77 | 46.06 |
 
-기존 대비 PGO에서 요청 중앙값은 64.7%, 세션당 CPU 시간은 69.7%, 최대 RSS는 49.5% 줄었다.
-[이력과 도구 처리를 바꾼 일반 빌드](architecture.md#긴-대화에서-반복되는-작업)에서 CPU 시간 절감 폭이 컸다.
-PGO에서도 마지막 100턴은 초반보다 느렸다. 매 요청마다 앞선 질문과 답변 전체를 직렬화해서 보내기 때문이다.
-[500턴 원시 표본](benchmarks/2026-12-21-linux-x64-builds-rpc-500.json)에는 각 세션에서 측정한 순서대로 시간을 기록했다.
+Compared with the baseline, PGO reduced median request latency by 64.7%, CPU time per session
+by 69.7% and peak RSS by 49.5%. Most of the CPU savings came from
+[changes to history and tool handling in the standard build](architecture.md#repeated-work-in-long-conversations).
+Even with PGO, the last 100 turns were slower than the early turns because the worker serializes
+and sends all previous prompts and replies with every request. The
+[raw 500-turn samples](benchmarks/2026-12-21-linux-x64-builds-rpc-500.json) list timings in
+request order for each session.
 
-**자동 압축은 별도로 검사했다.** 500턴 측정에서는 토큰 사용량을 고정해 압축이 발생하지 않았다.
-측정에 사용한 기존·일반·PGO 네이티브 빌드는 로컬 RPC 검사 11건 중 7건을 통과했고 Node는 11건을 통과했다.
-네이티브 워커는 임계값 초과, 정상 종료로 보고된 컨텍스트 초과, 길이 제한, HTTP 400 컨텍스트 초과에서
-요약을 받은 뒤 `SessionManager.appendCompaction`을 호출할 때 실패했다.
+**Automatic compaction was tested separately.** The 500-turn benchmark kept token usage fixed,
+so compaction never triggered. The baseline, standard and PGO native builds used in the benchmark
+each passed 7 of 11 local RPC checks. Node passed all 11. The native worker received a summary
+but failed when calling `SessionManager.appendCompaction` in four cases. These were crossing
+the compaction threshold, a context overflow reported as a normal stop, a length limit and
+a context overflow returned as HTTP 400.
 
-[패치 0043](../patches/pi/0043-coding-agent-native-compaction.patch)은 호출부의 타입을 유지하면서
-scriptc가 네이티브 클래스에서 해당 메서드를 찾을 수 있게 한다. 수정 후 일반 네이티브 빌드와 Node를
-다시 비교하니 11건 모두 동작 검사에 통과했고 요청, 이벤트, 대화 기록이 일치했다.
-[회귀 테스트](../test/native-compaction.test.mjs)는 HTTP 400 컨텍스트 초과 시 요약 저장과 재시도 횟수,
-다음 질문에서의 요약 유지를 확인한다.
+[Patch 0043](../patches/pi/0043-coding-agent-native-compaction.patch) preserves the type at
+the call site so scriptc can resolve the method on the native class. After the fix, both the
+standard native build and Node passed all 11 checks, with matching requests, events and
+conversation histories. The [regression test](../test/native-compaction.test.mjs) checks that
+after an HTTP 400 context overflow the worker saves the summary, retries the expected number
+of times and keeps the summary for the next prompt.
 
-## 플러그인 실행 방식 비교
+## Plugin execution modes
 
-### 동적 확장 호스트의 시작 비용
+### Dynamic extension host startup cost
 
-2026-12-22 Linux x64에서 일반 네이티브 빌드 두 개를 비교했다. 이전 빌드는
-[`65bcf4d`](https://github.com/seo-rii/pi-scriptc/commit/65bcf4d807f674d1cd386fe9d5dfc35483dee7cd)다.
-두 빌드 모두 첫 동적 확장을 불러올 때 Node 호스트 하나를 시작한다.
-[`word-count`](../extensions/static/word-count.ts)는 도구를 등록하고 첫 모델 요청의 시스템 프롬프트를 바꾼다.
-이 동작을 유지하면서 호스트가 Pi 모듈을 실제로 가져올 때 초기화하도록 바꾸고 Node 컴파일 캐시를 켰다.
+On 2026-12-22 we compared two standard native builds on Linux x64. The earlier build came from
+[`65bcf4d`](https://github.com/seo-rii/pi-scriptc/commit/65bcf4d807f674d1cd386fe9d5dfc35483dee7cd).
+Both start one Node host when loading the first dynamic extension.
+[`word-count`](../extensions/static/word-count.ts) registers a tool and changes the system prompt
+for the first model request. The new host preserves that behavior, initializes Pi modules only
+when an extension imports them and enables Node's compile cache.
 
-아래는 예열 2회 후 새 프로세스로 `word_count`를 한 번 호출하고 답변을 받아 종료하는 작업을 방식별 20회씩
-교차 측정한 결과다. 최대 RSS에는 동적 확장 호스트도 포함한다.
+Each mode ran 2 warmups and 20 measured iterations in alternating order. Each iteration started a
+fresh process, called `word_count` once, received an answer and exited. Peak RSS includes the
+dynamic extension host.
 
-| 실행 방식 | 시간 중앙값 / p95 (ms) | 최대 RSS 중앙값 / p95 (MiB) |
+| Mode | Median / p95 time (ms) | Median / p95 peak RSS (MiB) |
 | --- | ---: | ---: |
-| 원본 Pi | 1004.45 / 1267.35 | 119.28 / 134.67 |
-| 기존 동적 로딩 | 1119.83 / 1377.97 | 178.00 / 179.98 |
-| 기존 동적 로딩에 `NODE_COMPILE_CACHE`만 지정 | 833.05 / 914.55 | 163.91 / 166.32 |
-| 모듈 지연 초기화와 컴파일 캐시 적용 | 342.55 / 453.59 | 136.41 / 138.32 |
-| 네이티브 사전 컴파일 | 95.75 / 127.90 | 61.82 / 62.79 |
+| Stock Pi | 1004.45 / 1267.35 | 119.28 / 134.67 |
+| Previous dynamic loader | 1119.83 / 1377.97 | 178.00 / 179.98 |
+| Previous loader with only `NODE_COMPILE_CACHE` enabled | 833.05 / 914.55 | 163.91 / 166.32 |
+| Lazy module initialization and compile cache | 342.55 / 453.59 | 136.41 / 138.32 |
+| Precompiled native extension | 95.75 / 127.90 | 61.82 / 62.79 |
 
-동적 로딩 시간 중앙값이 **69.4%**, 최대 RSS 중앙값이 **23.4%** 줄었다. 변경 후에는 원본 Pi보다
-20회 모두 빨랐고 최대 RSS 중앙값은 원본보다 17.13 MiB 컸다. [실행 순서와 원시 표본](benchmarks/2026-12-22-linux-x64-dynamic-host.json)에
-변경 전후 실행 파일과 호스트의 해시를 기록했다.
+The changes cut median elapsed time by **69.4%** and median peak RSS by **23.4%** for dynamic
+extensions. The updated loader was faster than stock Pi in all 20 runs. Its median peak RSS
+was 17.13 MiB higher than stock Pi's. The
+[run order and raw samples](benchmarks/2026-12-22-linux-x64-dynamic-host.json) include hashes
+of the worker and host before and after the changes.
 
-캐시가 비었거나 Pi API를 직접 가져올 때도 확인했다. 각 행마다 예열 2회 후 12회씩 측정했다.
-각 칸은 시간 중앙값(ms)과 최대 RSS 중앙값(MiB)을 순서대로 표시한다.
+We also tested an empty cache and extensions that import Pi APIs directly. Each row covers
+2 warmups and 12 measured iterations per mode. Each cell shows median time (ms) followed by
+median peak RSS (MiB).
 
-| 도구 1회 | 원본 Pi | 기존 동적 로딩 | 변경 후 동적 로딩 |
+| 1 tool call | Stock Pi | Previous dynamic loader | Updated dynamic loader |
 | --- | ---: | ---: | ---: |
-| `word_count` · 매번 빈 캐시 | 1903.36 / 160.47 | 1404.23 / 198.08 | 1007.12 / 182.77 |
-| `hello` · 캐시 예열 | 1195.42 / 119.58 | 1495.10 / 179.17 | 934.13 / 160.92 |
-| `todo` · 캐시 예열 | 1147.13 / 120.37 | 1041.78 / 179.17 | 570.71 / 145.88 |
+| `word_count`, empty cache on every run | 1903.36 / 160.47 | 1404.23 / 198.08 | 1007.12 / 182.77 |
+| `hello`, warm cache | 1195.42 / 119.58 | 1495.10 / 179.17 | 934.13 / 160.92 |
+| `todo`, warm cache | 1147.13 / 120.37 | 1041.78 / 179.17 | 570.71 / 145.88 |
 
-`hello.ts`는 `pi-ai`와 `pi-coding-agent`를 가져와 인사말을 반환한다. `todo.ts`는 `pi-ai`, `pi-tui`,
-TypeBox를 사용하고 세션 시작 시 기록을 읽는다. 할 일 하나를 추가해 반환값과 목록을 확인했다.
-세 작업에서 변경 후 동적 로딩이 원본 Pi보다 36회 모두 빨랐다. Pi API를 불러오는 비용은 확장마다 다르다.
-`hello`의 변경 후 p95는 1821.51 ms였다. 표본이 12개여서 여기서 p95는 가장 느린 실행의 시간이다.
+`hello.ts` imports `pi-ai` and `pi-coding-agent` and returns a greeting. `todo.ts` uses `pi-ai`,
+`pi-tui` and TypeBox and reads the history when the session starts. The test added one task
+and checked the return value and the list. The updated loader was faster than stock Pi in
+all 36 runs across the three workloads. The cost of importing Pi APIs varies by extension.
+For `hello`, the updated loader's p95 was 1821.51 ms. With 12 samples, p95 is the slowest run.
 
-측정에는 AMD EPYC 7B12, Node 24.24.0, Pi 1.10.0과 scriptc 0.5.2를 사용했다.
-같은 [로컬 실행 도구](../test/conformance/harness.mjs)에서 방식별 시작 순서를 바꾸며 한 번에 한 워커씩 실행했다.
-각 실행의 모델 요청 2건, 도구 입력과 반환값, 답변, 이벤트, 자식 호스트 수, 캐시 파일 생성 여부를 대조했다.
-첫 표의 캐시만 적용한 조건(`previous-cache`)에서만 이전 워커에 `NODE_COMPILE_CACHE`를 지정했다.
-두 번째 표의 `hello.ts`와 `todo.ts`는 Pi의 `packages/coding-agent/examples/extensions/`에 있는 원본 예제다.
+The machine used an AMD EPYC 7B12 with Node 24.24.0, Pi 1.10.0 and scriptc 0.5.2. The same
+[local harness](../test/conformance/harness.mjs) ran one worker at a time and varied the order of
+the modes. For each run it checked the 2 model requests, tool input and return value, answer,
+events, number of child hosts and whether the run created cache files. Only the `previous-cache`
+configuration in the first table set `NODE_COMPILE_CACHE` for the previous worker.
+The second table uses the unmodified `hello.ts` and `todo.ts` examples from Pi's
+`packages/coding-agent/examples/extensions/`.
 
-### 일반 빌드에서 세 가지 실행 방식 비교 (2026-12-22)
+### Three modes on the standard build (2026-12-22)
 
-같은 일반 빌드로 [플러그인 벤치마크](#플러그인-벤치마크)를 별도로 실행했다. 각 조건은 예열 2회 후
-30회씩 측정했다. 원본과 동적 로딩은 같은 TypeScript 파일을 사용하고 사전 컴파일은 네이티브 워커에
-포함된 같은 확장을 선택한다. 플러그인을 끈 두 네이티브 열은 대조군 하나를 공유한다.
+A separate [plugin benchmark](#plugin-benchmark) used the same standard build. Each configuration
+ran 2 warmups and 30 measured iterations. Stock Pi and the dynamic loader used the same TypeScript
+file. The precompiled mode selected the same extension built into the native worker. The two
+native columns share a single control with plugins disabled.
 
-각 칸은 응답 시간의 **중앙값 / p95**다. JSON 모드에서는 프로세스 시작부터 종료까지, RPC에서는 각 질문을
-표준 입력에 쓰기 직전부터 해당 질문의 `agent_settled`를 받을 때까지 쟀다. RPC 후속 요청은 방식별 150건이다.
+Each cell shows **median / p95** response time. In JSON mode the timer ran from process startup
+to exit. For RPC it ran from just before writing each prompt to standard input until the
+corresponding `agent_settled` event arrived. Each mode produced 150 follow-up RPC samples.
 
-| 작업 | 일반 Pi (ms) | 동적 (ms) | 사전 컴파일 (ms) |
+| Workload | Stock Pi (ms) | Dynamic (ms) | Precompiled (ms) |
 | --- | ---: | ---: | ---: |
-| 플러그인 끔 | 750.71 / 934.88 | 75.47 / 111.91 | 75.47 / 111.91 |
-| 프롬프트 수정만 | 819.12 / 911.02 | 257.95 / 345.14 | 75.99 / 111.10 |
-| 도구 1회 | 1042.48 / 1542.70 | 336.19 / 490.07 | 98.37 / 154.15 |
-| 도구 1회 · 빈 캐시 | 1502.00 / 1785.76 | 869.49 / 1185.55 | 90.01 / 145.93 |
-| 플러그인 2개 | 886.27 / 1545.69 | 276.88 / 441.91 | 93.73 / 170.28 |
-| RPC 첫 요청 | 1026.10 / 1806.77 | 280.52 / 604.62 | 93.33 / 160.96 |
-| RPC 2~6번째 | 31.85 / 62.44 | 21.95 / 46.78 | 17.71 / 37.99 |
+| Plugins off | 750.71 / 934.88 | 75.47 / 111.91 | 75.47 / 111.91 |
+| Prompt change only | 819.12 / 911.02 | 257.95 / 345.14 | 75.99 / 111.10 |
+| 1 tool call | 1042.48 / 1542.70 | 336.19 / 490.07 | 98.37 / 154.15 |
+| 1 tool call, empty cache | 1502.00 / 1785.76 | 869.49 / 1185.55 | 90.01 / 145.93 |
+| 2 plugins | 886.27 / 1545.69 | 276.88 / 441.91 | 93.73 / 170.28 |
+| First RPC request | 1026.10 / 1806.77 | 280.52 / 604.62 | 93.33 / 160.96 |
+| RPC requests 2–6 | 31.85 / 62.44 | 21.95 / 46.78 | 17.71 / 37.99 |
 
-아래는 실행별 최대 RSS의 **중앙값 / p95**다. RPC에서는 여섯 질문을 처리하는 동안 관측한 최댓값을 세션당 하나씩 기록한다.
+The next table shows **median / p95** peak RSS per run. For RPC, each session contributes
+one peak across all six prompts.
 
-| 작업 | 일반 Pi (MiB) | 동적 (MiB) | 사전 컴파일 (MiB) |
+| Workload | Stock Pi (MiB) | Dynamic (MiB) | Precompiled (MiB) |
 | --- | ---: | ---: | ---: |
-| 플러그인 끔 | 113.09 / 116.49 | 59.68 / 59.81 | 59.68 / 59.81 |
-| 프롬프트 수정만 | 114.89 / 119.84 | 135.00 / 137.05 | 59.89 / 61.05 |
-| 도구 1회 | 122.32 / 136.45 | 136.49 / 138.62 | 61.80 / 62.82 |
-| 도구 1회 · 빈 캐시 | 162.14 / 172.62 | 183.65 / 185.13 | 61.82 / 62.80 |
-| 플러그인 2개 | 129.79 / 138.78 | 137.17 / 140.07 | 61.90 / 62.93 |
-| RPC 6턴 전체 | 133.97 / 139.32 | 138.55 / 140.48 | 63.44 / 63.50 |
+| Plugins off | 113.09 / 116.49 | 59.68 / 59.81 | 59.68 / 59.81 |
+| Prompt change only | 114.89 / 119.84 | 135.00 / 137.05 | 59.89 / 61.05 |
+| 1 tool call | 122.32 / 136.45 | 136.49 / 138.62 | 61.80 / 62.82 |
+| 1 tool call, empty cache | 162.14 / 172.62 | 183.65 / 185.13 | 61.82 / 62.80 |
+| 2 plugins | 129.79 / 138.78 | 137.17 / 140.07 | 61.90 / 62.93 |
+| All 6 RPC turns | 133.97 / 139.32 | 138.55 / 140.48 | 63.44 / 63.50 |
 
-예열을 제외한 [실행 510회](benchmarks/2026-12-22-linux-x64-plugins.json)에서 로컬 모델 요청 1,860건을 검증했다.
-동적 확장 두 개와 RPC 여섯 턴을 실행할 때도 각 워커는 Node 호스트 하나를 사용했다. 플러그인을 끄거나
-사전 컴파일만 사용할 때에는 호스트가 없었다. 1분 평균 부하는 시작 시 15.68, 종료 시 15.01이었다.
-작업별 입력과 검증 방법은 아래의 [측정 조건](#측정-조건)과 같다.
+The harness verified 1,860 local model requests across [510 measured runs](benchmarks/2026-12-22-linux-x64-plugins.json),
+excluding warmups. Each worker used one Node host even with two dynamic extensions or six RPC
+turns. With plugins disabled or only precompiled extensions active, the worker started no host.
+The 1-minute load average was 15.68 at the start and 15.01 at the end. The
+[workloads and checks](#workloads-and-checks) below describe the inputs and validation for both experiments.
 
-두 측정에 사용한 새 워커와 확장 호스트의 해시는 같다. 원본 Pi는 임시 빌드 디렉터리 깊이에 따라
-번들 안의 상대 경로와 청크 이름이 달라졌다. 두 항목을 정규화한 뒤 원본 CLI 파일 93개가 모두 일치했다.
+The updated worker and extension host had the same hashes in both measurements. For stock Pi,
+the depth of the temporary build directory affected relative paths and chunk names in the
+bundle. All 93 CLI files matched after normalizing those two differences.
 
-### 호스트 변경 전 PGO 측정 (2026-12-21)
+### PGO results before the host changes (2026-12-21)
 
-같은 [단어 수 세기 확장](../extensions/static/word-count.ts)을 새 프로세스에서 한 번 호출하면
-**사전 컴파일이 일반 Pi보다 10.69배, 동적 로딩보다 10.99배 빨랐다.** 최대 RSS 중앙값은 각각
-68.6%, 76.7% 작았다. RPC 프로세스를 재사용하면 동적 로딩과 사전 컴파일의 응답 시간 차이는
-중앙값 기준 **4.73 ms**로 줄어든다. 자주 쓰고 변경이 적은 확장은 사전 컴파일하면 시작 시간과 메모리를
-모두 줄일 수 있다. 빌드 후에 설치하는 확장은 동적으로 로드하고 워커를 유지하는 편이 유리하다.
+For a single call to the same [word-count extension](../extensions/static/word-count.ts) in a
+fresh process, **the precompiled extension was 10.69× as fast as stock Pi and 10.99× as fast as
+dynamic loading**. Its median peak RSS was 68.6% and 76.7% lower, respectively. Reusing the RPC
+process reduced the gap in median response time between dynamic and precompiled extensions to
+**4.73 ms**. Precompiling frequently used extensions that rarely change can reduce both startup
+time and memory use. For extensions installed after the build, load them dynamically and keep
+the worker running.
 
-| 방식 | 실행 경로 | 플러그인이 실행되는 곳 |
+| Mode | Invocation | Where the plugin runs |
 | --- | --- | --- |
-| 일반 | 원본 Pi 1.10.0 CLI에 `-e word-count.ts` | CLI와 같은 Node 프로세스에서 Jiti로 로드 |
-| 동적 | PGO 네이티브 워커에 `-e word-count.ts` | 별도 Node 프로세스에서 Jiti로 로드 |
-| 네이티브 사전 컴파일 | 같은 PGO 워커에 `--static-extensions word-count` | 네이티브 실행 파일에 포함된 코드 |
+| Stock Pi | Stock Pi 1.10.0 CLI with `-e word-count.ts` | Jiti loads it in the CLI's Node process |
+| Dynamic | PGO native worker with `-e word-count.ts` | Jiti loads it in a separate Node process |
+| Precompiled | Same PGO worker with `--static-extensions word-count` | Code compiled into the native executable |
 
-일반 실행은 원본 Pi의 전체 배포용 CLI를 사용한다. 이 저장소에서 만든 Node 워커는 `-e`를 쓰면
-별도 Node 프로세스를 실행한다. **플러그인 로딩 방식의 영향**을 보려면 같은 실행 파일을 쓰는 동적 방식과
-사전 컴파일 방식을 비교하는 게 가장 직접적이다.
+The stock runs used Pi's full distribution CLI. The Node worker built by this repository launches
+a separate Node process when given `-e`. To isolate **the effect of the plugin loading method**,
+compare dynamic and precompiled modes, which use the same executable.
 
-#### 응답 시간
+#### Response time
 
-각 칸은 **중앙값 / p95**다. JSON 모드는 새 프로세스를 만들어 종료할 때까지, RPC는 각 질문을 표준 입력에 쓰기 직전부터
-해당 질문의 `agent_settled`를 받을 때까지 잰다. 플러그인을 끈 두 네이티브 열은 같은 대조군을 가리킨다.
+Each cell shows **median / p95**. JSON mode covers the lifetime of a fresh process. RPC timing
+starts just before writing each prompt to standard input and ends when the corresponding
+`agent_settled` event arrives. With plugins off, both native columns show the same control.
 
-| 작업 | 일반 Pi (ms) | 동적 (ms) | 사전 컴파일 (ms) |
+| Workload | Stock Pi (ms) | Dynamic (ms) | Precompiled (ms) |
 | --- | ---: | ---: | ---: |
-| 플러그인 끔 | 931.70 / 1601.17 | 92.00 / 171.09 | 92.00 / 171.09 |
-| 프롬프트 수정만 | 978.07 / 1747.28 | 1099.50 / 1577.22 | 84.58 / 195.91 |
-| 도구 1회 | 1042.67 / 1270.40 | 1072.40 / 1530.43 | 97.57 / 140.28 |
-| 도구 1회 · 빈 캐시 | 1650.56 / 2086.73 | 1313.77 / 1620.71 | 94.98 / 140.39 |
-| 플러그인 2개 | 1020.88 / 1402.72 | 1043.69 / 1334.20 | 96.66 / 143.54 |
-| RPC 첫 요청 | 957.52 / 2054.52 | 1058.93 / 2252.86 | 74.52 / 119.60 |
-| RPC 2~6번째 | 24.85 / 55.70 | 19.87 / 35.95 | 15.14 / 28.85 |
+| Plugins off | 931.70 / 1601.17 | 92.00 / 171.09 | 92.00 / 171.09 |
+| Prompt change only | 978.07 / 1747.28 | 1099.50 / 1577.22 | 84.58 / 195.91 |
+| 1 tool call | 1042.67 / 1270.40 | 1072.40 / 1530.43 | 97.57 / 140.28 |
+| 1 tool call, empty cache | 1650.56 / 2086.73 | 1313.77 / 1620.71 | 94.98 / 140.39 |
+| 2 plugins | 1020.88 / 1402.72 | 1043.69 / 1334.20 | 96.66 / 143.54 |
+| First RPC request | 957.52 / 2054.52 | 1058.93 / 2252.86 | 74.52 / 119.60 |
+| RPC requests 2–6 | 24.85 / 55.70 | 19.87 / 35.95 | 15.14 / 28.85 |
 
-캐시를 예열한 도구 호출에서는 동적 방식이 일반 Pi보다 빨랐던 회차가 60회 중 25회였다.
-빈 캐시에서는 55회였다. 사전 컴파일은 두 경우 모두 매 회차 가장 빨랐다.
-RPC 후속 요청은 같은 회차의 같은 순번끼리 비교했다. 사전 컴파일이 일반 Pi보다 빨랐던 요청은
-300개 중 252개였고, 동적 방식보다 빨랐던 요청은 220개였다.
+For a single tool call, dynamic loading was faster than stock Pi in 25 of 60 runs with a warm
+cache and in 55 runs with an empty cache. The precompiled extension was fastest in every run
+under both conditions. For follow-up RPC requests we paired prompts by round and position
+within the round. Of 300 requests, the precompiled extension was faster than stock Pi on 252
+and faster than dynamic loading on 220.
 
-#### 최대 RSS
+#### Peak RSS
 
-각 칸은 프로세스를 시작해 종료할 때까지 관측한 **최대 RSS의 중앙값 / p95**다.
-동적 방식은 플러그인을 두 개 쓰거나 RPC를 여섯 번 호출해도 Node 호스트 하나만 실행했고 그 메모리까지 합산했다.
+Each cell shows **median / p95 peak RSS** observed from process startup to exit. Dynamic
+loading used one Node host even with two plugins or six RPC requests. The totals include that
+host's memory.
 
-| 작업 | 일반 Pi (MiB) | 동적 (MiB) | 사전 컴파일 (MiB) |
+| Workload | Stock Pi (MiB) | Dynamic (MiB) | Precompiled (MiB) |
 | --- | ---: | ---: | ---: |
-| 플러그인 끔 | 109.76 / 113.60 | 32.43 / 34.13 | 32.43 / 34.13 |
-| 프롬프트 수정만 | 110.16 / 114.54 | 157.44 / 159.77 | 35.58 / 36.97 |
-| 도구 1회 | 115.95 / 128.80 | 156.70 / 159.32 | 36.44 / 37.58 |
-| 도구 1회 · 빈 캐시 | 158.04 / 173.66 | 175.66 / 177.61 | 36.70 / 37.53 |
-| 플러그인 2개 | 121.99 / 132.69 | 157.14 / 159.05 | 37.91 / 38.57 |
-| RPC 6턴 전체 | 132.86 / 135.85 | 157.24 / 158.80 | 37.51 / 37.70 |
+| Plugins off | 109.76 / 113.60 | 32.43 / 34.13 | 32.43 / 34.13 |
+| Prompt change only | 110.16 / 114.54 | 157.44 / 159.77 | 35.58 / 36.97 |
+| 1 tool call | 115.95 / 128.80 | 156.70 / 159.32 | 36.44 / 37.58 |
+| 1 tool call, empty cache | 158.04 / 173.66 | 175.66 / 177.61 | 36.70 / 37.53 |
+| 2 plugins | 121.99 / 132.69 | 157.14 / 159.05 | 37.91 / 38.57 |
+| All 6 RPC turns | 132.86 / 135.85 | 157.24 / 158.80 | 37.51 / 37.70 |
 
-프롬프트만 수정할 때 네이티브 대조군과 매 회차의 차이를 구하면, 동적 방식은 시간과 최대 RSS가
-중앙값 기준 994.56 ms와 124.88 MiB 늘었다. 사전 컴파일의 최대 RSS 증가는 3.24 MiB였다.
-사전 컴파일을 켰을 때 더 빨랐던 회차는 60회 중 31회여서, 플러그인을 끈 경우와 시간 차이가 뚜렷하지 않았다.
+For the prompt-only workload, we calculated the difference from the native control in each
+round. Dynamic loading added a median of 994.56 ms and 124.88 MiB of peak RSS. Precompilation
+added 3.24 MiB of peak RSS. With precompilation enabled the worker was faster in 31 of 60 rounds,
+so there was no clear timing difference from the run with plugins disabled.
 
-#### 측정 조건
+#### Workloads and checks
 
-- `hook`에서는 확장을 로드해 도구를 등록하고 `before_agent_start`로 시스템 프롬프트를 바꾼다.
-  모델은 도구를 호출하지 않고 바로 답한다. 플러그인을 끈 원본과 네이티브 워커도 같은 질문과 답변으로 측정한다.
-- `tool`은 `word_count`를 호출한 뒤 결과를 모델에 돌려주고 최종 답변을 받는다.
-  `first-use`는 같은 작업을 매번 빈 Jiti·Node 캐시에서 실행한다.
-- `two-plugins`는 `word_count` 실행에 이어 Pi의 `protected-paths` 확장이 `example.env` 파일 쓰기를 차단한다.
-  차단 메시지와 파일이 생성되지 않은 것까지 확인한다. 이 경우는 첫 확장만 쓸 때보다 모델 요청도 한 번 더 한다.
-- `rpc`는 한 프로세스에서 여섯 번 연속으로 `word_count`를 호출한다. 각 요청은 모델과 두 번 통신한다.
-  공백·줄바꿈·한글·이모지·빈 문자열을 포함하며, 첫 요청과 2~6번째 요청의 시간을 구분한다.
-- 별도 동작 검사에서는 Node와 확장 호스트를 제공하지 않은 Linux 격리 환경에서 사전 컴파일된 확장으로
-  `tool`, `two-plugins`, `rpc` 작업을 모두 통과했다. 위 수치는 세 방식을 교차 측정한 결과다.
+- `hook` loads the extension, registers a tool and changes the system prompt via `before_agent_start`.
+  The model answers directly without invoking the tool. The stock and native controls use the same
+  prompt and reply with plugins disabled.
+- `tool` calls `word_count`, sends the result back to the model and receives the final answer.
+  `first-use` repeats this workload with empty Jiti and Node caches on every run.
+- In `two-plugins`, after `word_count` runs, Pi's `protected-paths` extension blocks a write to
+  `example.env`. The harness verifies the block message and checks that the file does not exist.
+  This workload makes one more model request than the single-extension case.
+- `rpc` invokes `word_count` six times in sequence in one process. Each turn makes two model
+  requests. Inputs cover spaces, newlines, Korean text, emoji and an empty string. The benchmark
+  times the first turn separately from turns 2–6.
+- In a separate functional check, precompiled extensions passed `tool`, `two-plugins` and `rpc`
+  in a Linux sandbox without Node or the extension host. The numbers above come from interleaved
+  runs of all three modes.
 
-2026-12-21 Linux x64, AMD EPYC 7B12 논리 CPU 8개, Node 24.24.0, Pi 1.10.0, scriptc 0.5.2에서
-조건별 2회 예열 후 60회씩 측정했다. [원시 표본](benchmarks/2026-12-21-linux-x64-plugins.json)에
-측정 1,020회의 시간, 메모리, 실행 순서와 입력 해시를 기록했다. 3,720건의 로컬 모델 요청을 검증했다.
-공유 머신의 1분 평균 부하는 시작 시 19.95, 종료 시 23.98이었다. 같은 작업 안에서 실행 순서를 교차했다.
-작업 간 시간 차이에는 부하 변동이 섞이므로 두 번째 플러그인의 비용을 두 행의 차이로 추정하기 어렵다.
-빌드 시간과 외부 모델의 응답 시간은 포함하지 않았다. [재현 방법](#플러그인-벤치마크)을 참고한다.
+The 2026-12-21 measurements used Linux x64 with 8 logical CPUs on an AMD EPYC 7B12, Node 24.24.0,
+Pi 1.10.0 and scriptc 0.5.2. Each configuration ran 2 warmups and 60 measured iterations.
+The [raw samples](benchmarks/2026-12-21-linux-x64-plugins.json) include time, memory, run order
+and input hashes for 1,020 measured runs. The harness verified 3,720 local model requests.
+The shared machine's 1-minute load average was 19.95 at the start and 23.98 at the end.
+Run order alternated within each workload. Load varied between workloads, so subtracting two rows
+cannot reliably isolate the cost of the second plugin. Timings exclude build time and response
+time from external models. See [how to reproduce the plugin benchmark](#plugin-benchmark).
 
-## Node 없는 환경에서 실행한 결과
+## Running without Node
 
-PGO 워커를 별도로 실행했다. Linux 격리 환경에는 Node 실행 파일, Node 번들, 동적 확장 호스트를 제공하지 않았다.
-실행 시간은 일반 요청과 도구 작업에서 프로세스 시작부터 종료까지, RPC에서 같은 프로세스의 후속 요청마다 쟀다.
-RSS는 운영체제가 실제 메모리에 올려 둔 페이지의 크기다. 각 실행에서 관측한 최대 RSS의 중앙값과 p95를 구했다.
+A separate test ran the PGO worker in a Linux sandbox without the Node executable, the Node
+bundle or the dynamic extension host. For ordinary requests and tool workloads we timed the
+process from startup to exit. For RPC we timed each follow-up request in the same process.
+RSS measures the size of the pages the operating system keeps in physical memory. The table
+shows the median and p95 of the peak RSS observed in each run.
 
-| 작업 | 시간 표본 수 | 시간 중앙값 / p95 (ms) | 최대 RSS 중앙값 / p95 (MiB) |
+| Workload | Timing samples | Median / p95 time (ms) | Median / p95 peak RSS (MiB) |
 | --- | ---: | ---: | ---: |
 | `print` | 40 | 76.81 / 111.89 | 33.16 / 34.97 |
 | `basic-static-tool` | 40 | 95.48 / 137.79 | 39.02 / 39.66 |
@@ -244,20 +288,24 @@ RSS는 운영체제가 실제 메모리에 올려 둔 페이지의 크기다. �
 | `session-continue` | 40 | 189.04 / 349.90 | 34.82 / 35.77 |
 | `rpc-warm` | 200 | 11.56 / 24.49 | 35.16 / 35.97 |
 
-[격리 실행 원시 표본](benchmarks/2026-12-21-linux-x64-pgo-no-node.json)의 실행 파일은 세 빌드 비교의 PGO와 동일하다.
-각 작업의 예열 2회와 측정 40회, 총 210회 모두 동작 검사를 통과했다. 1분 평균 부하는 시작 시 20.50, 종료 시 20.93이었다.
-측정 시점과 부하가 달라 위의 교차 측정과 수치가 다르다. 동적 확장을 쓰지 않는 다섯 작업은
-일반 환경에서도 네이티브 워커가 Node를 시작할 필요가 없다.
+The [sandbox samples](benchmarks/2026-12-21-linux-x64-pgo-no-node.json) used the same PGO
+executable as the three-build comparison. All 210 runs passed the functional checks, including
+2 warmups and 40 measured iterations per workload. The 1-minute load average was 20.50 at
+the start and 20.93 at the end. The results differ from the interleaved runs above because the
+tests ran at different times under different loads. None of these five workloads uses dynamic
+extensions, so the native worker can also run them outside the sandbox without starting Node.
 
-## Node 번들과 네이티브 워커 대조 결과
+## Node bundle vs native worker
 
-같은 소스에서 빌드한 Node 번들과 PGO 워커를 번갈아 실행했다. 단일 요청의 시간 중앙값은 각각
-645.14 ms와 109.34 ms였다. 동적 확장은 두 워커에서 모두 별도의 Node 프로세스로 실행된다.
-이 경우 네이티브 쪽 최대 RSS 중앙값은 168.50 MiB로, 단일 요청의 34.39 MiB보다 크다.
+We alternated the Node bundle and the PGO worker built from the same source. Median time for a
+single request was 645.14 ms on Node and 109.34 ms on the native worker. Both workers run
+dynamic extensions in a separate Node process. With dynamic extensions, the native worker's
+median peak RSS was 168.50 MiB, up from 34.39 MiB for a single request.
 
-표의 수치 쌍은 **중앙값 / p95**다. 마지막 열은 Node 대비 네이티브 워커의 최대 RSS 중앙값 감소율이다.
+Each pair of values shows **median / p95**. The last column shows the percentage reduction in
+median peak RSS for the native worker relative to Node.
 
-| 작업 | Node (ms) | native (ms) | 배속 | Node 최대 RSS (MiB) | native 최대 RSS (MiB) | RSS 감소 |
+| Workload | Node (ms) | Native (ms) | Speedup | Node peak RSS (MiB) | Native peak RSS (MiB) | RSS reduction |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `print` | 645.14 / 1380.23 | 109.34 / 183.19 | 5.90× | 85.00 / 86.90 | 34.39 / 35.77 | 59.5% |
 | `basic-static-tool` | 709.22 / 943.90 | 117.57 / 186.27 | 6.03× | 105.99 / 110.30 | 38.83 / 40.33 | 63.4% |
@@ -266,40 +314,48 @@ RSS는 운영체제가 실제 메모리에 올려 둔 페이지의 크기다. �
 | `dynamic-edge-cases` | 1897.39 / 2233.24 | 1240.49 / 1443.92 | 1.53× | 223.23 / 226.71 | 168.50 / 170.62 | 24.5% |
 | `rpc-warm` | 21.35 / 54.98 | 9.26 / 16.67 | 2.31× | 105.24 / 108.38 | 35.24 / 35.51 | 66.5% |
 
-[교차 실행 원시 표본과 빌드 정보](benchmarks/2026-12-21-linux-x64-pgo-rss.json)는 같은 Linux 머신에서
-Node 24.24.0으로 측정했다. 예열을 포함한 252쌍 모두 동작 검사를 통과했고 측정 240쌍 모두 네이티브의 최대 RSS가 작았다.
-1분 평균 부하는 시작 시 20.93, 종료 시 19.22였다. 두 실험은 모의 서버 구현과 실행 순서가 달라서
-격리 환경과 이 표의 시간 차이를 Node 제공 여부만으로 설명할 수 없다.
+The [raw paired samples and build details](benchmarks/2026-12-21-linux-x64-pgo-rss.json)
+come from the same Linux machine with Node 24.24.0. All 252 pairs, including warmups, passed
+the functional checks. The native worker used less peak RSS in all 240 measured pairs.
+The 1-minute load average was 20.93 at the start and 19.22 at the end. The mock server
+implementations and run order differed between this experiment and the sandbox run. Node
+availability alone cannot explain the timing differences.
 
-## 메모리 측정 기준
+## How memory is measured
 
-Linux에서 워커를 시작한 직후부터 종료할 때까지 5 ms 간격으로 각 프로세스의 `/proc/<pid>/status`에서
-`VmRSS`를 읽는다. 모든 스레드의 자식 PID를 따라가며 같은 시점에 실행 중인 워커와 자식들의 값을 합산한다.
-각 PID는 한 번만 더한다. 동적 확장용 Node 프로세스는 합계에 포함한다. 측정 도구와 모의 서버는 제외한다.
-공유 페이지가 프로세스별로 중복 집계될 수 있고 관측 사이의 짧은 피크는 놓칠 수 있다.
+On Linux the harness reads `VmRSS` from each process's `/proc/<pid>/status` every 5 ms, from
+just after worker startup until exit. It follows the child PIDs of every thread and sums the
+RSS of the worker and its live descendants at each sample, counting each PID once. The total
+includes the Node process for dynamic extensions and excludes the harness and mock server.
+Shared pages can count once per process, and brief peaks can fall between samples.
 
-- 작업별 반복 1회당 최대 RSS 표본은 1개다. 플러그인 표는 60개, 네이티브 빌드 표는 40개, 500턴 세션 표는 6개 표본을 사용한다.
-- 세션 저장과 재개는 서로 다른 시점에 실행하므로 두 프로세스의 최대 RSS 중 큰 값을 사용한다.
-- RPC 메모리는 첫 요청부터 세션 종료까지 최댓값을 구한다. 응답 시간만 첫 요청을 버린다.
-- JSON의 `peakRssKiB`에 `samples`, `median`, `p95`를 KiB로 보관한다. 표에서는 1024로 나눠 MiB로 표시한다.
-  Linux 이외의 플랫폼에서 Node 번들 대조나 플러그인 벤치마크를 실행하면 `memory`는 `null`이고 시간만 기록한다.
+- The harness records 1 peak RSS sample per run of each workload. The PGO plugin tables use 60
+  samples per configuration, the native build table uses 40 and the 500-turn session table uses 6.
+- Saving and resuming a session use separate processes at different times. The reported peak is
+  the larger of the two process peaks.
+- RPC memory covers the first request through the end of the session. Only the follow-up latency
+  statistics omit the first request.
+- In the JSON reports, `peakRssKiB` holds `samples`, `median` and `p95` in KiB. The tables divide
+  those numbers by 1024 to show MiB. On platforms other than Linux, the Node bundle comparison
+  and plugin benchmarks record only timings and set `memory` to `null`.
 
-## 이전 측정 기록
+## Earlier measurements
 
-최적화 전의 [Node 없는 실행 결과](benchmarks/2026-12-21-linux-x64-no-node.json)와
-[Node 대조 결과](benchmarks/2026-12-21-linux-x64-rss.json)는
-[`4a5c26b`](https://github.com/seo-rii/pi-scriptc/commit/4a5c26bed8d43cba5e2541015bfbba3dcabd3ee3)에 공개한 수치다.
-위의 세 빌드 비교에서 기존 워커는 이때와 같은 실행 파일로 다시 측정했다.
+The pre-optimization results [without Node](benchmarks/2026-12-21-linux-x64-no-node.json) and
+[against Node](benchmarks/2026-12-21-linux-x64-rss.json) were published in
+[`4a5c26b`](https://github.com/seo-rii/pi-scriptc/commit/4a5c26bed8d43cba5e2541015bfbba3dcabd3ee3).
+The three-build comparison above reran that same executable as the baseline.
 
-### RSS 측정을 넣기 전의 기록
+### Timings before RSS sampling
 
-아래 기록은 같은 날 메모리 측정을 추가하기 전에 얻은 시간 표본이다. 위 실험의 실행 시간에는
-RSS를 읽는 비용도 포함된다.
+These samples came from earlier the same day, before the harness collected memory data.
+The timings in the experiments above include the cost of reading RSS.
 
-새로 실행하는 단일 요청에서 native는 중앙값 기준 약 518 ms를 절약했다. 이미 실행 중인 RPC 워커의
-후속 요청에서는 차이가 3.53 ms였다. 동적 확장은 두 워커 모두 별도 Node 프로세스를 사용한다.
+For a single request in a fresh process, the native worker saved about 518 ms at the median.
+For a follow-up request to a running RPC worker, the gap was 3.53 ms. Both workers used a
+separate Node process for dynamic extensions.
 
-| 시나리오 | 런타임당 표본 수 | Node 중앙값 / p95 (ms) | native 중앙값 / p95 (ms) | 배속 | native가 더 빨랐던 쌍 |
+| Scenario | Samples per runtime | Node median / p95 (ms) | Native median / p95 (ms) | Speedup | Pairs where native was faster |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `print` | 40 | 646.64 / 924.65 | 128.96 / 183.67 | 5.01× | 40/40 |
 | `basic-static-tool` | 40 | 764.64 / 967.53 | 162.74 / 288.80 | 4.70× | 39/40 |
@@ -308,21 +364,25 @@ RSS를 읽는 비용도 포함된다.
 | `dynamic-edge-cases` | 40 | 2230.52 / 3868.79 | 1536.26 / 2045.43 | 1.45× | 40/40 |
 | `rpc-warm` | 200 | 15.39 / 35.73 | 11.86 / 25.08 | 1.30× | 133/200 |
 
-벤치마크 [`b31b218`](https://github.com/seo-rii/pi-scriptc/commit/b31b218e042f2fb57ef53fb34f589d711c03a21d)에서
-Pi 1.10.0 (`06e5d1f818cc`), scriptc 0.5.2, Node 24.24.0으로 `npm run bench -- --runs 40 --warmup 2`를 실행했다.
-AMD EPYC 7B12 논리 CPU 8개의 공유 머신에서 시작·종료 시점의 1분 평균 부하는 각각 11.44와 12.84였다.
-다른 작업이 함께 실행돼 절대 시간에는 편차가 있다. [원시 표본과 빌드 정보](benchmarks/2026-12-21-linux-x64.json)에서
-두 배열의 같은 위치가 한 쌍이다. RPC는 같은 회차의 같은 순번에 보낸 요청끼리 비교했다.
+At [`b31b218`](https://github.com/seo-rii/pi-scriptc/commit/b31b218e042f2fb57ef53fb34f589d711c03a21d),
+we ran `npm run bench -- --runs 40 --warmup 2` with Pi 1.10.0 (`06e5d1f818cc`), scriptc 0.5.2
+and Node 24.24.0. The shared AMD EPYC 7B12 machine had 8 logical CPUs and a 1-minute load
+average of 11.44 at the start and 12.84 at the end. Other jobs on the machine affected absolute
+timings. In the [raw samples and build details](benchmarks/2026-12-21-linux-x64.json),
+values at the same index in the two arrays form a pair. For RPC, each pair matches the
+request at the same position in the same round.
 
-예열을 포함한 252쌍에서 모든 동작 검사와 결과 비교를 통과했다. 같은 산출물로 기존 conformance도
-43개 검사를 통과했다. 11개 시나리오 중 10개는 정규화한 결과가 일치했고, 취소 시점에 따라 달라지는
-`rpc-abort`는 각 런타임에서 중단 동작만 확인했다.
+All 252 pairs, including warmups, passed the functional checks and output comparisons.
+The same artifacts passed all 43 checks in the conformance suite. Normalized results matched
+in 10 of 11 scenarios. For `rpc-abort`, cancellation timing varies, so the harness checked
+only that each runtime stopped correctly.
 
-## 재현 방법
+## Reproducing the results
 
-### 플러그인 벤치마크
+### Plugin benchmark
 
-[빌드 절차](../README.md#빌드)에 따라 의존성을 설치한 뒤 Node 22.19 이상에서 실행한다. 이 측정은 Node 24.24.0을 사용했다.
+Install the dependencies using the [build instructions](../README.md#build), then run the
+benchmark with Node 22.19 or later. These measurements used Node 24.24.0.
 
 ```bash
 node scripts/stage.mjs
@@ -331,53 +391,67 @@ node --test test/benchmark-plugins.test.mjs test/benchmark.test.mjs
 npm run bench:plugins -- --runs 30 --warmup 2
 ```
 
-- 2026-12-21 PGO 측정에는 빌드 시 `--pgo`를 추가하고 `--runs 60`을 사용했다.
-- `--scenario`로 `hook`, `tool`, `first-use`, `two-plugins`, `rpc`를 하나 이상 고를 수 있다.
-  생략하면 전부 실행한다. 기본값은 예열 2회와 측정 20회다.
-- [원본 CLI 빌드](../scripts/build-stock-pi.mjs)는 수정되지 않은 `upstream/pi`의 소스, 설치된 의존성,
-  저장소의 모델 데이터를 임시 디렉터리에서 사용한다. Pi가 배포용으로 만드는 `dist/bundle/cli.js`를 Node로 실행한다.
-  빌드와 모의 서버 준비, 실행 정보 파일 검사, 출력 검증은 시간에서 제외한다.
-- 작업과 실행 방식마다 독립된 임시 디렉터리에 Jiti와 Node의 캐시를 둔다. 각 실행 파일의 기본 캐시 정책을 사용한다.
-  원본 CLI가 시작할 때 컴파일 캐시를 켠다. 현재 네이티브 워커도 동적 확장 호스트를 시작할 때 자식 프로세스에
-  `NODE_COMPILE_CACHE`를 설정한다. 동적 확장이 없으면 호스트를 시작하지 않는다.
-  `first-use`에서만 매번 빈 캐시로 시작한다. 운영체제의 파일 캐시는 비우지 않는다.
-  매 실행마다 세션 저장과 자동 확장 탐색을 끄고 새로운 설정 디렉터리를 사용한다.
-- 모든 방식에서 `PATH`는 빈 디렉터리다. 일반 CLI와 동적 호스트는 Node를 절대 경로로 실행한다.
-  사전 컴파일은 Node와 확장 호스트 경로 모두 존재하지 않는 파일로 지정한다. Linux에서는 RSS를 읽을 때
-  자식 프로세스의 실행 인자도 확인해 동적 방식에서만 호스트 한 개가 관측되는지 검사한다.
-- [같은 입력과 검사](../bench/plugins.mjs)를 모든 예열과 측정에 적용한다. 프롬프트 수정 횟수, 모델 요청,
-  도구의 인자와 결과, 최종 답변, 파일, RPC 순서를 검증한다. 경로와 시각 등을 정규화해 이벤트를 대조한다.
-  원본은 응답 시작 이벤트를 빈 내용으로 보내고 워커는 첫 조각을 담기도 한다. 비교할 때는 `pending` 상태의
-  assistant `message_start`에서 `content`와 `responseId`만 추가로 제외한다. 스트리밍 조각과 완성된 메시지는 모두 대조한다.
-- 각 회차에 모든 방식을 차례로 실행하고 다음 회차에는 순서를 뒤집는다. 두 회차마다 시작 방식을 바꾼다.
-  `out/benchmark-plugins/report.json`에 실행 순서, 빌드와 입력의 SHA-256, 시간과 최대 RSS 표본을 보관한다.
-  `rpc`의 `firstPrompt`에는 첫 요청을, `samplesMs`에는 세션마다 2~6번째 요청을 순서대로 기록한다.
+- To reproduce the 2026-12-21 PGO measurements, add `--pgo` to the build command and use `--runs 60`.
+- Use `--scenario` to select one or more of `hook`, `tool`, `first-use`, `two-plugins` and `rpc`.
+  Omit it to run them all. The defaults are 2 warmups and 20 measured iterations.
+- The [stock CLI build](../scripts/build-stock-pi.mjs) uses unmodified `upstream/pi` sources,
+  installed dependencies and the repository's model data in a temporary directory. Node runs
+  Pi's distribution entry point, `dist/bundle/cli.js`. Timings exclude the build, mock server
+  setup, run metadata checks and output validation.
+- Each workload and mode gets a separate temporary directory for its Jiti and Node caches.
+  Each executable uses its default caching policy. The stock CLI enables the compile cache
+  on startup. The current native worker sets `NODE_COMPILE_CACHE` for the child process when
+  launching the dynamic extension host. Without dynamic extensions it never launches the host.
+  Only `first-use` starts with an empty cache on every run. The OS file cache stays intact.
+  Each run starts with a fresh configuration directory, session persistence disabled and
+  automatic extension discovery turned off.
+- In all modes `PATH` points to an empty directory. The stock CLI and dynamic host use an
+  absolute path to Node. In precompiled mode, the configured paths to Node and the extension
+  host both point to nonexistent files. On Linux the RSS sampler also checks child process
+  arguments to verify that dynamic mode runs exactly one host and the other modes run none.
+- All warmups and measured runs use the [same inputs and checks](../bench/plugins.mjs).
+  The harness verifies the number of prompt changes, model requests, tool arguments and results,
+  final answer, files and RPC order. It normalizes paths, timestamps and similar fields before
+  comparing events. The stock CLI starts a response with empty content, while the worker may
+  include the first chunk. For a `pending` assistant `message_start`, the comparison also omits
+  just `content` and `responseId`. It compares all streaming chunks and complete messages.
+- Each round runs all modes in sequence. The next round reverses the order, and the starting
+  mode rotates every two rounds. The report at `out/benchmark-plugins/report.json` includes
+  run order, SHA-256 hashes of the builds and inputs, timing samples and peak RSS samples.
+  For `rpc`, `firstPrompt` records the first request and `samplesMs` records requests 2–6
+  in order for each session.
 
-### Node 없이 실행
+### Benchmarking without Node
 
-Linux에서 [빌드 절차](../README.md#빌드)를 따르되 마지막에 `node scripts/build-worker.mjs --native-only`를
-사용해도 된다. 위 PGO 결과를 재현할 때는 `--pgo`를 추가한다. 측정에는 Bash, Bubblewrap(`bwrap`), `/usr/bin/python3` 3.11 이상과 사용자 네임스페이스 지원이
-필요하다. 이미 빌드한 산출물을 사용한다면 측정할 머신에 Node나 npm을 설치할 필요가 없다.
+On Linux, follow the [build instructions](../README.md#build). For the final step you can use
+`node scripts/build-worker.mjs --native-only`. Add `--pgo` to reproduce the PGO results above.
+The benchmark requires Bash, Bubblewrap (`bwrap`), Python 3.11 or later at `/usr/bin/python3`
+and support for user namespaces. If you have prebuilt artifacts, the benchmark machine needs
+neither Node nor npm.
 
 ```bash
 python3 -B test/benchmark_no_node_test.py -v
 scripts/benchmark-no-node.sh --runs 40 --warmup 2
 ```
 
-`bwrap`이 격리 환경을 한 번 만들고 그 안에서만 모의 서버와 워커를 실행한다. 네트워크는 루프백만 사용한다.
-워커에는 `pi-native`, `pi-package/`, 빌드 시 생성된 `icudt*.dat`를 제공하고 비어 있는 디렉터리를
-`PATH`로 지정한다. `--no-extensions`로 자동 로드를 끄되 `--static-extensions word-count`는 사용할 수 있다.
-격리에 실패하면 실행을 중단한다. 설정에 걸린 시간은 측정에서 제외했다.
+`bwrap` creates a single sandbox, and both the mock server and the worker run inside it with
+only loopback networking. The worker gets `pi-native`, `pi-package/` and any `icudt*.dat` files
+produced by the build. Its `PATH` points to an empty directory. The `--no-extensions` option
+disables automatic loading while still allowing `--static-extensions word-count`. If isolation
+fails, the benchmark stops. Timings exclude setup.
 
-Node 없는 벤치마크와 Node 번들 대조 벤치마크는 [같은 입력](../test/fixtures/worker-scenarios.json)을 사용한다. Python 표준 라이브러리로
-OpenAI 호환 스트리밍 응답을 재생하고, 요청 수·응답·도구 결과·파일·세션·RPC 순서를 해당 작업에 맞게 확인한다.
-동적 확장은 Node가 필요해 제외했다. 성공하면 `out/benchmark-no-node/report.json`에 결과를 쓴다.
-`--runs`, `--warmup`, `--scenario`, `PI_SCRIPTC_OUT`은 아래 대조 벤치마크와 같은 방식으로 사용한다.
+The sandbox and the Node bundle comparison use the [same inputs](../test/fixtures/worker-scenarios.json).
+The sandbox harness uses the Python standard library to replay OpenAI-compatible streaming
+responses. Depending on the workload, it verifies request counts, answers, tool results, files,
+sessions and RPC order. It skips dynamic extensions because they require Node. A successful run
+writes `out/benchmark-no-node/report.json`. The options `--runs`, `--warmup`, `--scenario` and
+the environment variable `PI_SCRIPTC_OUT` work as in the Node comparison below.
 
-### 최적화 전후와 PGO 비교
+### Comparing the baseline, standard and PGO builds
 
-기존 빌드의 `native/` 디렉터리 전체를 `out/before/native/`에 보관하고 새 소스를 준비한다.
-일반 빌드와 PGO 빌드는 같은 소스에서 각각 빈 출력 디렉터리에 만든다. Linux에서 다음과 같이 실행한다.
+Save the entire `native/` directory from the baseline build at `out/before/native/`, then
+prepare the updated source. Build the standard and PGO workers from the same source into
+separate empty output directories. Run these commands on Linux.
 
 ```bash
 node scripts/stage.mjs
@@ -388,36 +462,46 @@ scripts/benchmark-no-node.sh --compare-builds out/before out/regular out/pgo --c
 scripts/benchmark-no-node.sh --compare-builds out/before out/regular out/pgo --rpc-turns 500 --runs 6 --warmup 1
 ```
 
-`--compare-builds`는 첫 옵션으로 지정하고 기존·일반·PGO 순서로 세 출력 디렉터리를 넘긴다.
-각 회차에 세 워커를 순차 실행한다. 다음 회차에는 순서를 뒤집고, 두 회차마다 첫 워커를 바꿔
-여섯 가지 순서를 반복한다. 짝수 번 측정하면 어느 두 워커를 골라도 먼저 실행한 횟수가 같다.
-측정 첫 회차는 항상 기존·일반·PGO 순서다. 예열은 이 순서 바로 앞에 오도록 역산한다.
+Put `--compare-builds` first, followed by the output directories for the baseline, standard
+and PGO builds, in that order. Each round runs all three workers in sequence. The next round
+reverses the order, and the starting worker rotates every two rounds, cycling through all six
+permutations. Over an even number of rounds, any two workers run in each order equally often.
+The first measured round always runs the baseline, standard and PGO
+builds in that order. The harness works backward from this order to schedule the warmups.
 
-세 워커의 Pi 버전과 커밋, scriptc 버전을 확인한다. 일반·PGO의 stage digest와 ICU 데이터도 일치해야 한다.
-같은 실행 파일을 여러 번 지정하면 경고한다. 옵션 이름만으로 실제 빌드 플래그를 확인할 수 없으므로
-비교할 때는 실행 파일 SHA-256과 빌드 로그도 확인한다. 출력은 `out/benchmark-no-node/comparison.json`이다.
-시간·최대 RSS에 더해 Linux `getrusage(RUSAGE_CHILDREN)`으로 한 회차의 워커가 사용한 사용자·시스템 CPU 시간을
-합산한다. 모의 서버는 측정 프로세스의 스레드로 실행돼 워커 CPU 시간에서 제외된다.
+The harness checks the Pi version and commit and the scriptc version across all three workers.
+The standard and PGO builds must also have matching stage digests and ICU data. The harness
+warns if you pass the same executable more than once. Check the SHA-256 hashes and build logs
+as well, since the argument names alone cannot establish which build flags were used. The report
+goes to `out/benchmark-no-node/comparison.json`. Alongside elapsed time and peak RSS, it records
+the sum of user and system CPU time for the worker in each round, using Linux
+`getrusage(RUSAGE_CHILDREN)`. The mock server runs in a thread of the harness process, so its
+CPU time is excluded from the worker's total.
 
-`--catalog-size`는 한 공급자의 `models.json`에 넣을 모델 수다. 기본값은 1이다. 500을 지정하면
-기본 모델 옆에 ID만 다른 499개를 추가하고 같은 모델에 같은 요청을 보낸다. 파일을 생성하는 시간은 제외하고
-워커가 설정을 읽고 검사하는 시간은 포함한다. 별도 결과 파일인 `comparison-500-models.json`에 기록한다.
-단일 빌드에도 사용할 수 있으며 이때 파일명은 `report-500-models.json`이다.
+`--catalog-size` sets the number of models for a single provider in `models.json`. The default
+is 1. Setting it to 500 adds 499 copies of the default model with distinct IDs, then sends the
+same request to the same model. Timings exclude file generation and include the worker reading
+and validating the configuration. The comparison writes `comparison-500-models.json`. For a
+single build, the report is `report-500-models.json`.
 
-`--rpc-turns 500`은 한 프로세스에서 500개 요청을 차례로 보낸다. 시나리오를 따로 고르지 않으면
-`rpc-warm`만 실행한다. 각 질문과 답변에는 일련번호 뒤에 128개의 영문자를 붙인다. 모의 서버는 매 요청마다
-모든 질문과 답변을 순서대로 대조한 뒤 마지막 질문과 검사 결과만 보관한다. 요청 시간에는 이 대조가 포함된다.
-로그인이나 외부 API는 필요 없다. 모의 응답의 사용량은 고정되어 있어 실제 모델의 컨텍스트 창 소진이나
-자동 압축 속도를 측정하지 않는다.
+`--rpc-turns 500` sends 500 requests in sequence to one process. Unless you select other
+scenarios, only `rpc-warm` runs. Each prompt and reply contains a sequence number followed by
+128 Latin letters. On each request, the mock server checks every prompt and reply in order,
+then retains only the latest prompt and the check result. Request timings include this comparison.
+No login or external API is required. The mock responses report fixed token usage, so this test
+does not measure how quickly a real model exhausts its context window or how long automatic
+compaction takes.
 
-각 실행의 첫 요청은 시간 통계에서 제외하고, CPU 시간과 최대 RSS에는 첫 요청부터 종료까지 포함한다.
-6회 측정하면 시간 표본은 빌드당 2,994개이고 CPU 시간과 최대 RSS 표본은 각각 6개다.
-`comparison-500-turns.json`의 `samplesMs`는 실행 순서로 저장한다. 499개씩 나누면 한 세션에서
-대화가 길어질수록 얼마나 느려지는지 확인할 수 있다. 단일 빌드 결과는 `report-500-turns.json`에 남는다.
+Latency statistics omit the first request of each run. CPU time and peak RSS cover the first
+request through shutdown. With 6 measured runs, each build yields 2,994 latency samples and
+6 samples each for CPU time and peak RSS. In `comparison-500-turns.json`, `samplesMs` stores
+timings in execution order. Split the array into blocks of 499 to see how latency changes
+with conversation length in each session. Single-build results go to `report-500-turns.json`.
 
-### Node 번들과 비교
+### Comparing against the Node bundle
 
-[빌드 절차](../README.md#빌드)에 따라 의존성을 설치하고 두 워커를 한 번에 다시 빌드한다.
+Install the dependencies using the [build instructions](../README.md#build), then rebuild
+both workers together.
 
 ```bash
 node scripts/stage.mjs
@@ -426,42 +510,52 @@ node --test test/benchmark.test.mjs
 npm run bench -- --runs 40 --warmup 2
 ```
 
-빠르게 확인하려면 다음과 같이 시나리오를 골라 실행한다.
+For a quick check, select a subset of scenarios.
 
 ```bash
 npm run bench -- --warmup 0 --runs 1 --scenario print --scenario rpc-warm
 ```
 
-- `--runs`는 각 시나리오의 측정 쌍 수다. 기본 20, 최소 1이다. `--warmup`은 예열 쌍 수로 기본 2, 최소 0이다.
-- `--scenario`를 생략하면 여섯 가지를 모두 실행한다. 이름 목록은 `npm run bench -- --help`로 확인한다.
-- 빌드할 때 `--out <dir>`를 줬다면 벤치마크에도 환경 변수 `PI_SCRIPTC_OUT`으로 같은 디렉터리를 지정한다.
-- 성공하면 `out/benchmark/report.json`을 교체한다. 각 런타임의 원시 시간(ms), 중앙값, p95, 배속과 함께
-  호스트 정보, 실행 파일 크기와 SHA-256, Pi 버전·커밋, scriptc 버전, stage digest를 기록한다.
+- `--runs` sets the number of measured pairs per scenario. The default is 20 and the minimum is 1.
+  `--warmup` sets the number of warmup pairs. The default is 2 and the minimum is 0.
+- Omit `--scenario` to run all six scenarios. Use `npm run bench -- --help` to list their names.
+- If you built with `--out <dir>`, set `PI_SCRIPTC_OUT` to the same directory for the benchmark.
+- A successful run replaces `out/benchmark/report.json`. It records raw timings (ms), median,
+  p95 and speedup, along with host details, executable sizes and SHA-256 hashes, the Pi version
+  and commit, the scriptc version and the stage digest.
 
-## Node 번들 대조 벤치마크의 측정 구간
+## Timing boundaries for the Node bundle comparison
 
-| 시나리오 | 한 표본이 포함하는 작업 |
+| Scenario | What one sample includes |
 | --- | --- |
-| `print` | 새 프로세스로 `-p` 한 번 실행, 응답을 출력하고 종료 |
-| `basic-static-tool` | 컴파일된 단어 수 세기 확장과 내장 파일 읽기 도구 실행 |
-| `file-tools` | 파일 생성, 수정, 다시 읽기. 기존 conformance의 셸 대기 시간은 제외 |
-| `session-continue` | 세션 저장과 `--continue` 재개에 쓰는 두 프로세스의 시간 합계 |
-| `dynamic-edge-cases` | Node 사이드카로 동적 확장 로드, 도구와 이벤트 처리, 확장 내부 모델 호출 |
-| `rpc-warm` | 같은 프로세스에서 연속 6회 요청. 첫 요청은 버리고 2~6번째 요청을 개별 측정 |
+| `print` | Start a fresh process, run `-p` once, print the reply and exit |
+| `basic-static-tool` | Run the precompiled word count extension and the built-in file reader |
+| `file-tools` | Create, edit and reread a file, excluding the shell delay in the conformance test |
+| `session-continue` | Sum the times for two processes, one saving the session and one resuming it with `--continue` |
+| `dynamic-edge-cases` | Load a dynamic extension in a Node sidecar, handle tools and events and call the model from the extension |
+| `rpc-warm` | Send 6 requests in sequence to one process, discard the first and time requests 2–6 individually |
 
-앞의 다섯 항목은 프로세스 생성 직전부터 종료 후 출력 스트림이 닫힐 때까지 단조 시계로 잰다.
-워커의 실행 정보 파일 작성과 로컬 모델 통신은 포함한다. 테스트용 디렉터리와 서버 준비, 결과 검증은 제외한다.
-운영체제의 파일 캐시는 비우지 않는다. `rpc-warm`은 각 요청을 표준 입력에 쓰기 직전부터 그 요청의
-`agent_settled` 이벤트를 읽을 때까지 잰다. 기본 설정이면 런타임당 새 프로세스 시나리오는 각각 20개,
-RPC는 20개 프로세스에서 100개 표본을 얻는다. 같은 프로세스 안의 RPC 표본은 대화 이력을 공유한다.
+For the first five scenarios, a monotonic clock measures from just before process creation until
+the output streams close after exit. Timings include writing the worker's run metadata file
+and communicating with the local model. They exclude test directory and server setup and result
+validation. The OS file cache stays intact. For `rpc-warm`, the timer starts just before writing
+each request to standard input and stops when the harness reads its `agent_settled` event.
+With the defaults, each runtime yields 20 samples per fresh-process scenario and 100 RPC samples
+across 20 processes. RPC samples from the same process share conversation history.
 
-## 해석과 검증
+## Interpreting and validating the results
 
-각 쌍은 순차 실행하고 다음 쌍에서 선후를 바꾼다. 측정 첫 쌍은 Node가 먼저다. 중앙값은 표본 수가 짝수일 때
-가운데 두 값의 평균이다. p95는 오름차순으로 `ceil(0.95 × 표본 수)`번째 값이다. 배속은 Node 중앙값을
-native 중앙값으로 나눈 값이다. 1보다 크면 native가 빠르다. 표본이 적을 때 p95는 몇 번의 지연에도 크게 변한다.
+The two runs in a pair execute sequentially. Node runs first in the first measured pair, and
+the order alternates thereafter. For an even number of samples, the median is the mean of
+the two middle values. The p95 is the value at position `ceil(0.95 × sample count)` in ascending
+order, counting from 1. Speedup is the Node median divided by the native median. A value
+greater than 1 means the native worker was faster. With small samples, a few slow runs can
+have a large effect on p95.
 
-예열을 포함한 모든 실행에 시나리오별 검사를 적용한다. 두 런타임의 이벤트, 모델 요청, 파일과 세션도
-[conformance와 같은 방식](../test/conformance/harness.mjs)으로 정규화해 비교한다. 종료 코드, 런타임,
-Pi 버전·커밋, scriptc 버전, stage digest도 검사한다. digest는 Pi 패치·오버레이 등 준비된 소스의 정보만 담으므로
-워커 코드나 확장을 바꿨으면 두 산출물을 함께 다시 빌드한다. 실패 시 종료 코드는 1이며 이전 성공 보고서를 유지한다.
+Every run, including warmups, must pass its scenario checks. The harness normalizes and
+compares events, model requests, files and sessions from both runtimes using the
+[same method as the conformance suite](../test/conformance/harness.mjs). It also checks the
+exit code, runtime, Pi version and commit, scriptc version and stage digest. The digest covers
+only the staged source, including Pi patches and overlays, so rebuild both artifacts together
+after changing worker or extension code. On failure the benchmark exits with code 1 and keeps
+the last successful report.

@@ -29,6 +29,11 @@ export const scenarios = [
 			]);
 			// word-count's before_agent_start handler extends the system prompt sent to the provider.
 			assert.match(requestText(result.requests[0]), /prefer it to estimating/);
+			// The fixture sends the ID in the first chunk, after the start event.
+			const first = run.records.find((r) => r.type === "message_start" && r.message.role === "assistant");
+			const last = run.records.find((r) => r.type === "message_end" && r.message.role === "assistant");
+			assert.equal(first.message.responseId, undefined);
+			assert.equal(last.message.responseId, "chatcmpl-fixture-1");
 			assert.equal(run.records.at(-1).type, "agent_settled");
 		},
 	},
