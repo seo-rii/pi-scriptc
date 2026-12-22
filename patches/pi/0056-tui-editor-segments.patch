@@ -1,0 +1,39 @@
+--- a/packages/tui/src/components/editor.ts
++++ b/packages/tui/src/components/editor.ts
+@@ -51,8 +51,8 @@
+ 	baseSegmenter: Intl.Segmenter,
+ 	validIds: Set<number>,
+-): Iterable<Intl.SegmentData> {
++): Intl.SegmentData[] {
+ 	// Fast path: no paste markers in the text or no valid IDs.
+ 	if (validIds.size === 0 || !text.includes("[paste #")) {
+-		return baseSegmenter.segment(text);
++		return [...baseSegmenter.segment(text)];
+ 	}
+ 
+@@ -65,5 +65,5 @@
+ 	}
+ 	if (markers.length === 0) {
+-		return baseSegmenter.segment(text);
++		return [...baseSegmenter.segment(text)];
+ 	}
+ 
+@@ -413,5 +413,5 @@
+ 
+ 	/** Segment text with paste-marker awareness, only merging markers with valid IDs. */
+-	private segment(text: string, mode: "word" | "grapheme"): Iterable<Intl.SegmentData> {
++	private segment(text: string, mode: "word" | "grapheme"): Intl.SegmentData[] {
+ 		return segmentWithMarkers(text, mode === "word" ? wordSegmenter : graphemeSegmenter, this.validPasteIds());
+ 	}
+--- a/packages/tui/src/stdin-buffer.ts
++++ b/packages/tui/src/stdin-buffer.ts
+@@ -272,6 +272,7 @@
+ 		} else {
+ 			// Not an escape sequence - take a single character
+-			sequences.push(remaining[0]!);
+-			pos++;
++			const width = remaining.codePointAt(0)! > 0xffff ? 2 : 1;
++			sequences.push(remaining.slice(0, width));
++			pos += width;
+ 		}
+ 	}
