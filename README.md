@@ -1,8 +1,8 @@
 # pi-scriptc
 
 Run the [Pi coding agent](https://github.com/earendil-works/pi) as a native executable.
-**Print, JSON and RPC requests with an API key can run without Node.** Start `pi-native` in a terminal
-for Pi's interactive UI, or add `-p` to get a single answer and exit.
+**Open the interactive terminal, resume conversations and chat with an API key without installing Node.**
+Run `pi-native` for the terminal UI, or add `-p` for a single answer. JSON and RPC also run natively.
 
 This project compiles Pi's original TypeScript with [scriptc](https://www.npmjs.com/package/scriptc) 0.5.2.
 It pins an upstream commit and applies a small set of patches and overlays. A Node bundle built from the
@@ -10,16 +10,19 @@ same sources provides a reference for testing behavior, latency and memory use.
 
 ## Download and run
 
-Download the archive for your system and `SHA256SUMS` from [GitHub Releases](https://github.com/seo-rii/pi-scriptc/releases).
-The examples below use [v0.1.0](https://github.com/seo-rii/pi-scriptc/releases/tag/v0.1.0).
+Download [v0.2.0](https://github.com/seo-rii/pi-scriptc/releases/tag/v0.2.0) for
+[Windows x64](https://github.com/seo-rii/pi-scriptc/releases/download/v0.2.0/pi-native-v0.2.0-windows-x64.zip)
+or [Linux x64](https://github.com/seo-rii/pi-scriptc/releases/download/v0.2.0/pi-native-v0.2.0-linux-x64.tar.gz)
+and the [checksums](https://github.com/seo-rii/pi-scriptc/releases/download/v0.2.0/SHA256SUMS).
+If you used v0.1.0, extract the new archive into a fresh directory and launch the executable there.
 
 **Linux x64 (glibc)**
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf pi-native-v0.1.0-linux-x64.tar.gz
-cd pi-native-v0.1.0-linux-x64
-./pi-native --help
+tar -xzf pi-native-v0.2.0-linux-x64.tar.gz
+cd pi-native-v0.2.0-linux-x64
+./pi-native
 ```
 
 **Windows x64 (PowerShell)**
@@ -27,30 +30,37 @@ cd pi-native-v0.1.0-linux-x64
 Compare the SHA-256 hash with the corresponding line in `SHA256SUMS` before extracting the ZIP.
 
 ```powershell
-Get-FileHash .\pi-native-v0.1.0-windows-x64.zip -Algorithm SHA256
-Expand-Archive .\pi-native-v0.1.0-windows-x64.zip -DestinationPath .
-Set-Location .\pi-native-v0.1.0-windows-x64
-.\pi-native.exe --help
+Get-FileHash .\pi-native-v0.2.0-windows-x64.zip -Algorithm SHA256
+Expand-Archive .\pi-native-v0.2.0-windows-x64.zip -DestinationPath .
+Set-Location .\pi-native-v0.2.0-windows-x64
+.\pi-native.exe
 ```
 
 Keep the executable, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together. To run Pi from
 any directory, add the extracted directory to your `PATH`. You can check the bundled Pi version with
-`pi-native --version`. The release tag tracks pi-scriptc itself.
+`pi-native --version`. The release tag and `BUILD-INFO.json` identify pi-scriptc itself.
+If you still see an error about the Pi CLI host at startup, run the executable in the extracted
+directory directly. Its `--help` output should list `--node-tui`.
 
+You can open the terminal without an account. Press Ctrl+D on an empty input line to exit.
+Use `/login openai` or `/login anthropic` to save an API key in Pi's agent directory.
+You can also set an environment variable or configure a [local model](#models-and-images) before launch.
 If `OPENAI_API_KEY` is set, try `pi-native -p --model openai/gpt-4o "Summarize this project"`.
 For Anthropic, set `ANTHROPIC_API_KEY` and run
 `pi-native -p --model anthropic/claude-sonnet-4-6 "Summarize this project"`.
-For interactive use, install Node 22.19 or later and run `pi-native`.
+For a saved OAuth account, install Node 22.19 or later and run `pi-native --node-tui`.
+To start without dynamically loaded extensions, use `pi-native --no-extensions`.
 
 ## Supported features
 
 | Task | How it runs |
 | --- | --- |
+| Interactive terminal and `--resume` picker | Compiled into the executable |
 | `-p`, `--mode json`, `--mode rpc` | Native worker |
 | Save sessions, `--continue`, `--session`, `--fork`, `--export` | Native worker. HTML export starts neither a model nor an extension host. |
 | OpenAI Responses, Anthropic Messages and OpenAI-compatible Chat Completions | Native HTTP streaming with API keys |
 | PNG, JPEG, GIF and WebP input | Images within the model's limits pass through unchanged. Resizing or conversion starts Node and Photon on demand. |
-| Interactive UI, `--resume` picker, `--list-models`, `auth` and saved OAuth accounts | The bundled upstream Pi CLI runs under Node for that command. |
+| `--node-tui`, `--list-models`, `auth` and headless requests with saved OAuth accounts | The bundled upstream Pi CLI runs under Node for that command. |
 | Extensions | Compiled into the worker or loaded by a Node host. See [Extension support](#extension-support). |
 
 The native worker includes `read`, `write`, `edit`, `ls`, `grep`, `find` and `bash`. The `grep` and `find`
@@ -70,8 +80,8 @@ install Pi or its npm dependencies separately.
 | E2 | Static commands and RPC UI dialogs | Native | Same as E1 |
 | E3 | Dynamic modules from `-e path.ts`, settings or packages | Native worker plus Node | Pi's loader imports modules through jiti in a separate host |
 
-In headless E3 runs, Pi's native runner controls handler order, blocking and result changes. When the
-full Pi CLI runs for an interactive session or OAuth, it uses the same static extension list and loads
+In native E3 runs, Pi's runner controls handler order, blocking and result changes. When the
+full Pi CLI runs for `--node-tui` or OAuth, it uses the same static extension list and loads
 dynamic extensions in that process.
 
 ## Build
@@ -182,7 +192,8 @@ the following configuration.
 ### Conversations and sessions
 
 Pi opens the interactive UI when both input and output are terminals. Piping input or redirecting
-output selects print mode by default.
+output selects print mode by default. Use `--tui-mode regular` to keep the conversation in the
+terminal scrollback or `--tui-mode fullscreen` to use the alternate screen.
 
 ```bash
 out/native/pi-native
@@ -212,7 +223,9 @@ out/native/pi-native --list-models openai-codex
 out/native/pi-native auth logout openai-codex
 ```
 
-The interactive UI also supports `/login`. Credentials go into `auth.json` in the same agent directory
+Use `pi-native --node-tui` for interactive OAuth sign-in with `/login` and for conversations with a saved
+OAuth account. Opening the native terminal does not start Node when it finds these accounts.
+Credentials go into `auth.json` in the same agent directory
 as upstream Pi. Pass `--agent-dir <path>` to each command or set `PI_CODING_AGENT_DIR` to use a separate directory.
 
 For `-p` requests using OAuth, the bundled Pi CLI refreshes the token and handles the request. If you have
@@ -262,7 +275,7 @@ account, a browser or a paid API.
 PI_SCRIPTC_REQUIRE_NATIVE=1 node --test --test-concurrency=1 \
   test/session-commands.test.mjs test/image-input.test.mjs test/cli-host.test.mjs \
   test/cli-dispatch.test.mjs test/cli-oauth.test.mjs test/native-catalog.test.mjs \
-  test/anthropic.test.mjs test/responses.test.mjs
+  test/anthropic.test.mjs test/responses.test.mjs test/windows-input.test.mjs test/terminal-report.test.mjs
 ```
 
 Conformance tests run identical scenarios against a local OpenAI-compatible server and compare normalized
@@ -353,7 +366,7 @@ See the [comparison and raw samples](docs/benchmark.md#node-bundle-vs-native-wor
 
 ## Verification
 
-### Linux x64
+### Earlier Linux x64 results
 
 See `out/conformance/report.json` and `out/probes/report.json` after running the checks locally.
 
@@ -370,15 +383,15 @@ See `out/conformance/report.json` and `out/probes/report.json` after running the
   and standard native workers passed 11 compaction and retry scenarios each. The
   [regression test](test/native-compaction.test.mjs) checks that a context overflow triggers just one
   retry and that the next request retains the summary.
-- The standard `pi-native` build with the TUI and new providers measured 72.1 MiB, excluding
+- The earlier standard worker with the Node-hosted TUI measured 72.1 MiB, excluding
   `pi-package/`, `pi-ext-host.mjs` and ICU data. The earlier benchmark used a 68.48 MiB standard build
   and a 58.85 MiB PGO build, which took about 16 and 30 minutes to build on that machine.
 - A review of silent layout-copy differences and all 728 SC6001 warnings identified three behavior
   changes. Patches address two. See [the remaining difference](docs/scriptc-findings.md#16-review-of-all-728-sc6001-warnings-reachable-from-the-worker).
 
-### Windows x64 release checks
+### Windows x64 release checks for v0.1.0
 
-The v0.1.0 cross-build ships a 62.3 MiB `pi-native.exe`. Under Wine 11 on Linux, the extracted
+The v0.1.0 cross-build shipped a 62.3 MiB `pi-native.exe`. Under Wine 11 on Linux, the extracted
 executable and Windows Node 22.23.3 each passed 23 checks covering session files, CLI dispatch,
 images and OpenAI Responses.
 

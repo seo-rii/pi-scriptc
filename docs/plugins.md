@@ -2,7 +2,7 @@
 
 Pi calls its plugins *extensions*. Each extension is a module whose default export is a factory
 `(pi: ExtensionAPI) => void` that registers tools, event handlers and commands. You can compile extensions
-into the native headless worker or load them at runtime. Reports distinguish the two modes.
+into the native worker or load them at runtime. Reports distinguish the two modes.
 
 | Level | What runs | Engine | Where the factory runs |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ The builder accepts TypeScript and JavaScript files (`.ts`, `.js`, `.mts`, `.mjs
 has a neighboring TypeScript source of the same name, select the source explicitly. Only include code
 you trust. Static imports evaluate module-level code when the worker starts, even if the factory is disabled.
 Keep relative imports inside the extension folder or its package. Install third-party dependencies first.
-The native path requires code supported by scriptc and the headless Pi profile. It does not fall back
+The native path requires code supported by scriptc and the native Pi profile. It does not fall back
 to dynamic loading when compilation fails. A Node preview does not guarantee native compatibility.
 
 ### Build and run
@@ -88,17 +88,20 @@ with your configured model, run the following.
 out/bundle/pi-native --no-extensions --static-extensions all -p "Count the words in this sentence."
 ```
 
-Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` in the native headless worker
+Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` in the native worker
 requires Node and a separately built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit that extension host.
 
 ### Interactive sessions and OAuth
 
-The TUI, the `--resume` selector and requests using a saved OAuth account run Pi's full CLI in Node.
-Both a stock build and a private bundle include that CLI under `pi-package/dist/`. The CLI uses the same
-compiled extension selection and loads runtime extensions through Pi's own loader in the same process.
-Its manifest shows `runtime` as `node-cli` and reports explicit dynamic extensions as `in-process`.
-For example, `out/bundle/pi-native --resume --static-extensions all` uses the bundled factories after selection.
-Set `PI_SCRIPTC_NODE` to choose a Node executable (22.19 or later).
+Run `out/bundle/pi-native` to open the native terminal with your compiled extensions. To choose an
+existing conversation first, run `out/bundle/pi-native --resume`. Both work without a Node installation
+when you use API keys and only compiled extensions. To skip discovery while keeping compiled factories,
+use `--no-extensions --static-extensions all`.
+
+For OAuth, use `--node-tui`. Both stock and custom builds include the upstream CLI under `pi-package/dist/`.
+That CLI uses the same extension selection and loads dynamic extensions in its own process. Its manifest
+shows `runtime` as `node-cli` and reports explicit dynamic extensions as `in-process`. Set `PI_SCRIPTC_NODE`
+to choose a Node executable (22.19 or later).
 
 ## Dynamic extension host protocol (`pi-ext-host/1`)
 

@@ -27,8 +27,8 @@ upstream/pi (submodule, 06e5d1f8)          patches/pi/*.patch      overlays/pi/*
 | Node for scriptc | 24.24.0 | `toolchain` (scriptc 0.5.2 requires Node 24) |
 | Node for the reference worker and tests | 22.19 or later | System installation |
 
-The build keeps Pi's minimum Node version (22.19) separate from the Node 24 toolchain. The native
-headless worker can run with an API key and static extensions without Node. Features that need Node
+The build keeps Pi's minimum Node version (22.19) separate from the Node 24 toolchain. The terminal and
+headless modes can run with an API key and static extensions without Node. Features that need Node
 start a separate process on demand.
 
 ## Staging
@@ -96,7 +96,7 @@ differences from differences in the selected implementations.
 ### Headless worker startup
 
 The worker's theme and tool renderers import the Pi code they need from `tui/src/pi-scriptc/headless.ts`.
-Calculating colors and text widths does not load the interactive screen, editor or Markdown parser.
+This keeps the service layer independent of the interactive screen, editor and Markdown parser.
 Extensions that import `@earendil-works/pi-tui` directly still see the full public API. The worker creates
 and shares each `Intl.Segmenter` for word and grapheme boundaries on first use.
 
@@ -178,14 +178,15 @@ the compiler and runtime behavior behind the patches.
 
 ## Worker
 
-`src/worker/main.ts` implements the print, JSON and RPC paths of Pi's `main()`. It calls Pi's own session
+`src/worker/main.ts` implements the interactive, print, JSON and RPC paths of Pi's `main()`. It calls Pi's own session
 services, model resolver, resource loader, extension runner and output modes. If the first argument is
 `bundle`, `src/worker/bundle.ts` runs the build script before Pi parses the arguments. The worker also
-accepts two extra flags.
+accepts three extra flags.
 
 - `--static-extensions all|none|a,b` selects static extensions. Regular builds default to `none` and custom
   bundles to `all`. `--no-extensions` disables discovery and automatic selection. Explicitly selected static
   extensions still run.
+- `--node-tui` selects the optional upstream CLI for an interactive session or session picker.
 - `--run-manifest <file>` writes a JSON record of the run and replaces API key arguments with `<redacted>`.
 
 Print and JSON modes explicitly stop the dynamic extension host with `shutdownExtensionSidecar()` on exit.
@@ -201,10 +202,32 @@ in memory for HTML export. `--fork` accepts a path, a session ID or an ID prefix
 current directory first, then searches other projects. It records the source path in the new session.
 Both commands preserve the source file, including its final line.
 
-When stdin and stdout are both terminals and the user has selected no print, JSON or RPC mode,
-`src/worker/cli-host.ts` starts Pi's full CLI with inherited standard streams. `--resume` requires a terminal.
-After the user selects a session, that same CLI handles any remaining options, as in `--resume -p`.
-The worker returns the CLI's exit code.
+When stdin and stdout are both terminals, the worker opens Pi's compiled terminal by default.
+The native terminal and the headless modes share the session runtime, provider configuration and
+extension registry. Opening the UI works before the first API key is configured. The compiled profile uses Pi's
+`InteractiveMode` and its regular and fullscreen renderers. Both use the same editor. On Windows,
+`scripts/build-worker.mjs` links a small [console reader](../src/worker/windows-console.c) into the
+executable. It reads available input records with `ReadConsoleInputW`. The
+[TypeScript adapter](../overlays/pi/packages/tui/src/pi-scriptc/windows-input.ts) converts keys,
+modifiers and resize events for Pi's terminal, preserving split UTF-16 pairs. Redirected input
+continues through the usual standard streams. In a native terminal with stream input, one
+process-wide listener forwards data to the active screen. A closed project trust prompt or session
+picker releases the input handler before the editor takes over.
+
+The native login dialog masks secret input and the submitted value. It supports API keys for the two
+built-in providers. The native HTTP client uses scriptc's fetch implementation. The Undici-specific
+HTTP idle timeout setting is available in the optional Node UI. Bug report uploads use a multipart
+body assembled from Pi's fixed filenames and UTF-8 report data.
+
+`--resume` requires a terminal. The session picker runs before the worker opens a session or
+initializes providers. Print mode starts redirecting ordinary output only after the picker closes,
+so the Windows console receives the picker's Unicode text and control sequences directly. On cancellation the worker exits successfully. On selection it continues in
+the requested mode, so `--resume -p` opens the picker and prints a single answer. The worker resolves
+project trust for the selected session's working directory before loading project resources.
+
+`--node-tui` selects the packaged CLI in `src/worker/cli-host.ts`. The child process inherits the
+terminal and the worker returns its exit code. A saved OAuth account alone never selects that path
+when opening the native terminal.
 
 ### Accounts and models
 

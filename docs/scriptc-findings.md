@@ -60,14 +60,16 @@ In the full program the issue appeared as SC2003 at the call site.
 
 scriptc requires one argument tuple per event name across the whole program. Even unrelated EventEmitter
 subclasses using `"data"` must agree on the argument types. **Unreachable code counts.** The TUI's
-`StdinBuffer` emits `"data"` with a string. Although Pi only imported it via a barrel and never instantiated
-it, it conflicted with the compiler's own undici shim, which uses `Uint8Array` for `"data"`. The diagnostic
+`StdinBuffer` emits `"data"` with a string. Even a barrel import conflicted with the compiler's own
+undici shim, which uses `Uint8Array` for `"data"`. The diagnostic
 SC2020 ("the event 'data' with conflicting argument types") points only to the shim, leaving the class
 that triggered the conflict unidentified.
 
 - Reproduce this with [event-name-signature-program-wide.ts](../test/scriptc-repros/event-name-signature-program-wide.ts).
-- Patch 0020 excludes interactive terminal classes (`StdinBuffer` and `ProcessTerminal`) from the native
-  profile through [module substitutions](architecture.md).
+- Patch 0020 uses `tuiKey` for decoded key sequences in the compiled profile. The extension host
+  retains the upstream `data` event. This lets the native build include Pi's `StdinBuffer`,
+  `ProcessTerminal` and editor. The [platform adapter](../overlays/pi/packages/tui/src/pi-scriptc/terminal-native.ts)
+  skips optional Node addons because scriptc cannot load a computed `.node` path (SC2020).
 - Listeners on child stdout, `process.stdin` and values typed as `Readable` accepted strings and
   `Uint8Array` without this conflict.
 
@@ -238,6 +240,36 @@ The host and the native worker share the functions in [ext-wire.ts](../overlays/
 runtimes. The review also exposed differences in abort signals for dialogs and `complete`, as well as differences
 in the model catalog. We fixed those too. See the [extension guide](plugins.md) for details.
 
+### 4.2 Terminal editor and Markdown
+
+The native editor probe used the same key events as the terminal. Backspace, cursor motion and
+wrapping after a long paste exposed a call through an iterable return type that failed at runtime.
+Patch 0056 returns concrete arrays of word and grapheme segments. It also consumes a whole Unicode
+code point for plain input, so a non-BMP character reaches the editor as one key. Patch 0063 tests
+the segment count before reading the character under the cursor. The optional lookup on an empty
+input field failed with `expected string at $.segment, got undefined` in the native login dialog.
+
+The Markdown parser associates blocks with arrays in the inline queue. A set of token arrays is
+unsupported (`SC1090`). Patch 0059 uses a `WeakSet<object>` for identity while the queue and the token
+tree hold the arrays, and gives the block cache a concrete record shape. The parser also creates its
+link dictionary with a null prototype. A checked conversion of the nested records during key
+enumeration failed at runtime. Patch 0062 enumerates keys through `Record<string, unknown>`. A separate
+native renderer probe matched the Node output in 14 comparisons, including streaming updates, changes
+to link targets, tables, Hangul, emoji and line wrapping at widths of 20 and 64 columns.
+
+### 4.3 Handing the terminal back to the editor
+
+In the complete Linux worker, an input callback still received a key after the session picker or
+project trust prompt had destroyed its `StdinBuffer`. A separate two-screen sample did not reproduce
+the crash. Patch 0065 keeps one native stdin listener and clears its target when a screen closes.
+The [PTY regression tests](../test/cli-host.test.mjs) send another question after `--resume`
+and verify the complete conversation on a loopback server. They also ensure a declined project trust
+prompt leaves an interactive terminal that accepts Ctrl+D.
+
+On Windows under Wine, redirecting terminal control sequences through stderr during `--resume -p`
+garbled Korean titles. The same selector could display English titles and wrote Korean correctly
+without redirection. The worker installs the print-mode output guard after the selection.
+
 ## 5. Working with diagnostics and compiler tools
 
 - SC8005 ("calls into Node.js but no libnode pack") can omit the name of the offending module.
@@ -332,6 +364,13 @@ SCRIPTC_RUNTIME_PACK="$pack" SCRIPTC_TARGET=x86_64-windows-gnu node scripts/buil
 cp "$pack/artifacts/icu/icudt78l.dat" out/native/
 node "$overlay/test/pe-exports.mjs" out/native
 ```
+
+For the interactive terminal, the build invokes `zig cc` to compile
+[`windows-console.c`](../src/worker/windows-console.c) for the same target and links it through
+scriptc FFI. The Windows executable requires no separate console DLL. In a Wine 11 probe a console
+wait timed out with input still queued. The reader checks `GetNumberOfConsoleInputEvents` and reads
+one bounded batch of available records per tick. While active it is the only input consumer. Standard
+input remains available to the normal stream reader for pipes and redirection.
 
 Ship `pi-native.exe`, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together from `out/native/`.
 The v0.1.0 cross-build produced a 62.3 MiB PE32+ executable with no export table. The compiler left the
