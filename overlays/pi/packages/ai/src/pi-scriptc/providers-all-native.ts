@@ -28,7 +28,7 @@ type CatalogApi<TEntry> = TEntry extends { api: infer TApi extends string } ? TA
 const NOT_IN_PROFILE = "is not available in this native worker";
 
 // Select providers before ModelRuntime.create(). A process runs one worker, including
-// re-created runtimes after session changes. Keep local-only runs free of vendor models.
+// re-created runtimes after session changes. Skip unused catalogs on local one-shot runs.
 let useAnthropic = false;
 let useOpenAI = false;
 
@@ -47,7 +47,7 @@ export function configureNativeCatalog(
 ): void {
 	// Pi resolves fuzzy model names, models.json overrides and ambiguous inline
 	// keys against the known providers. Leave the config file to ModelRuntime.
-	const resolveBoth = !named && (inlineKey || needsCatalog);
+	const resolveBoth = needsCatalog || (!named && inlineKey);
 	useAnthropic =
 		named === "anthropic" ||
 		resolveBoth ||

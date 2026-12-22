@@ -100,7 +100,10 @@ async function configureHeadlessProviders(parsed: Args, agentDir: string): Promi
 		process.env.ANTHROPIC_FEDERATION_RULE_ID && process.env.ANTHROPIC_ORGANIZATION_ID &&
 		process.env.ANTHROPIC_IDENTITY_TOKEN_FILE
 	) return true;
-	const needsCatalog = !provider && (Boolean(parsed.model) || fs.existsSync(join(agentDir, "models.json")));
+	// RPC can switch providers after startup. A models.json entry may supply
+	// just the key and endpoint, inheriting all its models from the catalog.
+	const needsCatalog = (!provider && Boolean(parsed.model)) ||
+		((!provider || parsed.mode === "rpc") && fs.existsSync(join(agentDir, "models.json")));
 	configureNativeCatalog(provider, Boolean(parsed.apiKey), storedProviders, needsCatalog);
 	return false;
 }

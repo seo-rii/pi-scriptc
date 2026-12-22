@@ -92,17 +92,19 @@ for (const runtime of ["node", "native"]) {
 	test(`${runtime} resolves API-key models and models.json overrides through RPC without a CLI host`, {
 		skip: !required && !existsSync(binaries[runtime]),
 	}, () => {
-		function inspect(args, { auth, providers, keys } = {}) {
+		function inspect(args, { auth, providers, keys, switchTo } = {}) {
 			const cwd = mkdtempSync(join(work, runtime + "-"));
 			if (auth) writeFileSync(join(cwd, "auth.json"), JSON.stringify(auth));
 			if (providers) writeFileSync(join(cwd, "models.json"), JSON.stringify({ providers }));
 			const command = runtime === "native" ? binaries.native : process.execPath;
 			const prefix = runtime === "native" ? [] : [binaries.node];
+			const commands = [{ id: "state", type: "get_state" }, { id: "list", type: "get_available_models" }];
+			if (switchTo) commands.push({ id: "switch", type: "set_model", ...switchTo });
 			const result = spawnSync(command, [
 				...prefix, "--mode", "rpc", "--no-session", "--no-tools", "--no-extensions", ...args,
 			], {
 				cwd, encoding: "utf8", timeout: 15_000,
-				input: '{"id":"state","type":"get_state"}\n{"id":"list","type":"get_available_models"}\n',
+				input: commands.map((command) => JSON.stringify(command) + "\n").join(""),
 				env: {
 					HOME: cwd, USERPROFILE: cwd, SystemRoot: process.env.SystemRoot, PI_OFFLINE: "1",
 					PI_CODING_AGENT_DIR: cwd, PI_SCRIPTC_NODE: join(cwd, "missing-node"), ...keys,
@@ -111,9 +113,12 @@ for (const runtime of ["node", "native"]) {
 			assert.ifError(result.error);
 			assert.equal(result.status, 0, result.stderr.slice(-600));
 			const replies = result.stdout.trim().split("\n").map((line) => JSON.parse(line));
+			const switched = replies.find((r) => r.id === "switch");
+			if (switchTo) assert.equal(switched?.success, true, switched?.error);
 			return {
 				model: replies.find((r) => r.id === "state").data.model,
 				models: replies.find((r) => r.id === "list").data.models,
+				switched: switched?.data,
 			};
 		}
 
@@ -146,5 +151,22 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(override.model.name, "Renamed");
 		assert.equal(override.model.api, "openai-responses");
 		assert.equal(override.model.baseUrl, baseUrl);
+
+		// A qualified startup model must not hide other providers configured only in models.json.
+		const switched = inspect(["--model", "anthropic/claude-sonnet-4-6"], {
+			providers: {
+				anthropic: { baseUrl, apiKey: "fixture" },
+				openai: { baseUrl, apiKey: "fixture", modelOverrides: { "gpt-4o": { name: "RPC target" } } },
+			},
+			switchTo: { provider: "openai", modelId: "gpt-4o" },
+		});
+		assert.equal(switched.model.provider, "anthropic");
+		assert.equal(switched.switched.name, "RPC target");
+		assert.equal(switched.switched.api, "openai-responses");
+		assert.deepEqual(switched.models.find((m) => m.provider === "openai" && m.id === "gpt-4o"), switched.switched);
+		const local = inspect(["--provider", "local", "--model", "test"], {
+			providers: { local: { baseUrl, apiKey: "fixture", api: "openai-completions", models: [{ id: "test" }] } },
+		});
+		assert.deepEqual(local.models, [local.model]);
 	});
 }
