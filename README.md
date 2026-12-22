@@ -1,131 +1,170 @@
 # pi-scriptc
 
-[Pi](https://github.com/earendil-works/pi) 코딩 에이전트의 **원본 TypeScript**를 [scriptc](https://www.npmjs.com/package/scriptc) 0.5.2로
-네이티브 실행 파일로 컴파일하는 연구용 harness다. Pi 소스를 다시 쓰지 않고, 고정한 upstream 위에 작은 patch와 overlay만
-얹는다. 같은 소스로 Node 번들도 만들어 동작과 성능을 비교할 수 있다.
+Run the [Pi coding agent](https://github.com/earendil-works/pi) as a native executable.
+**Print, JSON and RPC requests with an API key can run without Node.** Start `pi-native` in a terminal
+for Pi's interactive UI, or add `-p` to get a single answer and exit.
 
-## 지원 범위
+This project compiles Pi's original TypeScript with [scriptc](https://www.npmjs.com/package/scriptc) 0.5.2.
+It pins an upstream commit and applies a small set of patches and overlays. A Node bundle built from the
+same sources provides a reference for testing behavior, latency and memory use.
 
-`pi-native` 하나로 터미널에서 대화하거나 스크립트에서 실행할 수 있다. **API 키로 실행하는 일반적인
-print·JSON·RPC 작업에는 Node가 필요 없다.** 대화형 화면과 계정 로그인은 함께 배포하는 원본 Pi CLI가 맡는다.
+## Download and run
 
-| 작업 | 실행 방식 |
+Download the archive for your system and `SHA256SUMS` from [GitHub Releases](https://github.com/seo-rii/pi-scriptc/releases).
+The examples below use [v0.1.0](https://github.com/seo-rii/pi-scriptc/releases/tag/v0.1.0).
+
+**Linux x64 (glibc)**
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf pi-native-v0.1.0-linux-x64.tar.gz
+cd pi-native-v0.1.0-linux-x64
+./pi-native --help
+```
+
+**Windows x64 (PowerShell)**
+
+Compare the SHA-256 hash with the corresponding line in `SHA256SUMS` before extracting the ZIP.
+
+```powershell
+Get-FileHash .\pi-native-v0.1.0-windows-x64.zip -Algorithm SHA256
+Expand-Archive .\pi-native-v0.1.0-windows-x64.zip -DestinationPath .
+Set-Location .\pi-native-v0.1.0-windows-x64
+.\pi-native.exe --help
+```
+
+Keep the executable, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together. To run Pi from
+any directory, add the extracted directory to your `PATH`. You can check the bundled Pi version with
+`pi-native --version`. The release tag tracks pi-scriptc itself.
+
+If `OPENAI_API_KEY` is set, try `pi-native -p --model openai/gpt-4o "Summarize this project"`.
+For Anthropic, set `ANTHROPIC_API_KEY` and run
+`pi-native -p --model anthropic/claude-sonnet-4-6 "Summarize this project"`.
+For interactive use, install Node 22.19 or later and run `pi-native`.
+
+## Supported features
+
+| Task | How it runs |
 | --- | --- |
-| `-p`, `--mode json`, `--mode rpc` | 네이티브 워커 |
-| 세션 저장, `--continue`, `--session`, `--fork`, `--export` | 네이티브로 가능. `--export`는 모델이나 확장도 시작하지 않는다 |
-| OpenAI Responses, Anthropic Messages, OpenAI 호환 Chat Completions | API 키와 네이티브 HTTP 스트리밍 |
-| PNG·JPEG·GIF·WebP 입력 | 크기 제한 안에서는 원본을 전송한다. 변환이나 축소가 필요할 때 Node와 Photon을 실행한다 |
-| TUI, `--resume` 선택기, `--list-models`, `auth`, 저장된 OAuth 계정 사용 | 요청한 명령 동안 원본 Pi CLI를 Node에서 실행한다 |
-| 정적 확장과 동적 확장 | [확장 지원 수준](#확장-지원-수준)에 따라 네이티브 실행 또는 Node 호스트를 사용한다 |
+| `-p`, `--mode json`, `--mode rpc` | Native worker |
+| Save sessions, `--continue`, `--session`, `--fork`, `--export` | Native worker. HTML export starts neither a model nor an extension host. |
+| OpenAI Responses, Anthropic Messages and OpenAI-compatible Chat Completions | Native HTTP streaming with API keys |
+| PNG, JPEG, GIF and WebP input | Images within the model's limits pass through unchanged. Resizing or conversion starts Node and Photon on demand. |
+| Interactive UI, `--resume` picker, `--list-models`, `auth` and saved OAuth accounts | The bundled upstream Pi CLI runs under Node for that command. |
+| Extensions | Compiled into the worker or loaded by a Node host. See [Extension support](#extension-support). |
 
-네이티브 워커에는 `read`, `write`, `edit`, `ls`, `grep`, `find`, `bash` 도구가 있다.
-Bedrock 등 나머지 SDK와 이미지 생성은 네이티브 API에 포함되지 않는다.
-Node가 필요한 기능은 Node 22.19 이상을 사용한다. 경로를 직접 지정하려면 `PI_SCRIPTC_NODE`를 설정한다.
+The native worker includes `read`, `write`, `edit`, `ls`, `grep`, `find` and `bash`. The `grep` and `find`
+tools use ripgrep (`rg`) and fd (`fd` or `fdfind`). For shell commands on Windows, install Git for Windows.
+The native API subset excludes Bedrock, other provider SDKs and image generation.
 
-## 확장 지원 수준
+Features that use Node require version 22.19 or later. Set `PI_SCRIPTC_NODE` to the path of the Node
+executable to override the default. The archives include Pi's runtime files, so you do not need to
+install Pi or its npm dependencies separately.
 
-| 수준 | 내용 | native | 방법 |
+## Extension support
+
+| Level | What you can use | Runtime | How to enable it |
 | --- | --- | --- | --- |
-| E0 | 확장 없음 | 예 | |
-| E1 | 빌드에 넣은 정적 확장: 도구, event handler | 예 | `npm run bundle -- <경로>` 또는 `extensions/static.json`으로 빌드 |
-| E2 | 정적 확장의 command, UI dialog(rpc) | 예 | 같음 |
-| E3 | 실행 시 지정하는 동적 확장 (`-e path.ts`, settings, package) | 예, **Node 필요** | Pi 원본 loader + Node sidecar(실제 jiti)가 모듈만 import |
+| E0 | No extensions | Native | `--no-extensions --static-extensions none` |
+| E1 | Static tools and event handlers | Native | Build with `npm run bundle -- <path>` or edit `extensions/static.json` |
+| E2 | Static commands and RPC UI dialogs | Native | Same as E1 |
+| E3 | Dynamic modules from `-e path.ts`, settings or packages | Native worker plus Node | Pi's loader imports modules through jiti in a separate host |
 
-헤드리스 E3에서는 네이티브 Pi runner가 handler 순서, 차단, 결과 수정을 결정한다.
-TUI와 OAuth처럼 Pi CLI 전체를 실행하는 경우에는 같은 정적 확장 목록을 사용하고 동적 확장도 그 프로세스에서 실행한다.
+In headless E3 runs, Pi's native runner controls handler order, blocking and result changes. When the
+full Pi CLI runs for an interactive session or OAuth, it uses the same static extension list and loads
+dynamic extensions in that process.
 
-## 빌드
+## Build
 
-빌드에는 git, Node 22.19 이상(비교군·테스트), 그리고 `toolchain`이 설치하는 Node 24와 scriptc 0.5.2가 필요하다. native 링크에는
-Linux(glibc)에서 clang, Windows 대상에는 zig 0.15.2 이상이 필요하다(0.14.1은 scriptc 0.5.2 runtime 링크에 실패).
-Windows worker의 cross-build는 Intl overlay를 만든 zig 0.16.0으로 확인했다([docs/scriptc-findings.md](docs/scriptc-findings.md) 7.2). Pi의
-`grep`/`find` 도구는 `rg`와 `fd`(`fdfind`)를 쓴다. conformance는 offline으로 돌리므로 미리 설치해야 한다.
+Install Git and Node 22.19 or later for the reference bundle and tests. The `toolchain` install pins
+Node 24 and scriptc 0.5.2 for compilation. Linux builds use glibc and Clang. Cross-compiling for Windows
+requires the ICU overlay and Zig 0.15.2 or later. Zig 0.14.1 cannot link the scriptc 0.5.2 runtime.
+See [Building the native Windows worker on Linux](docs/scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
+for the tested Zig 0.16.0 setup. Install `rg` and `fd` before running the offline conformance tests.
 
 ```bash
 git clone --recurse-submodules https://github.com/seo-rii/pi-scriptc.git
-```
-
-```bash
-cd pi-scriptc && npm ci --prefix upstream/pi && npm ci --prefix toolchain
-```
-
-```bash
+cd pi-scriptc
+npm ci --prefix upstream/pi
+npm ci --prefix toolchain
 node scripts/stage.mjs
-```
-
-```bash
 npm run -s typecheck
-```
-
-```bash
 node scripts/build-worker.mjs
 ```
 
-결과물은 `out/node/pi-worker.mjs`(Node 번들), `out/native/pi-native`(native), `out/native/pi-ext-host.mjs`(동적 확장 호스트)다.
-복사할 때는 실행 파일 옆의 **`pi-package/`를 통째로** 옮긴다. 이 디렉터리에 Pi의 테마, HTML 템플릿,
-대화형 CLI, 이미지 처리 코드와 WASM이 들어 있다. 대상 머신에 Pi나 전용 npm 패키지를 따로 설치할 필요는 없다.
-`--node-only`로 Node 번들과 확장 호스트를, `--native-only`로 네이티브 워커를 따로 빌드할 수 있다.
-기본 빌드는 바이너리의 심볼을 제거하고 중간 LLVM 파일을 남기지 않는다. 디버깅할 때는 `--debug-artifacts`를 추가한다.
+The build produces `out/native/pi-native`, `out/native/pi-ext-host.mjs` and the reference bundle
+`out/node/pi-worker.mjs`. Each worker has a sibling `pi-package/` directory containing themes,
+HTML templates, the interactive CLI, the image helper and WebAssembly. Copy the whole runtime
+directory when moving a build. Include `icudt*.dat` if the compiler emitted it.
 
-Linux에서 같은 머신용으로 빌드할 때는 `--pgo`로 자주 쓰는 코드를 모아 배치할 수 있다. clang과 `ld.lld`가 필요하다.
+Use `--node-only` to build the Node bundle and extension host or `--native-only` for a native build.
+The default build strips symbols and removes intermediate LLVM files. Add `--debug-artifacts` to keep them.
+
+For a Linux build optimized for the host machine, install Clang and `ld.lld` and run the following command.
 
 ```bash
 node scripts/build-worker.mjs --pgo
 ```
 
-이 옵션은 두 번 컴파일한다. 첫 실행 파일로 로컬 모의 서버에서 파일을 쓰고, RPC로 세션을 이어서 읽고 수정한다.
-두 번째 컴파일에 이 실행 기록을 반영한다. 빌드 과정에서 외부 모델을 호출하지 않는다.
-자세한 내용은 [프로파일 기반 최적화](docs/architecture.md#프로파일-기반-최적화)에 정리했다.
+The first compilation instruments the worker. It writes a file using a local mock server, resumes the session
+over RPC, then reads and edits the file. The second compilation uses that profile to lay out frequently
+executed code together. Training runs offline. See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
 
-## 확장을 넣은 네이티브 워커 만들기
+## Bundle your own extensions
 
-[빌드](#빌드)의 의존성 설치까지 마쳤으면 다음 한 명령으로 원하는 확장을 포함할 수 있다.
-`extensions/static.json`을 편집할 필요가 없다. 처음 실행할 때 Pi 소스가 준비되어 있지 않으면 자동으로 준비한다.
-기존 체크아웃에서 Pi 패치나 오버레이가 바뀌었다면 먼저 `node scripts/stage.mjs`를 다시 실행한다.
+Once you have installed the [build dependencies](#build), you can select extensions without editing
+`extensions/static.json`. The first build stages Pi if needed. If you change patches or overlays in an
+existing checkout, run `node scripts/stage.mjs` again first.
 
 ```bash
 npm run bundle -- word-count protected-paths
 out/bundle/pi-native --help
 ```
 
-이렇게 만든 워커는 두 확장을 기본으로 켠다. 빌드할 때는 Node와 scriptc가 필요하다.
-정적 확장 자체는 네이티브 워커에서 Node 없이 실행한다. 다른 머신으로 옮길 때는 `pi-package/`를 포함한
-출력 디렉터리 전체를 복사한다.
+The resulting worker enables both extensions by default. Building takes Node and scriptc.
+The compiled extensions run natively in the headless worker. Copy the entire output directory,
+including `pi-package/`, to use it on another machine.
 
-이미 빌드한 CLI로 파일이나 폴더를 넣을 수도 있다. 아래 예시의 경로는 자신의 확장 경로로 바꾼다.
+You can also pass files or directories to the CLI. Replace the example paths with your own.
+For a downloaded executable, set `PI_SCRIPTC_ROOT` to your prepared pi-scriptc checkout before bundling.
 
 ```bash
 out/native/pi-native bundle ./my-extension.ts -e team=./plugins/team --out out/team
 ```
 
-- `npm run bundle -- --list`로 이름으로 선택할 수 있는 확장을 확인한다.
-- `npm run bundle -- ~/.pi/agent/extensions --dry-run`으로 개인 확장 폴더에서 포함할 이름과 경로를 확인한다.
-  모두 신뢰하는 확장이고 네이티브 컴파일이 가능하다면 `--dry-run`을 빼고 빌드한다.
-- `--node-only`를 붙이면 빠르게 시험할 수 있는 Node 번들 `pi-worker.mjs`를 만든다.
-- `bundle -e`는 빌드할 때 확장을 포함한다. 실행할 때 `-e`를 주면 별도 Node 호스트를 쓰는 동적 로딩이다.
+- `npm run bundle -- --list` shows the extensions you can select by name.
+- `npm run bundle -- ~/.pi/agent/extensions --dry-run` previews the names and paths in your personal extension
+  directory. Remove `--dry-run` once you trust the extensions and have checked that they can compile natively.
+- Add `--node-only` for a quick preview using `pi-worker.mjs`.
+- `bundle -e` includes an extension at build time. Passing `-e` at runtime loads it dynamically via Node.
 
-빌드한 확장만 켜고 다른 확장 자동 탐색을 막으려면 실행 시 `--no-extensions --static-extensions all`을 지정한다.
-[입력 형식, 출력 경로와 제약](docs/plugins.md#build-a-worker-with-your-extensions)을 참고한다.
+To enable just the compiled extensions and disable automatic discovery, pass
+`--no-extensions --static-extensions all`. See [Inputs, outputs and limitations](docs/plugins.md#build-a-worker-with-your-extensions).
 
-## 실행
+## Usage
 
-### 모델과 이미지
+The commands below assume a source build. With a release archive, use `./pi-native` on Linux or
+`.\pi-native.exe` in PowerShell in place of `out/native/pi-native`.
 
-OpenAI는 `OPENAI_API_KEY`, Anthropic은 `ANTHROPIC_API_KEY`를 환경에 설정한 뒤 실행할 수 있다.
-두 제공자의 채팅 모델 목록은 빌드에 포함된다. 제공자 ID를 명시하면 여러 계정이 있을 때도 사용할 모델을 정확히 고를 수 있다.
+### Models and images
+
+The build includes the OpenAI and Anthropic chat catalogs. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`
+for the corresponding provider. Use a provider-qualified model ID to select a specific account or endpoint.
 
 ```bash
-out/native/pi-native -p --model openai/gpt-4o "작업 디렉터리의 README를 요약해"
-out/native/pi-native --mode json --model anthropic/claude-sonnet-4-6 "변경한 파일을 설명해"
-out/native/pi-native -p --model openai/gpt-4o @screenshot.png "표에 있는 수치를 읽어 줘"
+out/native/pi-native -p --model openai/gpt-4o "Summarize the README in this directory"
+out/native/pi-native --mode json --model anthropic/claude-sonnet-4-6 "Explain the changed files"
+out/native/pi-native -p --model openai/gpt-4o @screenshot.png "Read the numbers in the table"
 ```
 
-이미지 입력을 지원하는 모델에 `@파일`을 전달한다. `read` 도구로 읽은 이미지에도 같은 제한을 적용한다.
-기본 한도는 가로와 세로 각각 2,000픽셀, Base64로 인코딩한 크기 4.5 MiB 미만이다.
-모델별 제한이 있으면 해당 값을 사용한다. 변환이 필요한데 Node를 실행할 수 없으면 이미지가 생략됐다는 안내를 남긴다.
+Use `@file` with a model that accepts images. The same limits apply to images loaded by the `read` tool.
+By default, each dimension can be at most 2,000 pixels and the Base64 payload must be under 4.5 MiB.
+Model-specific limits take precedence. If conversion is required and Node is unavailable, the worker
+reports that it omitted the image.
 
-사용자 지정 서버는 에이전트 디렉터리의 `models.json`에 등록한다. `api`에 `openai-completions`,
-`openai-responses`, `anthropic-messages` 중 서버가 지원하는 형식을 지정한다. 아래는 로컬 엔드포인트의 예다.
+Register a custom server in `models.json` in your agent directory. Set `api` to `openai-completions`,
+`openai-responses` or `anthropic-messages` to match the endpoint. For example, a local server might use
+the following configuration.
 
 ```json
 {
@@ -140,28 +179,31 @@ out/native/pi-native -p --model openai/gpt-4o @screenshot.png "표에 있는 수
 }
 ```
 
-### 대화와 세션
+### Conversations and sessions
 
-입출력이 모두 터미널이면 기본으로 TUI가 열린다. 입력을 파이프로 보내거나 출력을 리다이렉트하면 자동으로 print 모드가 된다.
+Pi opens the interactive UI when both input and output are terminals. Piping input or redirecting
+output selects print mode by default.
 
 ```bash
 out/native/pi-native
 out/native/pi-native --resume
-out/native/pi-native --resume -p "선택한 대화의 다음 작업을 정리해"
-out/native/pi-native --continue -p "방금 설명한 부분을 더 자세히 알려 줘"
-out/native/pi-native --fork ./session.jsonl --session-id review-copy -p "이 대화를 검토해"
-out/native/pi-native --session review-copy -p "검토 내용을 요약해"
+out/native/pi-native --resume -p "List the next steps from the selected session"
+out/native/pi-native --continue -p "Explain the last point in more detail"
+out/native/pi-native --fork ./session.jsonl --session-id review-copy -p "Review this conversation"
+out/native/pi-native --session review-copy -p "Summarize the review"
 out/native/pi-native --export ./session.jsonl report.html
 ```
 
-`--resume`에서 Enter로 대화를 고르고 Esc로 취소한다. 파이프에서는 `--session <경로 또는 ID>`나
-`--continue`를 쓴다. `--fork`는 파일 경로나 세션 ID 접두사를 받아 현재 디렉터리용 복사본을 만든다.
-다른 프로젝트의 세션도 복제할 수 있다. `--export`의 출력 이름을 생략하면 현재 디렉터리에
-`pi-session-<이름>.html`을 만든다. HTML에 대화와 도구 결과가 포함되므로 공유 전에 내용을 확인한다.
+- In the `--resume` picker, press Enter to select a session or Esc to cancel. For piped input,
+  use `--session <path-or-id>` or `--continue`.
+- `--session` accepts a path or a local ID prefix. Bare names are IDs. Use `./name` for a file without a `.jsonl` extension.
+- `--fork` copies a session into the current project by path or ID prefix, even from another project.
+- `--export` writes a standalone HTML file. The default name is `pi-session-<name>.html` in the current directory.
+  Check the contents before sharing it because the file includes the conversation and tool results.
 
-### OAuth 로그인
+### OAuth
 
-터미널에서 원하는 제공자로 로그인한다. 아래 예는 OpenAI Codex 계정을 사용한다.
+Sign in from a terminal. These commands use an OpenAI Codex account.
 
 ```bash
 out/native/pi-native auth login openai-codex
@@ -170,46 +212,51 @@ out/native/pi-native --list-models openai-codex
 out/native/pi-native auth logout openai-codex
 ```
 
-TUI에서는 `/login`을 사용할 수 있다. 자격 증명은 원본 Pi와 같은 에이전트 디렉터리의 `auth.json`에 저장한다.
-별도 디렉터리를 지정하려면 각 명령에 `--agent-dir <경로>`를 붙이거나 `PI_CODING_AGENT_DIR`를 설정한다.
-OAuth 계정으로 `-p`를 실행하면 Pi CLI가 토큰을 갱신하고 요청도 처리한다. 저장된 OAuth 계정이 있고 제공자를
-명시하지 않으면 원본 Pi가 계정을 선택한다. 예를 들어 다른 계정을 유지하면서 로컬 서버를 네이티브로 쓰려면
-`--model local/my-model`을 지정한다.
+The interactive UI also supports `/login`. Credentials go into `auth.json` in the same agent directory
+as upstream Pi. Pass `--agent-dir <path>` to each command or set `PI_CODING_AGENT_DIR` to use a separate directory.
 
-### 확장과 실행 기록
+For `-p` requests using OAuth, the bundled Pi CLI refreshes the token and handles the request. If you have
+a saved OAuth account and omit the provider, upstream Pi selects the account. To keep that account and
+use a local endpoint natively, select the local model explicitly with `--model local/my-model`.
+
+### Extensions and run manifests
 
 ```bash
-out/native/pi-native -p "README 단어 수를 세어 줘" --model local/my-model --static-extensions word-count --run-manifest run.json
+out/native/pi-native -p "Count the words in the README" --model local/my-model --static-extensions word-count --run-manifest run.json
 ```
 
-- `--static-extensions all|none|a,b`로 실행할 정적 확장을 고른다. 일반 빌드의 기본값은 `none`, `bundle`로 만든 워커의 기본값은 `all`이다.
-- `--run-manifest <file>`로 빌드·런타임·확장 정보를 JSON으로 기록한다. Pi CLI로 넘긴 실행은 `runtime`이
-  `node-cli`다. API 키 인자는 `<redacted>`로 가리며 `auth` 명령은 기록하지 않는다. 명령줄에 넣은 일반 프롬프트는 기록된다.
-- 동적 확장(`-e`)은 `PI_SCRIPTC_EXT_HOST`(기본: 실행 파일 옆 `pi-ext-host.mjs`)와 `PI_SCRIPTC_NODE`(기본: `node`)를 쓴다.
-  워커는 첫 동적 확장을 불러올 때 Node를 한 번 시작한다. 같은 워커의 다른 동적 확장과 RPC 요청도 이 프로세스를 쓴다.
-  확장이 도구를 등록하거나 첫 프롬프트를 변경할 수 있어 등록 코드는 첫 모델 요청 전에 실행한다.
-  [호스트](docs/plugins.md#how-the-native-process-uses-it)는 확장이 가져온 패키지만 초기화하고 Node 컴파일 캐시를 켠다.
-  `NODE_COMPILE_CACHE`로 디렉터리를 지정하거나 `NODE_DISABLE_COMPILE_CACHE=1`로 캐시를 끌 수 있다.
+- `--static-extensions all|none|a,b` selects compiled extensions. The standard build defaults to `none`.
+  A worker built with `bundle` defaults to `all`.
+- `--run-manifest <file>` records the build, runtime and extensions as JSON. When the worker delegates to
+  the Pi CLI, `runtime` is `node-cli`. API key arguments appear as `<redacted>` and `auth` commands are
+  excluded. **Ordinary prompts passed on the command line are recorded.**
+- Dynamic extensions (`-e`) use `PI_SCRIPTC_EXT_HOST`, which defaults to `pi-ext-host.mjs` beside the
+  executable, and `PI_SCRIPTC_NODE`, which defaults to `node`. The worker starts Node once when it loads
+  the first dynamic extension, then reuses that process across extensions and RPC requests.
+  Registration runs before the first model request because extensions can add tools or change the prompt.
+  The [host](docs/plugins.md#how-the-native-process-uses-it) initializes only the packages an extension
+  imports and enables Node's compile cache. Set `NODE_COMPILE_CACHE` to choose a directory or
+  `NODE_DISABLE_COMPILE_CACHE=1` to disable caching.
 
-## 검증
+## Testing
 
-Pi 소스를 준비한 후 번들 입력 처리와 Node 미리 보기를 로컬에서 검증할 수 있다.
+After staging Pi, check the bundle inputs and the Node preview locally.
 
 ```bash
 node --test test/bundle-inputs.test.mjs test/bundle.test.mjs
 ```
 
+After building both workers, run the startup, model, adapter and conformance tests.
+
 ```bash
 node --test --test-concurrency=1 test/headless-startup.test.mjs test/model-config.test.mjs \
   test/rpc-history.test.mjs test/openai-lite.test.mjs test/semver.test.mjs test/ext-host.test.mjs
-```
-
-```bash
 node --test test/conformance.test.mjs test/native-compaction.test.mjs
 ```
 
-다음 검사는 임시 홈과 로컬 모의 서버를 사용한다. Linux에서 터미널과 OAuth 기기 로그인을 검증할 때는
-util-linux의 `script`가 필요하다. 실제 계정, 브라우저, 유료 API를 사용하지 않는다.
+The following tests use temporary home directories and local mock servers. On Linux, install `script`
+from util-linux for the terminal and OAuth device flow tests. These checks run without a personal
+account, a browser or a paid API.
 
 ```bash
 PI_SCRIPTC_REQUIRE_NATIVE=1 node --test --test-concurrency=1 \
@@ -218,49 +265,52 @@ PI_SCRIPTC_REQUIRE_NATIVE=1 node --test --test-concurrency=1 \
   test/anthropic.test.mjs test/responses.test.mjs
 ```
 
+Conformance tests run identical scenarios against a local OpenAI-compatible server and compare normalized
+events, requests, working files and session files. The report is in `out/conformance/report.json`.
+For the separate [compiler probes](docs/probes.md), run the following command.
+
 ```bash
 node scripts/run-probes.mjs
 ```
 
-conformance는 로컬 fixture OpenAI 호환 서버로 같은 시나리오를 Node 번들과 native에 돌리고, 출력 이벤트·요청 본문·세션 파일을
-정규화해 비교한다. 결과는 `out/conformance/report.json`. probe C01–C12는 [docs/probes.md](docs/probes.md).
+## Benchmarks
 
-## 벤치마크
+The benchmarks use local mock servers. They require no API key or external model call. On Linux the
+harness measures memory for the worker and its child processes. **The figures below predate the TUI
+and native provider additions.** The plugin comparison includes the dynamic host startup improvements.
+The no-Node and PGO measurements below it predate the `bundle` command and the automatic compaction fix.
 
-벤치마크는 로컬 모의 서버를 사용한다. 외부 모델 호출이나 API 키는 필요 없다.
-아래 수치는 TUI와 새 제공자 지원을 추가하기 전에 측정한 헤드리스 워커의 기록이다.
-Linux에서는 워커와 자식 프로세스의 메모리 사용량도 측정한다.
-플러그인 비교에는 동적 확장 호스트를 개선한 일반 빌드를 사용했다.
-그 아래의 Node 없는 실행과 PGO 결과는 `bundle` 명령과 자동 압축 저장 수정을 추가하기 전에 측정했다.
+### Plugin execution modes
 
-### 플러그인 실행 방식 비교
+Each run used the same `word-count` extension and called `word_count` once. On Linux x64 on 2026-12-22,
+each mode ran in 30 fresh processes after cache warmup. The timer ran through the final answer and
+process exit. The separate RPC test measured 150 follow-up requests across 30 sessions. All values are medians.
 
-같은 `word-count` 확장으로 `word_count` 도구를 한 번 호출했다. 2026-12-22 Linux x64에서 캐시를 예열한 뒤
-방식별로 새 프로세스를 30회 실행해 최종 답변을 받아 종료할 때까지의 시간과 최대 RSS를 쟀다.
-RPC는 별도로 30개 세션에서 후속 요청 150개를 쟀다. 표의 값은 모두 중앙값이다.
-
-| 실행 방식 | 새 프로세스 (ms) | 최대 RSS (MiB) | RPC 후속 요청 (ms) |
+| Execution mode | Fresh process (ms) | Peak RSS (MiB) | RPC follow-up (ms) |
 | --- | ---: | ---: | ---: |
-| 일반 Pi · Node 내부에서 로드 | 1042.48 | 122.32 | 31.85 |
-| 동적 · 네이티브 워커와 별도 Node 호스트 | 336.19 | 136.49 | 21.95 |
-| 사전 컴파일 · 네이티브 워커 단독 | 98.37 | 61.80 | 17.71 |
+| Stock Pi, loaded in the Node process | 1042.48 | 122.32 | 31.85 |
+| Dynamic, native worker and a separate Node host | 336.19 | 136.49 | 21.95 |
+| Precompiled, native worker only | 98.37 | 61.80 | 17.71 |
 
-동적 로딩은 원본 Pi보다 새 프로세스에서 **3.10배** 빨랐다. 메모리에는 Node 호스트도 포함했다.
-별도로 [이전 빌드와 20회씩 교차 측정](docs/benchmark.md#동적-확장-호스트의-시작-비용)한 결과,
-동적 도구 실행 시간 중앙값은 1119.83 ms에서 342.55 ms로 줄었다. 사용하는 Pi 패키지와 캐시 상태에 따라 차이가 난다.
+The dynamic configuration completed a fresh run **3.10× faster** than stock Pi. Its memory figure
+includes the Node host. In a separate [comparison with the earlier build](docs/benchmark.md#dynamic-extension-host-startup-cost)
+using 20 interleaved runs per build, the median time for a dynamic tool call fell from 1119.83 ms
+to 342.55 ms. Results depend on which Pi packages the extension imports and whether the cache is warm.
 
 ```bash
 npm run bench:plugins -- --runs 30 --warmup 2
 npm run bench:plugins -- --runs 2 --warmup 1 --scenario tool --scenario rpc
 ```
 
-원본 CLI는 고정한 Pi 소스에서 임시로 빌드한다. 측정에는 Node 22.19 이상, `pi-native`와 `pi-ext-host.mjs`가 필요하다.
-[전체 결과](docs/benchmark.md#플러그인-실행-방식-비교)에서 빈 캐시, 플러그인 두 개, p95와 원시 표본도 확인할 수 있다.
+The harness builds a temporary stock CLI from the pinned Pi sources. It needs Node 22.19 or later,
+`pi-native` and `pi-ext-host.mjs`. See the [full results](docs/benchmark.md#plugin-execution-modes)
+for cold caches, two-plugin runs, p95 and raw samples.
 
-### Node 없이 실행
+### Running without Node
 
-Linux에서 이미 빌드한 `pi-native`와 `pi-package/`를 사용한다. 빌드 시 `icudt*.dat`가 생성되었다면 함께 둔다.
-측정 도구는 Bash, Bubblewrap(`bwrap`), Python 3.11 이상을 사용한다. Node는 빌드 단계에서 필요하다.
+On Linux, start with a built `pi-native`, its `pi-package/` directory and any `icudt*.dat` file
+emitted by the build. The harness uses Bash, Bubblewrap (`bwrap`) and Python 3.11 or later.
+Node is needed to build the worker.
 
 ```bash
 scripts/benchmark-no-node.sh --runs 40 --warmup 2
@@ -268,80 +318,96 @@ scripts/benchmark-no-node.sh --catalog-size 500 --scenario print --runs 40 --war
 scripts/benchmark-no-node.sh --rpc-turns 500 --runs 6 --warmup 1
 ```
 
-첫 명령은 동적 확장을 제외한 다섯 작업을 실행한다. 다음 두 명령은 모델 500개를 등록한 뒤 한 번 요청하고
-종료하는 경우와 한 세션에 500번 연속 요청하는 경우를 각각 측정한다.
+The first command runs five workloads without dynamic extensions. The next two measure a single request
+with a 500-model catalog and 500 consecutive turns in one RPC session.
 
-2026-12-21 Linux x64에서 기존·일반·PGO 빌드를 교차 측정했다. 단일 요청의 시간 중앙값은
-**149.83 → 85.54 → 83.28 ms**, 최대 RSS 중앙값은 **71.72 → 58.13 → 33.18 MiB**였다.
-500턴 세션의 후속 요청 중앙값은 **50.32 → 19.28 → 17.77 ms**였다.
-[측정 방법과 원시 표본](docs/benchmark.md)에 실행 순서, p95, CPU 시간과 메모리도 기록했다.
+On 2026-12-21, interleaved runs of the baseline, standard and PGO builds on Linux x64 produced the
+following medians, in that order.
 
-### Node 번들과 비교
+| Metric | Baseline | Standard | PGO |
+| --- | ---: | ---: | ---: |
+| Single request (ms) | 149.83 | 85.54 | 83.28 |
+| Peak RSS (MiB) | 71.72 | 58.13 | 33.18 |
+| Follow-up in a 500-turn session (ms) | 50.32 | 19.28 | 17.77 |
 
-두 워커를 함께 빌드한 뒤 실행한다. 동적 확장 시나리오에는 두 워커 모두 별도 Node 프로세스를 사용한다.
+The [benchmark report](docs/benchmark.md) includes raw samples, run order, p95, CPU time and memory measurements.
+
+### Node bundle vs native worker
+
+Build both workers first. For dynamic extensions, both use a separate Node process.
 
 ```bash
 npm run bench
 npm run bench -- --runs 3 --warmup 1 --scenario print --scenario rpc-warm
 ```
 
-기본값은 시나리오별로 예열 2쌍과 측정 20쌍이다. 매번 Node와 native의 실행 순서를 바꾸고, 동작 검증과
-결과 비교를 통과하면 중앙값·p95·배속을 출력한다. 원시 측정값은 `out/benchmark/report.json`에,
-Node 없이 실행한 결과는 `out/benchmark-no-node/report.json`에 남는다.
-새 프로세스의 실행 시간과 이미 실행 중인 RPC 워커의 후속 요청 시간은 따로 읽는다.
+Each scenario defaults to two warmup pairs and 20 measured pairs. The harness alternates execution order,
+checks behavior, compares results and reports median, p95 and speedup. Find the raw samples in
+`out/benchmark/report.json` and the no-Node results in `out/benchmark-no-node/report.json`.
+Fresh-process latency and follow-up latency in an existing RPC worker measure different workloads.
 
-같은 소스의 Node 번들과 PGO 워커를 Linux x64에서 40쌍씩 측정했다. 단일 요청의 시간 중앙값은
-각각 645.14 ms와 109.34 ms, 최대 RSS 중앙값은 85.00 MiB와 34.39 MiB였다. 동적 확장에서는
-별도 Node 프로세스까지 포함해 각각 223.23 MiB와 168.50 MiB였다.
-[전체 대조 결과와 원시 표본](docs/benchmark.md#node-번들과-네이티브-워커-대조-결과)을 참고한다.
+In 40 paired runs per scenario on Linux x64, the Node bundle and PGO worker built from the same source
+took 645.14 ms and 109.34 ms respectively for a single request. Median peak RSS was 85.00 MiB and
+34.39 MiB. With dynamic extensions it was 223.23 MiB and 168.50 MiB, including the separate Node host.
+See the [comparison and raw samples](docs/benchmark.md#node-bundle-vs-native-worker).
 
-## 현재 상태
+## Verification
 
-Linux x64 검증 결과는 `out/conformance/report.json`과 `out/probes/report.json`에서 확인할 수 있다.
+### Linux x64
 
-- 11개 시나리오(E0 4, E1 3, E3 4)를 Node와 네이티브에서 각각 검증했다. 10개는 이벤트·모델 요청·작업 파일·세션을
-  정규화해 비교했고 결과가 일치했다. `rpc-abort`는 취소 시점이 달라 각 런타임의 중단 동작만 확인했다.
-  전체 43개 검사를 통과했다.
-- [컴파일러 검사](docs/probes.md) 15개가 기대값과 맞았다. 알려진 출력 차이와 빌드 실패도 포함한다.
-- `test/*.test.mjs` 26개 파일을 두 그룹으로 나눠 실행했다. 어댑터·번들 검사 93개와 릴리스 통합 검사 120개,
-  총 213개가 모두 통과했다. 전체를 한 번에 실행하려면 `node --test --test-concurrency=1 test/*.test.mjs`를 쓴다.
-  `python3 -B test/benchmark_no_node_test.py -v`로 벤치마크 검사 10개도 통과했다.
-- [자동 압축 저장 오류](docs/benchmark.md#한-세션에서-rpc-500턴)를 수정한 뒤 Node와 일반 네이티브 워커가
-  압축·재시도 시나리오 11개를 각각 통과했다. [회귀 테스트](test/native-compaction.test.mjs)는 컨텍스트 초과 후
-  한 번만 재시도하고 다음 요청에도 요약을 유지하는지 확인한다.
-- TUI와 새 제공자를 지원하는 일반 빌드의 `pi-native`는 72.1 MiB다. `pi-package/`와 `pi-ext-host.mjs`는 별도다.
-  이전 벤치마크에서 실행 파일은 일반 빌드 68.48 MiB, PGO 빌드 58.85 MiB였고 빌드에 각각 약 16분과 30분 걸렸다.
-- 정확성: scriptc가 오류 없이 다르게 만드는 곳(layout 복사, SC6001)을 전수 조사했고, 결과가 달라지는 세 곳 중 둘을
-  patch로 고쳤다. 나머지 하나는 문서화했다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 1.6
+See `out/conformance/report.json` and `out/probes/report.json` after running the checks locally.
 
-### 이전 Windows 검증 기록
+- Both workers ran 11 scenarios across the E0, E1 and E3 extension levels (4, 3 and 4 respectively).
+  Normalized events, model requests, working files and sessions matched in 10. For `rpc-abort` the suite
+  checks cancellation separately in each runtime because the timing varies. All 43 checks passed.
+- All 15 [compiler probes](docs/probes.md) matched their expected results, including known output
+  differences and build failures.
+- The initial standard build passed 213 tests across 26 files in two groups, with 93 adapter and bundle
+  checks and 120 integration checks. To run the full suite together, use
+  `node --test --test-concurrency=1 test/*.test.mjs`. All 10 benchmark checks passed with
+  `python3 -B test/benchmark_no_node_test.py -v`.
+- After the [automatic compaction fix](docs/benchmark.md#500-rpc-turns-in-one-session), both the Node
+  and standard native workers passed 11 compaction and retry scenarios each. The
+  [regression test](test/native-compaction.test.mjs) checks that a context overflow triggers just one
+  retry and that the next request retains the summary.
+- The standard `pi-native` build with the TUI and new providers measured 72.1 MiB, excluding
+  `pi-package/`, `pi-ext-host.mjs` and ICU data. The earlier benchmark used a 68.48 MiB standard build
+  and a 58.85 MiB PGO build, which took about 16 and 30 minutes to build on that machine.
+- A review of silent layout-copy differences and all 728 SC6001 warnings identified three behavior
+  changes. Patches address two. See [the remaining difference](docs/scriptc-findings.md#16-review-of-all-728-sc6001-warnings-reachable-from-the-worker).
 
-아래는 최적화 전에 얻은 결과다. 이번 빌드의 성능 및 호환성 검증은 Linux x64에서 진행했다.
+### Earlier Windows results
 
-- **Windows용 네이티브 워커는 Linux에서 교차 컴파일한다.** 기존 공식 windows-x64 runtime pack에는 Intl(ICU)이 없어
-  (SC3002) Pi가 빌드되지 않는다. [scriptc-intl-windows](https://github.com/seo-rii/scriptc-intl-windows)(비공개) overlay로
-  pack에 ICU 78.3을 더하고 `SCRIPTC_TARGET=x86_64-windows-gnu`로 빌드하면 `pi-native.exe`(약 79 MiB)가 나온다.
-  실행하는 데 필요했던 Pi 수정은 둘이다(patch 0027 실행 파일 위치, 0028 SIGHUP). **Wine에서 conformance를 돌리면
-  Node와 native를 비교하는 10개 시나리오 모두 출력이 같다**(`rpc-abort`는 `compare: false`로 비교하지 않는 시나리오). 테스트는 43개 중
-  40개 통과다. `static-guards-print`의 시나리오 확인은 Wine에서 bash가 Cygwin 경고를 붙여 Node와 native 모두 실패한다.
-  실제 Windows에서는 아직 돌리지 않았다(CI job은 준비됨).
-  Windows host에서 직접 빌드하면 여전히 컴파일러가 출력 없이 죽는다(0xC00000FD stack overflow 또는 0xC0000005).
-  [docs/scriptc-findings.md](docs/scriptc-findings.md) 7
-- Windows에서 확인된 것(`windows-latest` CI): typecheck, 확장 host 5/5, **Node worker conformance 11개 시나리오
-  통과(22/22)**, 어댑터 차이 테스트의 Node 부분 전부. native까지 Windows에서 빌드·비교된 것은 ignore-lite,
-  proper-lockfile-lite, hosted-git-info-lite다. diff-lite, yaml/minimatch, cross-spawn-lite의 native 부분은 Windows host의
-  island 분류(SC8005/SC8010)와 pack의 링크 오류 때문에 건너뛰고 그 이유를 보고한다. 그래서 cross-spawn-lite의 실제
-  `cmd.exe` spawn 비교는 Windows에서 돌지 않는다(emulated win32 비교만 한다).
+These results predate the performance optimizations.
 
-## 문서
+- **The Windows worker is cross-compiled on Linux.** The official Windows x64 runtime pack lacks
+  ICU for `Intl`, so Pi fails to build with SC3002. The private
+  [scriptc-intl-windows](https://github.com/seo-rii/scriptc-intl-windows) overlay adds ICU 78.3.
+  With `SCRIPTC_TARGET=x86_64-windows-gnu`, that build produced a roughly 79 MiB `pi-native.exe`.
+  Two Pi patches addressed executable location (0027) and SIGHUP (0028).
+- Under Wine, Node and native output matched in all 10 comparable scenarios. `rpc-abort` has
+  `compare: false`. Overall, 40 of 43 checks passed. A Cygwin warning from Bash affected the
+  `static-guards-print` checks in both runtimes. That build was tested under Wine only.
+  Building the worker on a Windows host still crashed the compiler with 0xC00000FD (stack overflow)
+  or 0xC0000005. See [Windows findings](docs/scriptc-findings.md#7-windows-the-projects-original-primary-target).
+- Earlier `windows-latest` CI runs passed type checking, all five extension host tests, all 11 Node
+  worker scenarios (22/22 checks) and the Node side of each adapter comparison. The native comparisons
+  that ran were `ignore-lite`, `proper-lockfile-lite` and `hosted-git-info-lite`. On Windows, compiler
+  island classification (SC8005/SC8010) and runtime pack link errors prevented native checks for
+  `diff-lite`, YAML/minimatch and `cross-spawn-lite`. The latter uses emulated Win32 behavior in tests.
+  The suite did not compare real `cmd.exe` process launches.
 
-- [docs/architecture.md](docs/architecture.md) — stage, patch/overlay, native profile 경계와 치환
-- [docs/plugins.md](docs/plugins.md) — 정적·동적 확장과 sidecar 프로토콜
-- [docs/probes.md](docs/probes.md) — 최소 probe 세트와 발견한 차이
-- [docs/scriptc-findings.md](docs/scriptc-findings.md) — scriptc 0.5.2에서 만난 잘못된 컴파일, 미지원 기능, 런타임 차이
+## Further reading
 
-## 라이선스
+- [Architecture](docs/architecture.md) covers staging, patches, overlays and the native profile.
+- [Extensions](docs/plugins.md) describes static and dynamic loading and the extension host protocol.
+- [Benchmarks](docs/benchmark.md) documents the workloads, methodology and results.
+- [Compiler probes](docs/probes.md) lists minimal test programs and the differences they expose.
+- [scriptc 0.5.2 findings](docs/scriptc-findings.md) covers compiler errors, unsupported features and runtime differences.
 
-Pi 소스와 그에 대한 patch·overlay(`upstream/pi`, `patches/pi`, `overlays/pi`)는
-[Pi의 MIT 라이선스](third-party/pi.LICENSE)를 따른다. 서브모듈을 받지 않은 경우에도 고지를 확인할 수 있도록
-`upstream/pi/LICENSE`를 그대로 포함했다. 다른 패키지에서 가져온 어댑터의 저작권과 라이선스 고지는 해당 소스에 있다.
+## License
+
+Pi's source and the patches and overlays in `upstream/pi`, `patches/pi` and `overlays/pi` are covered by
+[Pi's MIT license](third-party/pi.LICENSE). This repository includes a copy of `upstream/pi/LICENSE` so
+the notice is available without the submodule. Adapters derived from other packages carry the relevant
+copyright and license notices in their source files.
