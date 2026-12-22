@@ -236,6 +236,9 @@ if (!nodeOnly) {
 		if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
 	}
 	if (bundleIndex < 0) {
+		// scriptc adds ICU's data only for a program that uses it. Remove the file that a build of another variant left.
+		const icu = "icudt78l.dat";
+		if (!fs.readFileSync(output).includes(icu)) fs.rmSync(join(out, "native", icu), { force: true });
 		fs.writeFileSync(join(out, "native", "build.json"), `${JSON.stringify({
 			schema: "pi-scriptc/build@1",
 			variant: variantName,

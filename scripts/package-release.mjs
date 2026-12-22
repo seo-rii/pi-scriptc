@@ -45,7 +45,9 @@ const pi = readJson(join(from, "pi-package/package.json"));
 const target = join(out, name);
 fs.rmSync(target, { recursive: true, force: true });
 fs.mkdirSync(join(target, "licenses/scriptc-runtime"), { recursive: true });
-const files = [executable, icu, ...(variant.nodeHosts ? ["pi-ext-host.mjs"] : [])];
+// scriptc links ICU for the terminal's word boundaries and number formats. A worker without it does not name the file.
+const usesIcu = fs.readFileSync(join(from, executable)).includes(icu);
+const files = [executable, ...(usesIcu ? [icu] : []), ...(variant.nodeHosts ? ["pi-ext-host.mjs"] : [])];
 for (const file of files) fs.copyFileSync(join(from, file), join(target, file));
 if (!windows) fs.chmodSync(join(target, executable), 0o755);
 fs.cpSync(join(from, "pi-package"), join(target, "pi-package"), { recursive: true });

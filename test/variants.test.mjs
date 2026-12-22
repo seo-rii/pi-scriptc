@@ -83,7 +83,11 @@ for (const { name, runtime, out, worker } of builds) {
 		for (const file of ["dist/pi-cli-host.mjs", "dist/cli-host", "dist/image-host.cjs", "dist/photon"]) {
 			assert.equal(existsSync(join(dir, "pi-package", file)), nodeHosts, file);
 		}
-		if (runtime === "native") assert.equal(existsSync(join(dir, "pi-ext-host.mjs")), nodeHosts);
+		if (runtime === "native") {
+			assert.equal(existsSync(join(dir, "pi-ext-host.mjs")), nodeHosts);
+			// The worker reads ICU's data from this file, if it uses ICU at all.
+			assert.equal(existsSync(join(dir, "icudt78l.dat")), readFileSync(worker).includes("icudt78l.dat"));
+		}
 		// A message from Pi's interactive mode. A worker without a terminal must not contain that module.
 		assert.equal(readFileSync(worker).includes("To resume this session"), terminal);
 		const { status, stdout, stderr } = run(await fixture(t, []), ["--help"]);

@@ -53,9 +53,10 @@ compiled extensions natively. A command that needs a missing part ends with a me
 
 ### First steps
 
-Keep the executable, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together. The variants without Node have
-no `pi-ext-host.mjs`. To run Pi from any directory, add the extracted directory to your `PATH`. You can check the bundled Pi version with
-`pi-native --version`. The release tag and `BUILD-INFO.json` identify pi-scriptc itself.
+Keep all files of the archive together. The executable needs `pi-package/`, `pi-ext-host.mjs` and `icudt78l.dat`,
+as far as the variant has them. To run Pi from any directory, add the extracted directory to your `PATH`.
+You can check the bundled Pi version with `pi-native --version`. The release tag and `BUILD-INFO.json` identify
+pi-scriptc itself.
 If you still see an error about the Pi CLI host at startup, run the executable in the extracted
 directory directly. Its `--help` output should list `--node-tui`.
 

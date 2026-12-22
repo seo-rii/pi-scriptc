@@ -268,8 +268,8 @@ directory nor a `PI_PACKAGE_DIR` override controls which host runs.
 For a conversion, `image-host.cjs` reads the image from stdin, returns the result and exits. The TUI uses
 the same Photon files.
 
-The release archives keep `icudt78l.dat` alongside the executable for ICU, together with the parts of
-`pi-package/` and the dynamic extension host that the variant uses. The [Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
+The release archives keep the parts of `pi-package/` and the dynamic extension host that the variant uses beside the
+executable. Builds with a terminal also need `icudt78l.dat`, ICU's data for word boundaries and number formats. The [Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
 copies the ICU file from the verified runtime pack before packaging.
 
 ### Release variants
@@ -278,7 +278,7 @@ copies the ICU file from the verified runtime pack before packaging.
 
 | Part | Constant | What a build without it lacks |
 | --- | --- | --- |
-| Terminal | `PI_SCRIPTC_TERMINAL` | The code of Pi's interactive mode, the `--resume` picker and the trust prompt |
+| Terminal | `PI_SCRIPTC_TERMINAL` | The code of Pi's interactive mode, the `--resume` picker and the trust prompt, and `icudt78l.dat` |
 | Node hosts | `PI_SCRIPTC_NODE_HOSTS` | The files `pi-ext-host.mjs`, the packaged Pi CLI and Photon. The worker never looks for Node. |
 
 `build-worker.mjs --variant` passes both constants to the compilers as `process.env` definitions, so a worker does
