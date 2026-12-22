@@ -126,7 +126,7 @@ async function terminal(runtime, home, args, steps, nodeHost = false) {
 	const child = spawn("script", ["-qefc", command, "/dev/null"], {
 		cwd: home,
 		env: {
-			HOME: home, PATH: process.env.PATH, SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "xterm-256color", NO_COLOR: "1",
+			HOME: home, TMPDIR: home, PATH: process.env.PATH, SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "xterm-256color", NO_COLOR: "1",
 			WORKER: binaries[runtime], NODE: process.execPath, PI_CODING_AGENT_DIR: join(home, "agent"),
 			PI_SCRIPTC_NODE: nodeHost ? process.execPath : join(home, "missing-node"),
 			PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
@@ -187,6 +187,17 @@ for (const runtime of ["node", "native"]) {
 
 	test(`${runtime} launches with no arguments or accounts and accepts Ctrl+D without a CLI host`, { skip }, async (t) => {
 		await terminal(runtime, sandbox(t), "", [["clear/exit", "\x04"]]);
+	});
+
+	test(`${runtime} displays a truncated shell result and the location of the full output`, {
+		skip: skip || !existsSync("/bin/bash"),
+	}, async (t) => {
+		const display = await terminal(runtime, sandbox(t), "", [
+			["clear/exit", '!printf "line-%s\\n" {1..2100}\r'],
+			["Output truncated.", "\x04"],
+		]);
+		assert.match(display, /line-2100/);
+		assert.match(display, /Full output:/);
 	});
 
 	test(`${runtime} stores API keys through /login without echoing them or starting a CLI host`, { skip }, async (t) => {
