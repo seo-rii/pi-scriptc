@@ -74,6 +74,13 @@ for (const runtime of ["node", "native"]) {
 		assert.deepEqual(urls(tool), [expected[0]]);
 	});
 
+	test(`${runtime} forwards a lossless WebP shorter than the lossy image header without Node`, { skip }, async (t) => {
+		// Transparent 1x1 VP8L image, 28 bytes including the RIFF header.
+		const data = "UklGRhQAAABXRUJQVlA4TAgAAAAvAAAAEIiICA==";
+		const [input] = await run(t, runtime, { webp: Buffer.from(data, "base64") });
+		assert.deepEqual(urls(input), ["data:image/webp;base64," + data]);
+	});
+
 	test(`${runtime} loads packaged Photon only for conversion and model-specific resizing`, { skip }, async (t) => {
 		const resize = { maxWidth: 4, maxHeight: 4, maxBytes: 512 };
 		const [input] = await run(t, runtime, { png: images.png, bmp }, { resize, node: true });

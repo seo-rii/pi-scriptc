@@ -1,0 +1,12 @@
+--- a/packages/tui/src/terminal-image.ts
++++ b/packages/tui/src/terminal-image.ts
+@@ -692,7 +692,8 @@
+ 	try {
+ 		const buffer = Buffer.from(base64Data, "base64");
+ 
+-		if (buffer.length < 30) {
++		// Read the RIFF, WEBP and chunk tags. Each format checks its own header length below.
++		if (buffer.length < 16) {
+ 			return null;
+ 		}
+ 
