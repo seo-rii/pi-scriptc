@@ -83,6 +83,11 @@ export async function buildCliHost(dir, entry) {
 					return { path: hostMain };
 				}
 			});
+			// Pi's CLI has its own screens, so the host ignores the worker's.
+			build.onResolve({ filter: /\/terminal\.ts$/ }, ({ importer }) =>
+				importer === workerEntry ? { path: "terminal", namespace: "unused" } : undefined,
+			);
+			build.onLoad({ filter: /.*/, namespace: "unused" }, () => ({ contents: "export const terminalUI = undefined;" }));
 		},
 	};
 	const result = await esbuild.build({

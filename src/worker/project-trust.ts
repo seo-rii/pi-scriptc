@@ -1,15 +1,36 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { createProjectTrustContext } from "pi-src/coding-agent/src/cli/project-trust.ts";
+import chalk from "chalk";
 import type { ProjectTrustContext } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { type AppMode, resolveProjectTrusted } from "pi-src/coding-agent/src/core/project-trust.ts";
 import type { ResourceLoaderReloadOptions } from "pi-src/coding-agent/src/core/resource-loader.ts";
 import type { SettingsManager } from "pi-src/coding-agent/src/core/settings-manager.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "pi-src/coding-agent/src/core/trust-manager.ts";
+import type { TerminalUI } from "./terminal.ts";
 
 interface SessionTrust {
 	projectTrusted: boolean;
 	resourceLoaderReloadOptions?: ResourceLoaderReloadOptions;
+}
+
+// Pi's createProjectTrustContext (cli/project-trust.ts) for a run without prompts. That module refers to the
+// terminal UI, which builds without a terminal must not contain.
+function contextWithoutPrompts(cwd: string, mode: AppMode): ProjectTrustContext {
+	return {
+		cwd,
+		mode: mode === "interactive" ? "tui" : mode,
+		hasUI: false,
+		ui: {
+			select: async () => undefined,
+			confirm: async () => false,
+			input: async () => undefined,
+			notify: (message, type = "info") => {
+				if (mode === "interactive") return;
+				const color = type === "error" ? chalk.red : type === "warning" ? chalk.yellow : chalk.cyan;
+				console.error(color(message));
+			},
+		},
+	};
 }
 
 // Every mode follows Pi's order: command-line override, project_trust extensions,
@@ -22,6 +43,7 @@ export function createProjectTrustResolver(
 	startupSettings: SettingsManager,
 	override: boolean | undefined,
 	mode: AppMode,
+	ui: TerminalUI | undefined,
 ) {
 	const trustStore = new ProjectTrustStore(agentDir);
 	const decisions = new Map<string, boolean>();
@@ -51,12 +73,8 @@ export function createProjectTrustResolver(
 						trustStore,
 						defaultProjectTrust: startupSettings.getDefaultProjectTrust(),
 						extensionsResult,
-						projectTrustContext: context ?? createProjectTrustContext({
-							cwd,
-							mode,
-							settingsManager: startupSettings,
-							hasUI,
-						}),
+						projectTrustContext: context ??
+							(ui && hasUI ? ui.trustContext(cwd, startupSettings) : contextWithoutPrompts(cwd, mode)),
 						onExtensionError: warn,
 					});
 					decisions.set(cwd, trusted);

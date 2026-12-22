@@ -99,7 +99,7 @@ differences from differences in the selected implementations.
 
 The worker's theme and tool renderers import the Pi code they need from `tui/src/pi-scriptc/headless.ts`.
 This keeps the service layer independent of the interactive screen, editor and Markdown parser.
-`src/worker/main.ts` imports the terminal UI and the session picker with `import()` when a screen opens, and
+`src/worker/terminal.ts` imports the terminal UI and the session picker with `import()` when a screen opens, and
 patch 0066 does the same for the project trust prompt. scriptc compiles those modules into the executable but
 runs their top-level code only at that point. `test/headless-startup.test.mjs` follows the static imports from
 `src/worker/cli.ts` and fails if one of them reaches the terminal modules.
@@ -278,12 +278,14 @@ copies the ICU file from the verified runtime pack before packaging.
 
 | Part | Constant | What a build without it lacks |
 | --- | --- | --- |
-| Terminal | `PI_SCRIPTC_TERMINAL` | Pi's interactive mode, the `--resume` picker and the trust prompt |
-| Node hosts | `PI_SCRIPTC_NODE_HOSTS` | `pi-ext-host.mjs`, the packaged Pi CLI, Photon and all code that starts Node |
+| Terminal | `PI_SCRIPTC_TERMINAL` | The code of Pi's interactive mode, the `--resume` picker and the trust prompt |
+| Node hosts | `PI_SCRIPTC_NODE_HOSTS` | The files `pi-ext-host.mjs`, the packaged Pi CLI and Photon. The worker never looks for Node. |
 
 `build-worker.mjs --variant` passes both constants to the compilers as `process.env` definitions, so a worker does
-not read them from its environment. The `import()` calls of the terminal modules test the constant in the same
-condition. esbuild and scriptc then drop the modules, about 330 of 1,235 source files. A command that needs a missing
+not read them from its environment. A constant is not enough to leave code out: scriptc also compiles an `import()`
+behind a condition that is always false. Builds without a terminal therefore start from `src/worker/cli-headless.ts`,
+which does not pass `src/worker/terminal.ts` to `main()`. This leaves out about 310 of 1,266 source files, and
+`test/headless-startup.test.mjs` checks that nothing else refers to them. A command that needs a missing
 part ends with an error. A worker without Node hosts treats a discovered extension as an error,
 as the full worker does when Node is missing, because skipping it could drop a guard the user relies on.
 

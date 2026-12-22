@@ -48,7 +48,8 @@ import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
 import { createProjectTrustResolver } from "./project-trust.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
-import { HAS_NODE_HOSTS, HAS_TERMINAL } from "./variant.ts";
+import type { TerminalUI } from "./terminal.ts";
+import { HAS_NODE_HOSTS } from "./variant.ts";
 
 export type { StaticExtension } from "./flags.ts";
 
@@ -196,6 +197,7 @@ interface RunManifestInput {
 	cliHost: boolean;
 	staticExtensions: string[];
 	dynamicExtensions: string[];
+	terminalBuild: boolean;
 }
 
 /**
@@ -213,7 +215,7 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 		nodeIslands: native ? [] : null,
 		piVersion: VERSION,
 		mode: input.mode,
-		terminal: HAS_TERMINAL,
+		terminal: input.terminalBuild,
 		nodeHosts: HAS_NODE_HOSTS,
 		argv: redactArgs(input.argv),
 		extensions: {
@@ -231,7 +233,13 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 	fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-export async function main(cliArgs: string[], available: StaticExtension[], bundled: boolean): Promise<void> {
+/** An entry without a terminal (cli-headless.ts) passes no `ui`. */
+export async function main(
+	cliArgs: string[],
+	available: StaticExtension[],
+	bundled: boolean,
+	ui?: TerminalUI,
+): Promise<void> {
 	if (cliArgs[0] === "bundle") {
 		runBundle(cliArgs.slice(1));
 		return;
@@ -260,15 +268,15 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	}
 	if (parsed.help) {
 		console.log([
-			`pi-native ${VERSION} (pi-scriptc): ${HAS_TERMINAL ? "interactive, " : ""}print, JSON and RPC modes.`,
+			`pi-native ${VERSION} (pi-scriptc): ${ui ? "interactive, " : ""}print, JSON and RPC modes.`,
 			`Static extensions: ${available.map((e) => e.name).join(", ") || "(none)"} (default: ${bundled ? "all" : "none"})`,
-			`  -p, --print                        Print the result and exit${HAS_TERMINAL ? " instead of opening the TUI" : ""}`,
+			`  -p, --print                        Print the result and exit${ui ? " instead of opening the TUI" : ""}`,
 			"  --mode json|rpc                    Emit events or accept RPC commands",
 			"  --model <provider/id>              Select a model, e.g. openai/gpt-4o",
 			"  --provider <id> --model <model>    Select a provider and model separately",
 			"  @<file>                            Attach text or an image to your prompt",
 			"  --agent-dir <dir>                  Choose the directory for settings, models and credentials",
-			...(HAS_TERMINAL ? [
+			...(ui ? [
 				"  -r, --resume                       Pick a saved session in the terminal",
 				"  --tui-mode regular|fullscreen      Choose the terminal renderer",
 			] : []),
@@ -288,8 +296,8 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 				"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
 			] : []),
 			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.",
-			...(HAS_TERMINAL ? [`The terminal and --resume run natively.${HAS_NODE_HOSTS ? "" : " This build never starts Node."}`] : [
-				`This build has no terminal UI.${HAS_NODE_HOSTS ? "" : " It never starts Node."}`,
+			...(ui ? [`The terminal and --resume run natively.${HAS_NODE_HOSTS ? "" : " This build does not use Node."}`] : [
+				`This build has no terminal UI.${HAS_NODE_HOSTS ? "" : " It does not use Node."}`,
 			]),
 			HAS_NODE_HOSTS
 				? "--node-tui, auth, saved OAuth, --list-models, image conversion and dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE)."
@@ -310,7 +318,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	const agentDir = getAgentDir();
 	const terminal = mode === "interactive" || parsed.resume === true;
 	if (worker.nodeTui && !terminal) fail("--node-tui requires an interactive terminal");
-	if (!HAS_TERMINAL && terminal && !worker.nodeTui) {
+	if (!ui && terminal && !worker.nodeTui) {
 		fail(
 			(parsed.resume
 				? "This build has no session picker. Use --continue or --session <path|id>"
@@ -329,6 +337,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			cliHost,
 			staticExtensions: staticExtensions.map((extension) => extension.name),
 			dynamicExtensions: resolvedExtensionPaths ?? [],
+			terminalBuild: ui !== undefined,
 		});
 	}
 	if (cliHost) runCliHost(agentDirArg.args);
@@ -344,11 +353,8 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		(parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined) ??
 		(envSessionDir ? expandTildePath(envSessionDir) : undefined) ??
 		startupSettingsManager.getSessionDir();
-	if (process.env.PI_SCRIPTC_TERMINAL !== "0" && parsed.resume && !parsed.noSession && !parsed.session) {
-		// Load the terminal UI only when a screen opens. Its Markdown, editor and
-		// highlighting modules account for about half of the startup time.
-		const { pickSession } = await import("./session-picker.ts");
-		const selected = await pickSession(cwd, sessionDir, startupSettingsManager);
+	if (ui && parsed.resume && !parsed.noSession && !parsed.session) {
+		const selected = await ui.pickSession(cwd, sessionDir, startupSettingsManager);
 		if (!selected) {
 			console.log("No session selected");
 			return;
@@ -368,7 +374,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 
 	// Only the first runtime uses the startup agent directory. A resumed session can have a
 	// different cwd, and untrusted projects must not reuse the trusted settings snapshot.
-	const resolveTrust = createProjectTrustResolver(agentDir, startupSettingsManager, parsed.projectTrustOverride, mode);
+	const resolveTrust = createProjectTrustResolver(agentDir, startupSettingsManager, parsed.projectTrustOverride, mode, ui);
 	let initialSettings = !terminal && sessionManager.getCwd() === cwd ? startupSettingsManager : undefined;
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
@@ -504,9 +510,8 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		initialMessage = built.initialMessage;
 		initialImages = built.initialImages;
 	}
-	if (process.env.PI_SCRIPTC_TERMINAL !== "0" && mode === "interactive") {
-		const { InteractiveMode } = await import("pi-src/coding-agent/src/modes/interactive/interactive-mode.ts");
-		const terminalMode = new InteractiveMode(runtime, {
+	if (ui && mode === "interactive") {
+		await ui.run(runtime, {
 			initialMessage,
 			initialImages,
 			initialMessages: parsed.messages,
@@ -518,7 +523,6 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			verbose: parsed.verbose,
 			programResumeFlags: parsed.resumeFlags,
 		});
-		await terminalMode.run();
 		return;
 	}
 	const exitCode = await runPrintMode(runtime, {

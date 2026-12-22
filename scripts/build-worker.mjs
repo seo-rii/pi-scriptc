@@ -70,7 +70,9 @@ if (pgo && !spawnSync("script", ["--version"], { encoding: "utf8" }).stdout?.inc
 
 // bundle.mjs passes an isolated entry with its own imports. Never replace the normal registry for this build.
 const bundleIndex = args.indexOf("--bundle-entry");
-const entry = bundleIndex < 0 ? join(root, "src", "worker", "cli.ts") : resolve(args[bundleIndex + 1]);
+const entry = bundleIndex < 0
+	? join(root, "src", "worker", variant.terminal ? "cli.ts" : "cli-headless.ts")
+	: resolve(args[bundleIndex + 1]);
 if (bundleIndex < 0) {
 	execFileSync(process.execPath, [join(root, "scripts", "gen-static-registry.mjs")], { stdio: "inherit" });
 }

@@ -94,6 +94,27 @@ test("print, JSON and RPC startup loads no terminal modules or models.json schem
 	assert.deepEqual(loaded, []);
 });
 
+// scriptc compiles every module an import() refers to, even behind a condition that is always false. Bundle without
+// the variant's constants, so that esbuild does not drop such an import() either.
+test("the entry of the builds without a terminal refers to no terminal modules", async () => {
+	const { metafile } = await esbuild.build({
+		absWorkingDir: root,
+		entryPoints: ["src/worker/cli-headless.ts"],
+		outfile: join(work, "worker-headless.mjs"),
+		bundle: true,
+		write: false,
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		tsconfig: join(root, "tsconfig.json"),
+		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
+		plugins: [keepPiAiSideEffects],
+		metafile: true,
+	});
+	const terminal = /\/marked\/|\/tui\/src\/(?:index|tui-(?:alt|main)-screen|components\/(?:editor|markdown))\.ts$|\/interactive-mode\.ts$|\/startup-ui\.ts$|\/session-picker\.ts$/;
+	assert.deepEqual(Object.keys(metafile.inputs).filter((file) => terminal.test(file)), []);
+});
+
 test("Unicode width and shared segmenters still work when requested", () => {
 	assert.equal(services.visibleWidth("a한👩‍💻"), 5);
 	assert.equal(services.getGraphemeSegmenter(), services.getGraphemeSegmenter());

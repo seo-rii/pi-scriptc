@@ -70,8 +70,9 @@ function writeEntry(work, extensions) {
 	fs.writeFileSync(entry, [
 		'import "../../src/worker/package-dir.ts";',
 		'import { main } from "../../src/worker/main.ts";',
+		'import { terminalUI } from "../../src/worker/terminal.ts";',
 		renderRegistry(imports, "../../src/worker/main.ts"),
-		"void main(process.argv.slice(2), STATIC_EXTENSIONS, true);",
+		"void main(process.argv.slice(2), STATIC_EXTENSIONS, true, terminalUI);",
 		"",
 	].join("\n"));
 	return entry;

@@ -136,7 +136,7 @@ if (variant.nodeHosts) {
 		extensions and image transforms require Node 22.19 or later. Node is not included. Set PI_SCRIPTC_NODE to choose a
 		Node executable. To skip dynamically loaded extensions, pass --no-extensions.`));
 } else {
-	paragraphs.push(wrap(`This build never starts Node. It uses API keys and the extensions compiled into it. Extensions from
+	paragraphs.push(wrap(`This build does not use Node. It works with API keys and the extensions compiled into it. Extensions from
 		files or packages, OAuth accounts, --list-models and image conversion need the ${nameOf(variant.terminal ? "full" : "headless")}
 		archive. If your settings or project name extensions, pass --no-extensions.`));
 }

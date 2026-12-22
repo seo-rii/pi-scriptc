@@ -306,6 +306,9 @@ without redirection. The worker installs the print-mode output guard after the s
 - SC8005 ("calls into Node.js but no libnode pack") can omit the name of the offending module.
   We isolated the causes (Photon types and readline) by bisecting with small entry points for individual tools.
 - `--define` substitutes constants but leaves dead branches in place. Even branches that never execute must compile.
+  This includes modules that only a dead `import()` refers to. In a small program LLVM still removes them, but in the
+  worker they stayed and saved no space. Leave such modules out of the entry point's imports instead, and look for
+  them in the output of `--emit ir`.
 - `scriptc coverage` ran out of memory on the full `openai` SDK. An adapter implements the subset Pi needs.
 - The selector in `scriptc types patch <pkg> <selector> <type>` accepts only the `Name.member` form.
   It rejected `TUnsafe.~unsafe`, `TUnsafe['~unsafe']` and `TUnsafe["~unsafe"]`. Such members require

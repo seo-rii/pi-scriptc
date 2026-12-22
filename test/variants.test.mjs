@@ -84,13 +84,13 @@ for (const { name, runtime, out, worker } of builds) {
 			assert.equal(existsSync(join(dir, "pi-package", file)), nodeHosts, file);
 		}
 		if (runtime === "native") assert.equal(existsSync(join(dir, "pi-ext-host.mjs")), nodeHosts);
-		// A message from Pi's interactive mode. Without a terminal, the compiler must have dropped that module.
+		// A message from Pi's interactive mode. A worker without a terminal must not contain that module.
 		assert.equal(readFileSync(worker).includes("To resume this session"), terminal);
 		const { status, stdout, stderr } = run(await fixture(t, []), ["--help"]);
 		assert.equal(status, 0, stderr);
 		assert.equal(/--resume /.test(stdout), terminal, stdout);
 		assert.equal(/--node-tui /.test(stdout), nodeHosts, stdout);
-		assert.equal(/never starts Node/.test(stdout), !nodeHosts, stdout);
+		assert.equal(/does not use Node/.test(stdout), !nodeHosts, stdout);
 	});
 
 	test(`${label} answers in print mode with a compiled extension and no Node`, async (t) => {
@@ -162,7 +162,7 @@ for (const { name, runtime, out, worker } of builds) {
 			for (const [args, message] of [
 				[["auth", "check"], /does not include the Node CLI/],
 				[["--list-models"], /does not include the Node CLI/],
-				[["bundle", "word-count"], /does not start Node/],
+				[["bundle", "word-count"], /does not use Node/],
 				[[...session, "-e", "./dynamic.ts", "-p", "hello"], /dynamic\.ts": .*cannot load extensions from files/],
 			]) {
 				const { status, stdout, stderr } = run(setup, args);

@@ -8,7 +8,7 @@ import { HAS_NODE_HOSTS } from "./variant.ts";
 
 export function runBundle(args: string[]): void {
 	if (!HAS_NODE_HOSTS) {
-		console.error("This build does not start Node. Run npm run bundle in the pi-scriptc checkout.");
+		console.error("This build does not use Node. Run npm run bundle in the pi-scriptc checkout.");
 		process.exit(1);
 	}
 	const root = process.env.PI_SCRIPTC_ROOT || resolve(artifactDir, "../..");
