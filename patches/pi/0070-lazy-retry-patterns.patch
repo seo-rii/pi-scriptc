@@ -1,0 +1,26 @@
+--- a/packages/ai/src/utils/retry.ts
++++ b/packages/ai/src/utils/retry.ts
+@@ -1,7 +1,12 @@
+ import type { AssistantMessage } from "../types.ts";
+ 
+-function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
+-	return new RegExp(patterns.join("|"), "i");
++/** Compiles the pattern on first use: every start loads this module, but only a failed request needs it. */
++function buildProviderErrorPattern(patterns: readonly string[]): () => RegExp {
++	let compiled: RegExp | undefined;
++	return () => {
++		compiled ??= new RegExp(patterns.join("|"), "i");
++		return compiled;
++	};
+ }
+ 
+ const NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN = buildProviderErrorPattern([
+@@ -329,6 +334,6 @@
+ export function isRetryableAssistantError(message: AssistantMessage): boolean {
+ 	if (message.stopReason !== "error" || !message.errorMessage) return false;
+ 	const errorMessage = message.errorMessage;
+-	if (NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN.test(errorMessage)) return false;
+-	return RETRYABLE_PROVIDER_ERROR_PATTERN.test(errorMessage);
++	if (NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN().test(errorMessage)) return false;
++	return RETRYABLE_PROVIDER_ERROR_PATTERN().test(errorMessage);
+ }

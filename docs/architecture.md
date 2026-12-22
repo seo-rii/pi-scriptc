@@ -109,7 +109,8 @@ and shares each `Intl.Segmenter` for word and grapheme boundaries on first use.
 The worker reuses the settings manager only if the first session keeps the startup directory and project
 trust state. Reading HTTP timeout settings loads just the parser. `semver` builds its regular expressions
 only when Pi needs to compare package versions. The build compiles the six functions loaded by
-`src/worker/load-semver.cjs` with `--npm-static semver`.
+`src/worker/load-semver.cjs` with `--npm-static semver`. Patch 0070 compiles the patterns that decide
+whether a provider error is worth a retry when the first request fails.
 
 When reading `models.json`, the worker runs the generated `Check` first. Only if validation fails does it
 load the original schema and TypeBox's `Errors` for diagnostics (patch 0067). The [generator](../scripts/gen-model-check.mjs)

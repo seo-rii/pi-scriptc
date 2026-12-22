@@ -308,6 +308,37 @@ export const scenarios = [
 		},
 	},
 	{
+		// The patterns that classify an error compile on first use (patch 0070), so run both of them.
+		name: "provider-retry",
+		level: "E0",
+		settings: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 1 } },
+		args: ["--mode", "json", "--no-session", "retry this"],
+		turns: [{ status: 503, error: "Service Unavailable" }, { text: "recovered" }],
+		check(result) {
+			const [run] = result.runs;
+			assert.equal(run.exitCode, 0, run.stderr);
+			assert.equal(result.requests.length, 2);
+			assert.deepEqual(
+				run.records.filter((r) => r.type.startsWith("auto_retry")).map((r) => [r.type, r.attempt, r.success]),
+				[["auto_retry_start", 1, undefined], ["auto_retry_end", 1, true]],
+			);
+			const end = run.records.filter((r) => r.type === "message_end" && r.message.role === "assistant").at(-1);
+			assert.equal(end.message.content[0].text, "recovered");
+		},
+	},
+	{
+		name: "provider-limit-no-retry",
+		level: "E0",
+		settings: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 1 } },
+		args: ["--mode", "json", "--no-session", "do not retry this"],
+		turns: [{ status: 429, error: "quota exceeded" }, { text: "unreachable" }],
+		check(result) {
+			const [run] = result.runs;
+			assert.equal(result.requests.length, 1);
+			assert.ok(!run.records.some((r) => r.type.startsWith("auto_retry")));
+		},
+	},
+	{
 		name: "rpc-abort",
 		level: "E3",
 		compare: false,
