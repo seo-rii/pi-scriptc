@@ -1,0 +1,45 @@
+--- a/packages/coding-agent/src/modes/interactive/components/bash-execution.ts
++++ b/packages/coding-agent/src/modes/interactive/components/bash-execution.ts
+@@ -26,5 +26,5 @@
+ 	private exitCode: number | undefined = undefined;
+ 	private loader: Loader;
+-	private truncationResult?: TruncationResult;
++	private truncationResult?: Pick<TruncationResult, "truncated">;
+ 	private fullOutputPath?: string;
+ 	private fullOutputError?: string;
+@@ -104,5 +104,5 @@
+ 		exitCode: number | undefined,
+ 		cancelled: boolean,
+-		truncationResult?: TruncationResult,
++		truncationResult?: Pick<TruncationResult, "truncated">,
+ 		fullOutputPath?: string,
+ 		fullOutputError?: string,
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -132,5 +132,4 @@
+ import { getSourcePackageKey, type SourceInfo } from "../../core/source-info.ts";
+ import { withBuiltInRenderers } from "../../core/tools/renderers/index.ts";
+-import type { TruncationResult } from "../../core/tools/truncate.ts";
+ import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../../core/trust-manager.ts";
+ import { getUsageCostBreakdown } from "../../core/usage-totals.ts";
+@@ -4151,5 +4150,5 @@
+ 					message.exitCode,
+ 					message.cancelled,
+-					message.truncated ? ({ truncated: true } as TruncationResult) : undefined,
++					message.truncated ? { truncated: true } : undefined,
+ 					message.fullOutputPath,
+ 					message.fullOutputError,
+@@ -7397,5 +7396,5 @@
+ 				result.exitCode,
+ 				result.cancelled,
+-				result.truncated ? ({ truncated: true, content: result.output } as TruncationResult) : undefined,
++				result.truncated ? { truncated: true } : undefined,
+ 				result.fullOutputPath,
+ 				result.fullOutputError,
+@@ -7440,5 +7439,5 @@
+ 					result.exitCode,
+ 					result.cancelled,
+-					result.truncated ? ({ truncated: true, content: result.output } as TruncationResult) : undefined,
++					result.truncated ? { truncated: true } : undefined,
+ 					result.fullOutputPath,
+ 					result.fullOutputError,
