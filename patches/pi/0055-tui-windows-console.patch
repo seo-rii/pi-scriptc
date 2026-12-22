@@ -1,0 +1,68 @@
+--- a/packages/tui/src/terminal.ts
++++ b/packages/tui/src/terminal.ts
+@@ -2,4 +2,5 @@
+ import * as path from "node:path";
+ import { setKittyProtocolActive } from "./keys.ts";
++import { startConsoleInput } from "./pi-scriptc/windows-input.ts";
+ import { isNativeModifierPressed } from "./native-modifiers.ts";
+ import { getNativePlatformHelper, TERMINAL_KEY_EVENT } from "pi-scriptc-tui-platform";
+@@ -164,4 +165,6 @@
+ export class ProcessTerminal implements Terminal {
+ 	private wasRaw = false;
++	private stopConsoleInput?: () => void;
++	private lastConsoleInput = 0;
+ 	private inputHandler?: (data: string) => void;
+ 	private resizeHandler?: () => void;
+@@ -215,5 +218,4 @@
+ 		}
+ 		process.stdin.setEncoding("utf8");
+-		process.stdin.resume();
+ 
+ 		// Enable bracketed paste mode - terminal will wrap pastes in \x1b[200~ ... \x1b[201~
+@@ -302,5 +304,17 @@
+ 	private queryAndEnableKittyProtocol(): void {
+ 		this.setupStdinBuffer();
+-		process.stdin.on("data", this.stdinDataHandler!);
++		// The console reader must be the only consumer of the Win32 input queue.
++		this.stopConsoleInput = startConsoleInput((text) => {
++			this.lastConsoleInput = Date.now();
++			this.stdinDataHandler?.(text);
++		}, this.resizeHandler!, () => {
++			this.stop();
++			process.stderr.write("Windows console input was disconnected\n");
++			process.exit(1);
++		});
++		if (!this.stopConsoleInput) {
++			process.stdin.on("data", this.stdinDataHandler!);
++			process.stdin.resume();
++		}
+ 		this.keyboardProtocolPushed = true;
+ 		this.pendingKeyboardProtocolDeviceAttributes += 1;
+@@ -462,5 +476,5 @@
+ 		};
+ 
+-		process.stdin.on("data", onData);
++		if (!this.stopConsoleInput) process.stdin.on("data", onData);
+ 		const endTime = Date.now() + maxMs;
+ 
+@@ -470,9 +484,9 @@
+ 				const timeLeft = endTime - now;
+ 				if (timeLeft <= 0) break;
+-				if (now - lastDataTime >= idleMs) break;
++				if (now - Math.max(lastDataTime, this.lastConsoleInput) >= idleMs) break;
+ 				await new Promise((resolve) => setTimeout(resolve, Math.min(idleMs, timeLeft)));
+ 			}
+ 		} finally {
+-			process.stdin.removeListener("data", onData);
++			if (!this.stopConsoleInput) process.stdin.removeListener("data", onData);
+ 			this.inputHandler = previousHandler;
+ 		}
+@@ -513,5 +527,7 @@
+ 		// Remove event handlers
+ 		if (this.stdinDataHandler) {
+-			process.stdin.removeListener("data", this.stdinDataHandler);
++			if (this.stopConsoleInput) this.stopConsoleInput();
++			else process.stdin.removeListener("data", this.stdinDataHandler);
++			this.stopConsoleInput = undefined;
+ 			this.stdinDataHandler = undefined;
+ 		}

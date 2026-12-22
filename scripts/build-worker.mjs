@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Build the headless worker (src/worker/cli.ts) both ways from the same staged sources:
+// Build the worker and its interactive terminal from the same staged sources:
 //   out/node/pi-worker.mjs   Node bundle (esbuild) - the reference the native binary is compared against
 //   out/native/pi-native     native binary (scriptc)
 //   out/*/pi-package/        Pi's package files (package.json, docs, themes) that each artifact reads
@@ -27,6 +27,24 @@ const isWindows = process.platform === "win32";
 // SCRIPTC_TARGET (scriptc's cross-compilation target, e.g. x86_64-windows-gnu) decides the native binary's name: a
 // Windows worker cross-built on Linux is pi-native.exe, as the conformance harness looks for it on Windows.
 const targetsWindows = process.env.SCRIPTC_TARGET ? /windows/.test(process.env.SCRIPTC_TARGET) : isWindows;
+
+// Compile the console reader into the executable. Only the Windows build needs
+// this object. Keep it in a private directory so parallel bundles cannot clash.
+function buildWindowsInput(dir) {
+	const object = "console.o";
+	const target = process.env.SCRIPTC_TARGET ?? "x86_64-windows-gnu";
+	execFileSync("zig", [
+		"cc", "-target", target, "-O2", "-c", join(root, "src/worker/windows-console.c"), "-o", object,
+	], { cwd: dir, stdio: "inherit" });
+	const file = join(dir, "console.json");
+	fs.writeFileSync(file, JSON.stringify({
+		ffi_format: 6,
+		functions: [{ name: "piReadKeys", symbol: "pi_read_keys", params: ["mutable-bytes"], returns: "i32" }],
+		libraries: ["./" + object],
+	}));
+	return file;
+}
+
 if (pgo && (nodeOnly || process.platform !== "linux" || process.env.SCRIPTC_TARGET)) {
 	throw new Error("--pgo needs a native Linux host build. Omit --node-only and unset SCRIPTC_TARGET.");
 }
@@ -121,6 +139,7 @@ if (!nodeOnly) {
 	const log = join(out, "native", "pi-native.build.txt");
 	const build = [
 		"build", entry, '--define=process.env.PI_SCRIPTC_NATIVE="1"',
+		`--define=process.env.PI_SCRIPTC_WINDOWS_CONSOLE="${targetsWindows ? "1" : "0"}"`,
 		// Compile the lazy CommonJS imports in load-semver.cjs into the native executable.
 		"--npm-static", "semver",
 	];
@@ -148,10 +167,11 @@ if (!nodeOnly) {
 	}
 
 	// Keep the instrumented binary, profiles and training session away from the shipped worker.
-	const scratch = pgo ? fs.mkdtempSync(join(out, ".pgo-")) : undefined;
+	const scratch = pgo || targetsWindows ? fs.mkdtempSync(join(out, ".build-")) : undefined;
 	try {
 		const release = debugArtifacts ? [] : ["--strip", "--no-keep-llvm"];
-		if (scratch) {
+		if (targetsWindows) build.push("--ffi", buildWindowsInput(scratch));
+		if (pgo) {
 			const pattern = join(scratch, "%p.profraw");
 			const profile = join(scratch, "worker.profdata");
 			fs.mkdirSync(join(scratch, "native"));
