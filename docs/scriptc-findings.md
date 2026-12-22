@@ -6,7 +6,8 @@ only the code paths exercised by this repository. Other paths may have additiona
 
 ## 1. Miscompilations and layout issues
 
-Sections 1.1 and 1.2 describe cases where the native build silently produces a different result.
+Sections 1.1 and 1.2 describe cases where the native build silently produces a different result. The one in
+1.3c ends the process.
 
 ### 1.1 Writes disappear when an `Array.map` callback returns different object shapes
 
@@ -55,6 +56,22 @@ In the full program the issue appeared as SC2003 at the call site.
 
 - Reproduce this with [nested-loop-return-undefined.ts](../test/scriptc-repros/nested-loop-return-undefined.ts).
 - The `which` function in cross-spawn-lite returns `""` when it cannot find the executable.
+
+### 1.3c Two union members with the same `type`
+
+When a value is converted to a union at run time, scriptc picks the member by its `type`. If two members
+share one `type`, it compares fields for the **whole** union instead and tries the members with the most fields
+first. A field declared `any` also matches when it is missing. `AgentSessionEvent` had two
+`summarization_retry_attempt_start` members, so a `tool_execution_start` event passed for a
+`tool_execution_update`, which has the same fields plus `partialResult: any`. The next `case` on the event then
+failed with `a narrowed value does not have the type its narrowing proved` and ended the process. In the native
+terminal this happened on **every tool call**. The print, JSON and RPC modes never read those fields.
+
+- Reproduce this with [union-shared-discriminant.ts](../test/scriptc-repros/union-shared-discriminant.ts).
+- Patch 0071 merges the two members into one with an optional `reason`. [cli-host.test.mjs](../test/cli-host.test.mjs)
+  runs the built-in tools in both terminal modes.
+- Of the 78 unions converted this way in the worker's LLVM IR, 27 are compared by fields. This was the only one
+  where a missing `any` field let a value pass for an earlier member.
 
 ### 1.4 EventEmitter signatures must be unique per event name across the program
 

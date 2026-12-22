@@ -1,15 +1,13 @@
 // Exercise real Pi UI code in a fresh home. Only the loopback model receives requests.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { test } from "node:test";
-import { stripVTControlCharacters } from "node:util";
 import { buildCliHost } from "../scripts/build-cli-host.mjs";
 import { renderRegistry } from "../scripts/gen-static-registry.mjs";
-import { binaries, root, startServer } from "./conformance/harness.mjs";
+import { binaries, root, runTerminal, startServer } from "./conformance/harness.mjs";
 
 async function fixture(t, answers) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi cli-"));
@@ -112,46 +110,17 @@ function sandbox(t) {
 	return home;
 }
 
-// Use fixed commands only. Save the terminal settings before launch and check that
-// normal exit restores them, including echo and line editing in the caller's shell.
-async function terminal(runtime, home, args, steps, nodeHost = false) {
-	const command = [
-		"stty cols 120 rows 40",
-		"before=$(stty -g)",
-		[nodeHost ? "" : 'PATH="$HOME/empty"', runtime === "node" ? '"$NODE"' : "", '"$WORKER"', args].join(" "),
-		"status=$?",
-		'[ "$(stty -g)" = "$before" ] || { echo "Terminal settings changed"; exit 125; }',
-		'exit "$status"',
-	].join("\n");
-	const child = spawn("script", ["-qefc", command, "/dev/null"], {
+// Use fixed commands only. runTerminal also checks that normal exit restores the terminal settings.
+function terminal(runtime, home, args, steps, nodeHost = false) {
+	return runTerminal([runtime === "node" ? '"$NODE"' : "", '"$WORKER"', args].join(" "), steps, {
 		cwd: home,
 		env: {
-			HOME: home, TMPDIR: home, PATH: process.env.PATH, SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "xterm-256color", NO_COLOR: "1",
+			HOME: home, TMPDIR: home, PATH: nodeHost ? process.env.PATH : join(home, "empty"), LANG: "C.UTF-8", NO_COLOR: "1",
 			WORKER: binaries[runtime], NODE: process.execPath, PI_CODING_AGENT_DIR: join(home, "agent"),
 			PI_SCRIPTC_NODE: nodeHost ? process.execPath : join(home, "missing-node"),
 			PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
 		},
-		timeout: 25_000,
 	});
-	let output = "";
-	let start = 0;
-	let step = 0;
-	child.stdout.setEncoding("utf8").on("data", (chunk) => {
-		output += chunk;
-		// Match across writes and cursor movement, but never match a previous turn.
-		if (step < steps.length && stripVTControlCharacters(output.slice(start)).includes(steps[step][0])) {
-			start = output.length;
-			child.stdin.write(steps[step++][1]);
-		}
-	});
-	child.stderr.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
-	const [code] = await once(child, "close");
-	const display = stripVTControlCharacters(output);
-	const diagnostic = `Waiting for ${steps[step]?.[0] ?? "exit"}\n${display.slice(-1500)}`;
-	assert.equal(code, 0, diagnostic);
-	assert.ok(!child.killed, diagnostic);
-	assert.equal(step, steps.length, diagnostic);
-	return display;
 }
 
 for (const runtime of ["node", "native"]) {
@@ -198,6 +167,40 @@ for (const runtime of ["node", "native"]) {
 		]);
 		assert.match(display, /line-2100/);
 		assert.match(display, /Full output:/);
+	});
+
+	for (const mode of ["regular", "fullscreen"]) test(`${runtime} shows tool calls, their updates and results in ${mode} mode`, {
+		skip: skip || !existsSync("/bin/bash"),
+	}, async (t) => {
+		const home = sandbox(t);
+		const call = (name, args) => ({ id: `call-${name}`, name, arguments: args });
+		const server = await startServer([
+			{ text: ["Reading the note."], toolCalls: [call("read", { path: "note.txt" })] },
+			{
+				toolCalls: [
+					call("edit", { path: "note.txt", edits: [{ oldText: "before", newText: "after" }] }),
+					call("write", { path: "new.txt", content: "created\n" }),
+				],
+			},
+			{ toolCalls: [call("bash", { command: "echo from-$((40 + 2))" })] },
+			{ text: ["tools-finished"] },
+		], home);
+		t.after(() => server.stop());
+		const fixture = {
+			baseUrl: server.baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "fixture-model" }],
+		};
+		writeFileSync(join(home, "agent", "models.json"), JSON.stringify({ providers: { fixture } }));
+		writeFileSync(join(home, "note.txt"), "before\n");
+		const display = await terminal(runtime, home, `--model fixture/fixture-model --no-session --tui-mode ${mode}`, [
+			["clear/exit", "use the tools\r"],
+			["tools-finished", "\x04"],
+		]);
+		assert.match(display, /from-42/);
+		assert.equal(readFileSync(join(home, "note.txt"), "utf8"), "after\n");
+		assert.equal(readFileSync(join(home, "new.txt"), "utf8"), "created\n");
+		const results = (await server.requests()).at(-1).body.messages.filter((message) => message.role === "tool");
+		assert.deepEqual(results.map((message) => message.tool_call_id), ["call-read", "call-edit", "call-write", "call-bash"]);
+		assert.match(JSON.stringify(results.at(-1)), /from-42/);
 	});
 
 	test(`${runtime} stores API keys through /login without echoing them or starting a CLI host`, { skip }, async (t) => {
