@@ -231,7 +231,7 @@ for (const runtime of ["node", "native"]) {
 
 	test(`${runtime} accepts Unicode input, keeps context and resumes from the picker without a CLI host`, { skip }, async (t) => {
 		const home = sandbox(t);
-		const server = await startServer(["**answer-one**", "second-reply", "resumed-reply"].map((text) => ({ text: [text] })), home);
+		const server = await startServer(["**answer-one**", "second-reply", "resumed-reply", "fourth-answer"].map((text) => ({ text: [text] })), home);
 		t.after(() => server.stop());
 		const fixture = {
 			baseUrl: server.baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "fixture-model" }],
@@ -248,9 +248,15 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(manifest.mode, "interactive");
 		const resumed = await terminal(runtime, home, flags + " --resume -p resume-question", [["첫 질문", "\r"]]);
 		assert.match(resumed, /resumed-reply/);
+		await terminal(runtime, home, flags + " --resume", [
+			["첫 질문", "\r"],
+			["resumed-reply", "fourth-question\r"],
+			["fourth-answer", "\x04"],
+		]);
 		const requests = await server.requests();
-		assert.equal(requests.length, 3);
+		assert.equal(requests.length, 4);
 		assert.match(JSON.stringify(requests[1].body.messages), /첫 질문!😀.*answer-one.*다음 질문/);
 		assert.match(JSON.stringify(requests[2].body.messages), /첫 질문!😀.*answer-one.*다음 질문.*second-reply.*resume-question/);
+		assert.match(JSON.stringify(requests[3].body.messages), /첫 질문!😀.*resume-question.*resumed-reply.*fourth-question/);
 	});
 }

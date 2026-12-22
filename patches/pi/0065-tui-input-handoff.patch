@@ -1,0 +1,82 @@
+--- a/packages/tui/src/terminal.ts
++++ b/packages/tui/src/terminal.ts
+@@ -14,4 +14,10 @@
+ import { replaceControlCharacters } from "./utils.ts";
+ 
++// A native stdin callback can still run after removeListener during the
++// transition from the picker or a trust prompt to chat. Keep one listener
++// for the process and redirect it to the active terminal on each start.
++let nativeStdinListening = false;
++let nativeStdinHandler: ((data: string) => void) | undefined;
++
+ const TERMINAL_PROGRESS_KEEPALIVE_MS = 1000;
+ const TERMINAL_PROGRESS_ACTIVE_SEQUENCE = "\x1b]9;4;3\x07";
+@@ -166,5 +172,5 @@
+ 	private wasRaw = false;
+ 	private stopConsoleInput?: () => void;
+-	private lastConsoleInput = 0;
++	private lastInputTime = 0;
+ 	private inputHandler?: (data: string) => void;
+ 	private resizeHandler?: () => void;
+@@ -282,5 +288,6 @@
+ 		// Handler that pipes stdin data through the buffer
+ 		this.stdinDataHandler = (data: string) => {
+-			this.stdinBuffer!.process(data);
++			this.lastInputTime = Date.now();
++			this.stdinBuffer?.process(data);
+ 		};
+ 	}
+@@ -305,8 +312,5 @@
+ 		this.setupStdinBuffer();
+ 		// The console reader must be the only consumer of the Win32 input queue.
+-		this.stopConsoleInput = startConsoleInput((text) => {
+-			this.lastConsoleInput = Date.now();
+-			this.stdinDataHandler?.(text);
+-		}, this.resizeHandler!, () => {
++		this.stopConsoleInput = startConsoleInput(this.stdinDataHandler!, this.resizeHandler!, () => {
+ 			this.stop();
+ 			process.stderr.write("Windows console input was disconnected\n");
+@@ -314,5 +318,13 @@
+ 		});
+ 		if (!this.stopConsoleInput) {
+-			process.stdin.on("data", this.stdinDataHandler!);
++			if (process.env.PI_SCRIPTC_NATIVE === "1") {
++				nativeStdinHandler = this.stdinDataHandler;
++				if (!nativeStdinListening) {
++					process.stdin.on("data", (data: string) => nativeStdinHandler?.(data));
++					nativeStdinListening = true;
++				}
++			} else {
++				process.stdin.on("data", this.stdinDataHandler!);
++			}
+ 			process.stdin.resume();
+ 		}
+@@ -471,10 +483,5 @@
+ 		this.inputHandler = undefined;
+ 
+-		let lastDataTime = Date.now();
+-		const onData = () => {
+-			lastDataTime = Date.now();
+-		};
+-
+-		if (!this.stopConsoleInput) process.stdin.on("data", onData);
++		this.lastInputTime = Date.now();
+ 		const endTime = Date.now() + maxMs;
+ 
+@@ -484,9 +491,8 @@
+ 				const timeLeft = endTime - now;
+ 				if (timeLeft <= 0) break;
+-				if (now - Math.max(lastDataTime, this.lastConsoleInput) >= idleMs) break;
++				if (now - this.lastInputTime >= idleMs) break;
+ 				await new Promise((resolve) => setTimeout(resolve, Math.min(idleMs, timeLeft)));
+ 			}
+ 		} finally {
+-			if (!this.stopConsoleInput) process.stdin.removeListener("data", onData);
+ 			this.inputHandler = previousHandler;
+ 		}
+@@ -528,4 +534,5 @@
+ 		if (this.stdinDataHandler) {
+ 			if (this.stopConsoleInput) this.stopConsoleInput();
++			else if (process.env.PI_SCRIPTC_NATIVE === "1") nativeStdinHandler = undefined;
+ 			else process.stdin.removeListener("data", this.stdinDataHandler);
+ 			this.stopConsoleInput = undefined;
