@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import ReferenceAnthropic from "@anthropic-ai/sdk";
 import Anthropic, { APIError } from "../overlays/pi/packages/ai/src/pi-scriptc/anthropic-lite.ts";
-import { runProvider, skipRuntime } from "./provider-worker.mjs";
+import { image, runProvider, skipRuntime } from "./provider-worker.mjs";
 
 // Only compare the HTTP fields relevant to Pi. The SDK also sends its own telemetry.
 const baseURL = "http://127.0.0.1:1/proxy/";
@@ -107,6 +107,20 @@ function runWorker(t, runtime, turns, compat = {}) {
 
 for (const runtime of ["node", "native"]) {
 	const skip = skipRuntime(runtime);
+	test(`${runtime} sends images to the configured endpoint of a built-in Anthropic model`, { skip }, async (t) => {
+		const { requests, messages, code, stderr } = await runProvider(t, runtime, {
+			provider: "anthropic", model: { id: "claude-sonnet-4-6" }, turns: [reply()],
+			args: ["@pixel.gif"], files: { "pixel.gif": Buffer.from(image, "base64") },
+		});
+		assert.equal(code, 0, stderr || messages.at(-1)?.errorMessage);
+		assert.equal(requests[0].path, "/proxy/v1/messages?beta=true");
+		assert.equal(requests[0].headers["x-api-key"], "fixture-key");
+		const { model, messages: sent } = requests[0].body;
+		assert.equal(model, "claude-sonnet-4-6");
+		const block = sent.at(-1).content.find((part) => part.type === "image");
+		assert.deepEqual(block.source, { type: "base64", media_type: "image/gif", data: image });
+	});
+
 	test(`${runtime} streams Anthropic thinking, tool calls and UTF-8 text without a Node host`, { skip }, async (t) => {
 		const { requests, messages, code, stderr } = await runWorker(t, runtime, [reply(true), reply()]);
 		assert.equal(code, 0, stderr);

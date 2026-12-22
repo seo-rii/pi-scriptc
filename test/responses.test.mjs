@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runProvider, skipRuntime } from "./provider-worker.mjs";
+import { image, runProvider, skipRuntime } from "./provider-worker.mjs";
 
 const thought = {
 	type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "Count" }],
@@ -55,6 +55,20 @@ function run(t, runtime, ...turns) {
 
 for (const runtime of ["node", "native"]) {
 	const skip = skipRuntime(runtime);
+	test(runtime + " sends images to the configured endpoint of a built-in Responses model", { skip }, async (t) => {
+		const { requests, messages, code, stderr } = await runProvider(t, runtime, {
+			provider: "openai", model: { id: "gpt-4o" }, turns: [start("resp_1") + text + finish("resp_1", [message])],
+			args: ["@pixel.gif"], files: { "pixel.gif": Buffer.from(image, "base64") },
+		});
+		assert.equal(code, 0, stderr || messages.at(-1)?.errorMessage);
+		assert.equal(requests[0].path, "/proxy/responses");
+		assert.equal(requests[0].headers.authorization, "Bearer fixture-key");
+		const { model, input } = requests[0].body;
+		assert.equal(model, "gpt-4o");
+		const block = input.at(-1).content.find((part) => part.type === "input_image");
+		assert.equal(block.image_url, "data:image/gif;base64," + image);
+	});
+
 	test(runtime + " replays Responses reasoning and function results without a Node host", { skip }, async (t) => {
 		const result = await run(t, runtime, toolReply, start("resp_2") + text + finish("resp_2", [message]));
 		const { code, stderr, requests, messages } = result;

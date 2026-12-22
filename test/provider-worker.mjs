@@ -13,7 +13,10 @@ export function skipRuntime(runtime) {
 	return !existsSync(binaries[runtime]) && !(runtime === "native" && process.env.PI_SCRIPTC_REQUIRE_NATIVE === "1");
 }
 
-export async function runProvider(t, runtime, { api, turns, model, args, files = {} }) {
+// 1x1 GIF. Pin the complete image so tests can verify byte-for-byte forwarding.
+export const image = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+
+export async function runProvider(t, runtime, { api, turns, model, args, files = {}, provider = "fixture" }) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-provider-"));
 	const requests = [];
 	const server = createServer(async (req, res) => {
@@ -37,13 +40,17 @@ export async function runProvider(t, runtime, { api, turns, model, args, files =
 	});
 	server.listen(0, "127.0.0.1");
 	await once(server, "listening");
-	const fixture = { api, baseUrl: `http://127.0.0.1:${server.address().port}/proxy`,
-		apiKey: "fixture-key", models: [{ contextWindow: 32000, maxTokens: 4096, ...model }] };
-	writeFileSync(join(cwd, "models.json"), JSON.stringify({ providers: { fixture } }));
+	const fixture = { baseUrl: `http://127.0.0.1:${server.address().port}/proxy`, apiKey: "fixture-key" };
+	// Named providers get the API, model and input limits from the pinned catalog.
+	if (provider === "fixture") {
+		fixture.api = api;
+		fixture.models = [{ contextWindow: 32000, maxTokens: 4096, ...model }];
+	}
+	writeFileSync(join(cwd, "models.json"), JSON.stringify({ providers: { [provider]: fixture } }));
 	writeFileSync(join(cwd, "settings.json"), JSON.stringify({ retry: { enabled: false } }));
 	for (const [name, contents] of Object.entries(files)) writeFileSync(join(cwd, name), contents);
 	const flags = ["--mode", "json", "--no-context-files", "--no-extensions", "--no-session", ...args,
-		"--provider", "fixture", "--model", model.id, "test prompt"];
+		"--provider", provider, "--model", model.id, "test prompt"];
 	const worker = spawn(runtime === "node" ? process.execPath : binaries.native, runtime === "node" ? [binaries.node, ...flags] : flags, {
 		cwd, timeout: 15000,
 		env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: cwd, USERPROFILE: cwd, PI_CODING_AGENT_DIR: cwd, PI_OFFLINE: "1",
