@@ -7,6 +7,7 @@ export function fail(message: string): never {
 }
 
 interface WorkerFlags {
+	nodeTui: boolean;
 	staticExtensions: string | undefined;
 	runManifest: string | undefined;
 	piArgs: string[];
@@ -14,6 +15,7 @@ interface WorkerFlags {
 
 export function takeWorkerFlags(args: string[]): WorkerFlags {
 	const piArgs: string[] = [];
+	let nodeTui = false;
 	let staticExtensions: string | undefined;
 	let runManifest: string | undefined;
 	for (let i = 0; i < args.length; i++) {
@@ -21,6 +23,10 @@ export function takeWorkerFlags(args: string[]): WorkerFlags {
 		if (arg === "--") {
 			piArgs.push(...args.slice(i));
 			break;
+		}
+		if (arg === "--node-tui") {
+			nodeTui = true;
+			continue;
 		}
 		if (arg === "--static-extensions" || arg === "--run-manifest") {
 			const value = args[i + 1];
@@ -32,7 +38,7 @@ export function takeWorkerFlags(args: string[]): WorkerFlags {
 		}
 		piArgs.push(arg);
 	}
-	return { staticExtensions, runManifest, piArgs };
+	return { nodeTui, staticExtensions, runManifest, piArgs };
 }
 
 export interface StaticExtension {

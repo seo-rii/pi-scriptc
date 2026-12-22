@@ -1,7 +1,7 @@
-// pi-native: native print, JSON, RPC and session operations. Start the packaged
-// Pi CLI for its interactive terminal, full catalog and account flows.
+// pi-native: Pi's interactive terminal, print, JSON, RPC and session operations.
+// The packaged Node CLI remains available for the full catalog and OAuth flows.
 //
-// This is a trimmed copy of the non-interactive path of Pi's main() (packages/coding-agent/src/main.ts at the
+// This is a trimmed copy of Pi's main() (packages/coding-agent/src/main.ts at the
 // pinned commit). Every step below calls Pi's own code: parseArgs, SessionManager, SettingsManager,
 // createAgentSessionServices / createAgentSessionFromServices, createAgentSessionRuntime, runPrintMode and
 // runRpcMode. Headless extensions come from the static registry (compiled in)
@@ -30,12 +30,14 @@ import {
 import { formatNoModelsAvailableMessage } from "pi-src/coding-agent/src/core/auth-guidance.ts";
 import { ReadOnlyAuthStorage } from "pi-src/coding-agent/src/core/auth-storage.ts";
 import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
-import { resolveCliModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
+import { resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
 import type { CreateAgentSessionOptions } from "pi-src/coding-agent/src/core/sdk.ts";
 import { collectSettingsDiagnostics, deduplicateDiagnostics } from "pi-src/coding-agent/src/core/settings-diagnostics.ts";
 import { SettingsManager } from "pi-src/coding-agent/src/core/settings-manager.ts";
+import { hasTrustRequiringProjectResources } from "pi-src/coding-agent/src/core/trust-manager.ts";
 import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnostics-stderr.ts";
+import { InteractiveMode } from "pi-src/coding-agent/src/modes/interactive/interactive-mode.ts";
 import { runPrintMode } from "pi-src/coding-agent/src/modes/print-mode.ts";
 import { runRpcMode } from "pi-src/coding-agent/src/modes/rpc/rpc-mode.ts";
 import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
@@ -46,6 +48,7 @@ import { runBundle } from "./bundle.ts";
 import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
+import { interactiveTrust, pickSession } from "./terminal-startup.ts";
 
 export type { StaticExtension } from "./flags.ts";
 
@@ -117,6 +120,7 @@ function buildSessionOptions(
 	modelRuntime: Parameters<typeof resolveCliModel>[0]["modelRuntime"],
 	settingsManager: SettingsManager,
 	hasExistingSession: boolean,
+	scopedModels: ScopedModel[],
 ): { options: CreateAgentSessionOptions; cliThinkingFromModel: boolean; diagnostics: AgentSessionRuntimeDiagnostic[] } {
 	const options: CreateAgentSessionOptions = {};
 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
@@ -145,10 +149,18 @@ function buildSessionOptions(
 			}
 		}
 	}
-	// Without --model and without --models scoping (not included), Pi's session picks the model itself: the
-	// session's last model, else the settings default, else the first available one.
-	void settingsManager;
-	void hasExistingSession;
+	// Preserve an existing session's model. On a fresh session, prefer a
+	// configured default within the Ctrl+P cycle, then the first match.
+	if (scopedModels.length > 0) {
+		options.scopedModels = scopedModels;
+		if (!options.model && !hasExistingSession) {
+			const provider = settingsManager.getDefaultProvider();
+			const id = settingsManager.getDefaultModel();
+			const selected = scopedModels.find((s) => s.model.provider === provider && s.model.id === id) ?? scopedModels[0];
+			options.model = selected.model;
+			if (selected.thinkingLevel) options.thinkingLevel = selected.thinkingLevel;
+		}
+	}
 	if (parsed.thinking) options.thinkingLevel = parsed.thinking;
 	if (parsed.noTools) options.noTools = "all";
 	else if (parsed.noBuiltinTools) options.noTools = "builtin";
@@ -255,6 +267,8 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			"  @<file>                            Attach text or an image to your prompt\n" +
 			"  --agent-dir <dir>                  Choose the directory for settings, models and credentials\n" +
 			"  -r, --resume                       Pick a saved session in the terminal\n" +
+			"  --tui-mode regular|fullscreen      Choose the terminal renderer\n" +
+			"  --node-tui                         Use the optional Node CLI for OAuth and other providers\n" +
 			"  -c, --continue                     Continue the latest session\n" +
 			"  --session <path|id>                Open a session by path or local ID prefix\n" +
 			"  --fork <path|id>                   Fork a session into the current directory\n" +
@@ -264,7 +278,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			"  --static-extensions all|none|a,b   Select compiled extensions\n" +
 			"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)\n" +
 			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.\n" +
-			"Interactive mode, --resume, auth, saved OAuth, --list-models, image conversion and\n" +
+			"The terminal and --resume run natively. --node-tui, auth, saved OAuth, --list-models, image conversion and\n" +
 			"dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE).",
 		);
 		process.exit(0);
@@ -280,8 +294,10 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	}
 	const mode = resolveWorkerMode(parsed);
 	const agentDir = getAgentDir();
-	const cliHost = mode === "interactive" || parsed.resume === true || parsed.listModels !== undefined ||
-		await configureHeadlessProviders(parsed, agentDir);
+	const terminal = mode === "interactive" || parsed.resume === true;
+	if (worker.nodeTui && !terminal) fail("--node-tui requires an interactive terminal");
+	const cliHost = worker.nodeTui || parsed.listModels !== undefined ||
+		(!terminal && await configureHeadlessProviders(parsed, agentDir));
 	const cwd = process.cwd();
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
 	if (worker.runManifest) {
@@ -294,7 +310,11 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		});
 	}
 	if (cliHost) runCliHost(agentDirArg.args);
-	takeOverStdout();
+	// A terminal session can switch providers after the first turn. Include
+	// both catalogs even on first launch without credentials. Finding a saved
+	// OAuth account must not redirect a plain terminal launch to Node.
+	if (terminal) configureNativeCatalog(undefined, false, [], true);
+	if (mode !== "interactive") takeOverStdout();
 
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	const startupSettingsDiagnostics = collectSettingsDiagnostics(startupSettingsManager);
@@ -303,6 +323,15 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		(parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined) ??
 		(envSessionDir ? expandTildePath(envSessionDir) : undefined) ??
 		startupSettingsManager.getSessionDir();
+	if (parsed.resume && !parsed.noSession && !parsed.session) {
+		const selected = await pickSession(cwd, sessionDir, startupSettingsManager);
+		if (!selected) {
+			restoreStdout();
+			console.log("No session selected");
+			return;
+		}
+		parsed.session = selected;
+	}
 	const sessionManager = await createSessionManager(parsed, cwd, sessionDir);
 	if (parsed.name !== undefined) {
 		const name = normalizeSessionName(parsed.name);
@@ -312,14 +341,18 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 
 	// Only the first runtime uses the startup agent directory. A resumed session can have a
 	// different cwd, and untrusted projects must not reuse the trusted settings snapshot.
-	let initialSettings = sessionManager.getCwd() === cwd ? startupSettingsManager : undefined;
+	const trust = terminal ? interactiveTrust(agentDir, startupSettingsManager, parsed.projectTrustOverride, mode) : undefined;
+	let initialSettings = !terminal && sessionManager.getCwd() === cwd ? startupSettingsManager : undefined;
 	const createRuntime: CreateAgentSessionRuntimeFactory = async ({
 		cwd,
 		agentDir,
 		sessionManager,
 		sessionStartEvent,
+		projectTrustContext,
 	}) => {
-		const projectTrusted = parsed.projectTrustOverride ?? true;
+		const trustWarnings: AgentSessionRuntimeDiagnostic[] = [];
+		const decision = trust?.(cwd, projectTrustContext, (message) => trustWarnings.push({ type: "warning", message }));
+		const projectTrusted = decision?.projectTrusted ?? parsed.projectTrustOverride ?? true;
 		const settingsManager =
 			projectTrusted && initialSettings ? initialSettings : SettingsManager.create(cwd, agentDir, { projectTrusted });
 		initialSettings = undefined;
@@ -329,8 +362,10 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			settingsManager,
 			modelRuntimeSignal: AbortSignal.timeout(15_000),
 			extensionFlagValues: parsed.unknownFlags,
+			resourceLoaderReloadOptions: decision?.resourceLoaderReloadOptions,
 			resourceLoaderOptions: {
-				packageCommandOutput: "inherit",
+				packageCommandOutput: mode === "interactive" ? "capture" : "inherit",
+				disabledBuiltinExtensions: parsed.noMcp ? ["mcp"] : undefined,
 				additionalExtensionPaths: resolvedExtensionPaths,
 				additionalSkillPaths: resolveCliPaths(cwd, parsed.skills),
 				additionalPromptTemplatePaths: resolveCliPaths(cwd, parsed.promptTemplates),
@@ -347,6 +382,7 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		});
 		const { modelRuntime, resourceLoader } = services;
 		const diagnostics: AgentSessionRuntimeDiagnostic[] = [
+			...trustWarnings,
 			...services.diagnostics,
 			...collectSettingsDiagnostics(services.settingsManager),
 			...resourceLoader.getExtensions().errors.map(({ path, error }) => ({
@@ -354,11 +390,19 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 				message: `Failed to load extension "${path}": ${error}`,
 			})),
 		];
+		const patterns = mode === "interactive" ? parsed.models ?? services.settingsManager.getEnabledModels() : undefined;
+		const scope = patterns?.length
+			? await resolveModelScopeWithDiagnostics(patterns, modelRuntime, { signal: AbortSignal.timeout(15_000) })
+			: undefined;
+		if (scope) {
+			for (const { type, message } of scope.diagnostics) diagnostics.push({ type, message });
+		}
 		const built = buildSessionOptions(
 			parsed,
 			modelRuntime,
 			services.settingsManager,
 			sessionManager.buildSessionContext().messages.length > 0,
+			scope?.scopedModels ?? [],
 		);
 		diagnostics.push(...built.diagnostics);
 		if (parsed.apiKey) {
@@ -377,10 +421,11 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 			sessionStartEvent,
 			model: built.options.model,
 			thinkingLevel: built.options.thinkingLevel,
+			scopedModels: built.options.scopedModels,
 			tools: built.options.tools,
 			excludeTools: built.options.excludeTools,
 			noTools: built.options.noTools,
-			readOnlyWorkerContext: parsed.noExtensions === true && !resolvedExtensionPaths?.length && staticFactories.length === 0,
+			readOnlyWorkerContext: !terminal && parsed.noExtensions === true && !resolvedExtensionPaths?.length && staticFactories.length === 0,
 		});
 		if (created.session.model && (parsed.thinking !== undefined || built.cliThinkingFromModel)) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
@@ -400,14 +445,20 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		...startupSettingsDiagnostics,
 		...runtime.takeUnreportedDiagnostics(),
 	]);
-	writeDiagnosticsToStderr(startupDiagnostics);
-	if (runtime.diagnostics.some((diagnostic) => diagnostic.type === "error")) process.exit(1);
-	if (!runtime.session.model) {
+	const hasErrors = runtime.diagnostics.some((diagnostic) => diagnostic.type === "error");
+	if (mode !== "interactive" || hasErrors) writeDiagnosticsToStderr(startupDiagnostics);
+	if (hasErrors) {
+		if (mode === "interactive" && runtime.services.resourceLoader.getExtensions().errors.length > 0) {
+			process.stderr.write("Dynamic extensions need Node 22.19+. To skip them, use pi-native --no-extensions.\n");
+		}
+		process.exit(1);
+	}
+	if (mode !== "interactive" && !runtime.session.model) {
 		process.stderr.write(`${formatNoModelsAvailableMessage()}\n`);
 		process.exit(1);
 	}
 
-	initTheme(runtime.services.settingsManager.getTheme(), false);
+	if (mode !== "interactive") initTheme(runtime.services.settingsManager.getTheme(), false);
 	if (mode === "rpc") {
 		await runRpcMode(runtime);
 		return;
@@ -424,6 +475,22 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 		const built = buildInitialMessage({ parsed, fileText: files.text, fileImages: files.images, stdinContent });
 		initialMessage = built.initialMessage;
 		initialImages = built.initialImages;
+	}
+	if (mode === "interactive") {
+		const terminalMode = new InteractiveMode(runtime, {
+			initialMessage,
+			initialImages,
+			initialMessages: parsed.messages,
+			startupDiagnostics,
+			autoTrustOnReloadCwd: parsed.projectTrustOverride === undefined && !hasTrustRequiringProjectResources(runtime.cwd)
+				? runtime.cwd : undefined,
+			tuiMode: parsed.tuiMode,
+			initialThemeSetting: parsed.useTheme,
+			verbose: parsed.verbose,
+			programResumeFlags: parsed.resumeFlags,
+		});
+		await terminalMode.run();
+		return;
 	}
 	const exitCode = await runPrintMode(runtime, {
 		mode: mode === "json" ? "json" : "text",

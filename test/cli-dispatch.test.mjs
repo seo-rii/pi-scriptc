@@ -35,7 +35,10 @@ for (const runtime of ["node", "native"]) {
 		const { run, missing } = sandbox(t, runtime);
 		const help = run(["--help"], missing);
 		assert.equal(help.status, 0, help.stderr);
-		for (const flag of ["--resume", "--fork", "--export", "auth login"]) assert.ok(help.stdout.includes(flag));
+		for (const flag of ["--resume", "--fork", "--export", "--node-tui", "auth login"]) assert.ok(help.stdout.includes(flag));
+		const nonterminal = run(["--node-tui", "-p", "hello"], missing);
+		assert.equal(nonterminal.status, 1);
+		assert.match(nonterminal.stderr, /--node-tui requires an interactive terminal/);
 		const result = run(["--resume", "-p", "test"], missing);
 		assert.equal(result.status, 1);
 		assert.match(result.stderr, /--resume requires an interactive terminal.*--session/);

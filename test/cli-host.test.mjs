@@ -105,50 +105,141 @@ test("relocated CLI host runs private bundles and fresh TypeScript extensions wi
 // fixed. The executable paths and temporary directory can contain spaces.
 const hasPty = process.platform === "linux" &&
 	spawnSync("script", ["--version"], { encoding: "utf8" }).stdout?.includes("util-linux");
-async function terminal(runtime, env, args, waitFor, input) {
+function sandbox(t) {
+	const home = mkdtempSync(join(tmpdir(), "pi terminal-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	mkdirSync(join(home, "agent"));
+	return home;
+}
+
+// Use fixed commands only. Save the terminal settings before launch and check that
+// normal exit restores them, including echo and line editing in the caller's shell.
+async function terminal(runtime, home, args, steps, nodeHost = false) {
 	const command = [
-		"stty cols 120 rows 40; exec", runtime === "native" ? "" : '"$PI_SCRIPTC_NODE"', '"$WORKER"',
-		...flags, "--no-extensions --static-extensions word-count", '--session-dir "$HOME/sessions"', args,
-	].join(" ");
+		"stty cols 120 rows 40",
+		"before=$(stty -g)",
+		[nodeHost ? "" : 'PATH="$HOME/empty"', runtime === "node" ? '"$NODE"' : "", '"$WORKER"', args].join(" "),
+		"status=$?",
+		'[ "$(stty -g)" = "$before" ] || { echo "Terminal settings changed"; exit 125; }',
+		'exit "$status"',
+	].join("\n");
 	const child = spawn("script", ["-qefc", command, "/dev/null"], {
-		cwd: env.HOME,
-		env: { ...env, SHELL: "/bin/sh", WORKER: binaries[runtime] },
+		cwd: home,
+		env: {
+			HOME: home, PATH: process.env.PATH, SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "xterm-256color", NO_COLOR: "1",
+			WORKER: binaries[runtime], NODE: process.execPath, PI_CODING_AGENT_DIR: join(home, "agent"),
+			PI_SCRIPTC_NODE: nodeHost ? process.execPath : join(home, "missing-node"),
+			PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+		},
 		timeout: 25_000,
 	});
-	let sent = false;
 	let output = "";
-	child.stdout.setEncoding("utf8").on("data", (text) => {
-		output += text;
-		if (!sent && stripVTControlCharacters(output).includes(waitFor)) {
-			sent = true;
-			child.stdin.write(input);
+	let start = 0;
+	let step = 0;
+	child.stdout.setEncoding("utf8").on("data", (chunk) => {
+		output += chunk;
+		// Match across writes and cursor movement, but never match a previous turn.
+		if (step < steps.length && stripVTControlCharacters(output.slice(start)).includes(steps[step][0])) {
+			start = output.length;
+			child.stdin.write(steps[step++][1]);
 		}
 	});
-	child.stderr.setEncoding("utf8").on("data", (text) => { output += text; });
+	child.stderr.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
 	const [code] = await once(child, "close");
 	const display = stripVTControlCharacters(output);
-	assert.equal(code, 0, display.slice(-1200));
-	assert.ok(!child.killed && sent, display.slice(-1200));
+	const diagnostic = `Waiting for ${steps[step]?.[0] ?? "exit"}\n${display.slice(-1500)}`;
+	assert.equal(code, 0, diagnostic);
+	assert.ok(!child.killed, diagnostic);
+	assert.equal(step, steps.length, diagnostic);
 	return display;
 }
 
 for (const runtime of ["node", "native"]) {
 	const required = runtime === "native" && process.env.PI_SCRIPTC_REQUIRE_NATIVE === "1";
-	test(`${runtime} runs the TUI and resumes a saved conversation with Enter or cancels with Escape`, {
-		skip: !hasPty || (!required && !existsSync(binaries[runtime])),
-	}, async (t) => {
+	const skip = !hasPty || (!required && !existsSync(binaries[runtime]));
+	const args = [...flags, "--no-extensions --static-extensions word-count", '--session-dir "$HOME/sessions"'].join(" ");
+	test(`${runtime} uses the packaged Node CLI only on explicit --node-tui`, { skip }, async (t) => {
+		const { env, server } = await fixture(t, ["node-ui-answer"]);
+		await terminal(runtime, env.HOME, args + ' --node-tui --run-manifest "$HOME/manifest.json" hello', [
+			["node-ui-answer", "\x04"],
+		], true);
+		const manifest = JSON.parse(readFileSync(join(env.HOME, "manifest.json"), "utf8"));
+		assert.equal(manifest.runtime, "node-cli");
+		assert.equal(manifest.mode, "interactive");
+		const [request] = await server.requests();
+		assert.ok(request.body.tools.some((tool) => tool.function.name === "word_count"));
+	});
+	test(`${runtime} runs the TUI and resumes a saved conversation with Enter or cancels with Escape`, { skip }, async (t) => {
 		const { env, server } = await fixture(t, ["answer-one", "answer-two"]);
-		const first = await terminal(runtime, env, "question-one", "answer-one", "\x04");
+		const first = await terminal(runtime, env.HOME, args + " --tui-mode regular question-one", [["answer-one", "\x04"]]);
 		assert.match(first, /To resume this session/);
-		const second = await terminal(runtime, env, "--resume -p question-two", "question-one", "\r");
+		const second = await terminal(runtime, env.HOME, args + " --resume -p question-two", [["question-one", "\r"]]);
 		assert.match(second, /Resume Session/);
 		assert.match(second, /answer-two/);
-		const cancel = await terminal(runtime, env, "--resume", "question-one", "\x1b");
+		const cancel = await terminal(runtime, env.HOME, args + " --resume", [["question-one", "\x1b"]]);
 		assert.match(cancel, /No session selected/);
 		const requests = await server.requests();
 		assert.equal(requests.length, 2);
 		for (const { body } of requests) assert.ok(body.tools.some((tool) => tool.function.name === "word_count"));
 		const messages = requests[1].body.messages;
 		assert.match(JSON.stringify(messages), /question-one.*answer-one.*question-two/);
+	});
+
+	test(`${runtime} launches with no arguments or accounts and accepts Ctrl+D without a CLI host`, { skip }, async (t) => {
+		await terminal(runtime, sandbox(t), "", [["clear/exit", "\x04"]]);
+	});
+
+	test(`${runtime} stores API keys through /login without echoing them or starting a CLI host`, { skip }, async (t) => {
+		const home = sandbox(t);
+		const key = "local-fixture-test-key";
+		const display = await terminal(runtime, home, "", [
+			["clear/exit", "/login openai\r"],
+			["Enter OpenAI API key", key.slice(0, 8)],
+			["********", key.slice(8) + "\r"],
+			["Saved API key for OpenAI", "\x04"],
+		]);
+		assert.ok(!display.includes(key.slice(0, 8)));
+		const saved = JSON.parse(readFileSync(join(home, "agent/auth.json"), "utf8"));
+		assert.equal(saved.openai.key, key);
+		assert.equal(saved.openai.type, "api_key");
+	});
+
+	test(`${runtime} starts without refreshing an unrelated OAuth account or trusting the project`, { skip }, async (t) => {
+		const home = sandbox(t);
+		const auth = join(home, "agent", "auth.json");
+		const contents = JSON.stringify({
+			"openai-codex": { type: "oauth", access: "test-access", refresh: "test-refresh", expires: 1 },
+		});
+		writeFileSync(auth, contents);
+		mkdirSync(join(home, ".pi"));
+		writeFileSync(join(home, ".pi", "settings.json"), "{}");
+		const display = await terminal(runtime, home, "", [["Do not trust", "\x1b"], ["not trusted", "\x04"]]);
+		assert.doesNotMatch(display, /PI_SCRIPTC_NODE|test-access|test-refresh/);
+		assert.equal(readFileSync(auth, "utf8"), contents);
+	});
+
+	test(`${runtime} accepts Unicode input, keeps context and resumes from the picker without a CLI host`, { skip }, async (t) => {
+		const home = sandbox(t);
+		const server = await startServer(["**answer-one**", "second-reply", "resumed-reply"].map((text) => ({ text: [text] })), home);
+		t.after(() => server.stop());
+		const fixture = {
+			baseUrl: server.baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "fixture-model" }],
+		};
+		writeFileSync(join(home, "agent", "models.json"), JSON.stringify({ providers: { fixture } }));
+		const flags = '--model fixture/fixture-model --session-dir "$HOME/sessions"';
+		await terminal(runtime, home, flags + ' --run-manifest "$HOME/run.json"', [
+			["clear/exit", "첫 질X\x7f문😀\x1b[D!\r"],
+			["answer-one", "다음 질문\r"],
+			["second-reply", "\x04"],
+		]);
+		const manifest = JSON.parse(readFileSync(join(home, "run.json"), "utf8"));
+		assert.equal(manifest.runtime, runtime);
+		assert.equal(manifest.mode, "interactive");
+		const resumed = await terminal(runtime, home, flags + " --resume -p resume-question", [["첫 질문", "\r"]]);
+		assert.match(resumed, /resumed-reply/);
+		const requests = await server.requests();
+		assert.equal(requests.length, 3);
+		assert.match(JSON.stringify(requests[1].body.messages), /첫 질문!😀.*answer-one.*다음 질문/);
+		assert.match(JSON.stringify(requests[2].body.messages), /첫 질문!😀.*answer-one.*다음 질문.*second-reply.*resume-question/);
 	});
 }
