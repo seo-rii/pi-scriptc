@@ -1,0 +1,32 @@
+--- a/packages/tui/src/components/markdown.ts
++++ b/packages/tui/src/components/markdown.ts
+@@ -276,5 +276,6 @@
+ 	for (let i = 0; i < tokens.length; i++) {
+ 		// A block's queue entries are contiguous and fill token arrays inside the block.
+-		const arrays = new Set<Token[]>();
++		// The block and queue keep these arrays alive. Only their identity matters here.
++		const arrays = new WeakSet<object>();
+ 		collectTokenArrays(tokens[i], arrays);
+ 		let end = next;
+@@ -297,5 +298,5 @@
+ 
+ /** Add every token array inside block `token` (its children, list items', table cells') to `into`. */
+-function collectTokenArrays(token: Token, into: Set<Token[]>): void {
++function collectTokenArrays(token: Token, into: WeakSet<object>): void {
+ 	const add = (tokens: Token[] | undefined) => {
+ 		if (!tokens) return;
+@@ -497,7 +498,12 @@
+ 		for (let i = 0; i < tokens.length; i++) {
+ 			const token = tokens[i];
+-			const nextTokenType = tokens[i + 1]?.type;
++			const nextTokenType: string | undefined = tokens[i + 1]?.type;
+ 			const reused = reuseBlocks ? (blocks.get(token.raw) ?? previousBlocks?.get(token.raw)) : undefined;
+-			const block = reused ?? { width: -1, nextTokenType, lines: [], highlightedCode: new Map() };
++			const block: RenderedBlock = reused ?? {
++				width: -1,
++				nextTokenType,
++				lines: [],
++				highlightedCode: new Map<string, string[]>(),
++			};
+ 			if (block.width !== width || block.nextTokenType !== nextTokenType) {
+ 				this.renderBlock(block, token, nextTokenType, width, contentWidth);

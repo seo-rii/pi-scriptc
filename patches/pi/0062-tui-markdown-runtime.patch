@@ -1,0 +1,17 @@
+--- a/packages/tui/src/components/markdown.ts
++++ b/packages/tui/src/components/markdown.ts
+@@ -270,5 +270,6 @@
+ 	// lex() normalizes line endings before its block pass; blockTokens() does not.
+ 	lexer.blockTokens(source.replace(/\r\n?/g, "\n"), tokens);
+-	const reusable = Object.keys(tokens.links).length === 0 ? new Map<string, Token>() : undefined;
++	// marked creates links with a null prototype. Read only the keys so scriptc never narrows the link records.
++	const reusable = Object.keys(tokens.links as unknown as Record<string, unknown>).length === 0 ? new Map<string, Token>() : undefined;
+ 	const queue = lexer.inlineQueue;
+ 	const inlineStateClear = () => !lexer.state.inLink && !lexer.state.inRawBlock;
+@@ -491,5 +492,5 @@
+ 		// A reference link resolves through a definition anywhere in the text, so blocks with the same source can render
+ 		// differently; such texts are rare in practice and render without reusing blocks.
+-		const reuseBlocks = Object.keys(tokens.links).length === 0;
++		const reuseBlocks = Object.keys(tokens.links as unknown as Record<string, unknown>).length === 0;
+ 		const previousBlocks = this.blocks?.deref();
+ 		const blocks = new Map<string, RenderedBlock>();
