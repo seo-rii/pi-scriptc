@@ -314,7 +314,6 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	// both catalogs even on first launch without credentials. Finding a saved
 	// OAuth account must not redirect a plain terminal launch to Node.
 	if (terminal) configureNativeCatalog(undefined, false, [], true);
-	if (mode !== "interactive") takeOverStdout();
 
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	const startupSettingsDiagnostics = collectSettingsDiagnostics(startupSettingsManager);
@@ -326,12 +325,15 @@ export async function main(cliArgs: string[], available: StaticExtension[], bund
 	if (parsed.resume && !parsed.noSession && !parsed.session) {
 		const selected = await pickSession(cwd, sessionDir, startupSettingsManager);
 		if (!selected) {
-			restoreStdout();
 			console.log("No session selected");
 			return;
 		}
 		parsed.session = selected;
 	}
+	// Keep the picker on the real terminal. The print-mode guard routes
+	// stdout through stderr, which can lose Unicode and VT control sequences
+	// on Windows. Start protecting protocol output once the picker has closed.
+	if (mode !== "interactive") takeOverStdout();
 	const sessionManager = await createSessionManager(parsed, cwd, sessionDir);
 	if (parsed.name !== undefined) {
 		const name = normalizeSessionName(parsed.name);
