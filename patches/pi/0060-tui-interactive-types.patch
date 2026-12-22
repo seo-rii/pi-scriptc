@@ -93,7 +93,7 @@
 +		let count = 0;
  		const reasons = new Set<string>();
 -		for (const transformation of dropped) {
-+		for (const raw of transformations) {
++		for (const raw of transformations as unknown[]) {
 +			if (typeof raw !== "object" || raw === null) continue;
 +			const transformation = raw as Record<string, unknown>;
 +			if (transformation.type !== kind.droppedType) continue;
