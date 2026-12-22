@@ -140,6 +140,19 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(messages[0].stopReason, "stop");
 	});
 
+	test(`${runtime} retains Anthropic session affinity and reasoning through request preparation`, { skip }, async (t) => {
+		const compat = { sendSessionAffinityHeaders: true, sessionAffinityFormat: "openrouter" };
+		const { requests, messages, code, stderr } = await runProvider(t, runtime, {
+			api: "anthropic-messages", turns: [reply()], model: { id: params.model, reasoning: true, compat },
+			args: ["--thinking", "low"],
+		});
+		assert.equal(code, 0, stderr);
+		assert.equal(requests.length, 1, messages.at(-1)?.errorMessage);
+		assert.ok(requests[0].headers["x-session-id"]);
+		assert.equal(requests[0].body.thinking.type, "enabled");
+		assert.equal(requests[0].body.thinking.budget_tokens, 2048);
+	});
+
 	test(`${runtime} reports Anthropic streams truncated before message_stop`, { skip }, async (t) => {
 		const { messages } = await runWorker(t, runtime, [reply().split("event: message_stop")[0]]);
 		assert.equal(messages[0].stopReason, "error");
