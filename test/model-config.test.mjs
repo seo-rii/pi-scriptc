@@ -23,7 +23,8 @@ before(async () => {
 		stdin: {
 			resolveDir: join(root, ".stage/pi/packages/coding-agent/src"),
 			contents: `
-				export { ModelConfig, ModelsConfigSchema } from "./core/model-config.ts";
+				export { ModelConfig } from "./core/model-config.ts";
+				export { ModelsConfigSchema } from "./core/model-config-schema.ts";
 				export { Check } from "./pi-scriptc/model-check.ts";
 			`,
 		},

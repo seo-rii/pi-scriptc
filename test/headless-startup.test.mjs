@@ -61,8 +61,8 @@ test("loading worker services omits interactive renderers, HTTP dispatcher and s
 });
 
 // The services above can stay small while an import in src/worker loads the terminal for every mode. Follow only
-// static imports from the worker's entry. Dynamic ones load when a screen opens.
-test("print, JSON and RPC startup loads no interactive screen, editor or Markdown parser", async () => {
+// static imports from the worker's entry. Dynamic ones load when a screen opens or models.json is invalid.
+test("print, JSON and RPC startup loads no terminal modules or models.json schema", async () => {
 	const entry = "src/worker/cli.ts";
 	const { metafile } = await esbuild.build({
 		absWorkingDir: root,
@@ -84,9 +84,9 @@ test("print, JSON and RPC startup loads no interactive screen, editor or Markdow
 			if (kind !== "dynamic-import" && !importers.has(path)) importers.set(path, file);
 		}
 	}
-	const terminal = /\/marked\/|\/tui\/src\/(?:index|tui-(?:alt|main)-screen|components\/(?:editor|markdown))\.ts$|\/interactive-mode\.ts$|\/startup-ui\.ts$/;
-	assert.ok(Object.keys(metafile.inputs).filter((file) => terminal.test(file)).length >= 5, "the worker contains the terminal");
-	const loaded = [...importers.keys()].filter((file) => terminal.test(file)).map((file) => {
+	const deferred = /\/marked\/|\/tui\/src\/(?:index|tui-(?:alt|main)-screen|components\/(?:editor|markdown))\.ts$|\/interactive-mode\.ts$|\/startup-ui\.ts$|\/typebox\/build\/schema\/|\/(?:model-config-schema|pi-ai-schemas)\.ts$/;
+	assert.ok(Object.keys(metafile.inputs).filter((file) => deferred.test(file)).length >= 100, "the worker contains them");
+	const loaded = [...importers.keys()].filter((file) => deferred.test(file)).map((file) => {
 		const chain = [file];
 		while (importers.get(chain[0])) chain.unshift(importers.get(chain[0]));
 		return chain.join(" -> ");

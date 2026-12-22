@@ -82,9 +82,9 @@ jobs:
         run: node --test test/ext-host.test.mjs
 
       # esbuild only: the import graph and service startup, without a built worker.
-      - name: Headless startup (no terminal modules for print, JSON and RPC)
+      - name: Headless startup and models.json (no terminal modules or schema for print, JSON and RPC)
         if: ${{ !cancelled() }}
-        run: node --test test/headless-startup.test.mjs
+        run: node --test test/headless-startup.test.mjs test/model-config.test.mjs
 
       - name: ignore-lite adapter (differential against the npm package; native vs Node)
         if: ${{ !cancelled() }}

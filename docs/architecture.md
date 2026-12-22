@@ -112,7 +112,7 @@ only when Pi needs to compare package versions. The build compiles the six funct
 `src/worker/load-semver.cjs` with `--npm-static semver`.
 
 When reading `models.json`, the worker runs the generated `Check` first. Only if validation fails does it
-call `Errors` with the original schema for diagnostics. The [generator](../scripts/gen-model-check.mjs)
+load the original schema and TypeBox's `Errors` for diagnostics (patch 0067). The [generator](../scripts/gen-model-check.mjs)
 looks for fields with identical names and constraints across providers, models and overrides. It inserts
 TypeBox references only in the copy used for compilation, so those checks appear once in the generated code.
 
