@@ -303,13 +303,14 @@ Linux x64 검증 결과는 `out/conformance/report.json`과 `out/probes/report.j
   정규화해 비교했고 결과가 일치했다. `rpc-abort`는 취소 시점이 달라 각 런타임의 중단 동작만 확인했다.
   전체 43개 검사를 통과했다.
 - [컴파일러 검사](docs/probes.md) 15개가 기대값과 맞았다. 알려진 출력 차이와 빌드 실패도 포함한다.
-- `node --test --test-concurrency=1 test/*.test.mjs`로 워커와 어댑터 등 149개 검사,
-  `python3 -B test/benchmark_no_node_test.py -v`로 벤치마크 검사 10개를 통과했다.
+- `test/*.test.mjs` 26개 파일을 두 그룹으로 나눠 실행했다. 어댑터·번들 검사 93개와 릴리스 통합 검사 120개,
+  총 213개가 모두 통과했다. 전체를 한 번에 실행하려면 `node --test --test-concurrency=1 test/*.test.mjs`를 쓴다.
+  `python3 -B test/benchmark_no_node_test.py -v`로 벤치마크 검사 10개도 통과했다.
 - [자동 압축 저장 오류](docs/benchmark.md#한-세션에서-rpc-500턴)를 수정한 뒤 Node와 일반 네이티브 워커가
   압축·재시도 시나리오 11개를 각각 통과했다. [회귀 테스트](test/native-compaction.test.mjs)는 컨텍스트 초과 후
   한 번만 재시도하고 다음 요청에도 요약을 유지하는지 확인한다.
-- 벤치마크에 사용한 실행 파일은 일반 빌드 68.48 MiB, PGO 빌드 58.85 MiB다. 이 머신에서 각각 약 16분과 30분 걸렸다.
-  일반 빌드의 출력에는 디버깅용 심볼과 LLVM 중간 파일이 포함되지 않는다.
+- TUI와 새 제공자를 지원하는 일반 빌드의 `pi-native`는 72.1 MiB다. `pi-package/`와 `pi-ext-host.mjs`는 별도다.
+  이전 벤치마크에서 실행 파일은 일반 빌드 68.48 MiB, PGO 빌드 58.85 MiB였고 빌드에 각각 약 16분과 30분 걸렸다.
 - 정확성: scriptc가 오류 없이 다르게 만드는 곳(layout 복사, SC6001)을 전수 조사했고, 결과가 달라지는 세 곳 중 둘을
   patch로 고쳤다. 나머지 하나는 문서화했다. [docs/scriptc-findings.md](docs/scriptc-findings.md) 1.6
 
