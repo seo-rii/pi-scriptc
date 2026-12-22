@@ -110,8 +110,9 @@ directory when moving a build. Include `icudt*.dat` if the compiler emitted it.
 Use `--node-only` to build the Node bundle and extension host or `--native-only` for a native build.
 The default build strips symbols and removes intermediate LLVM files. Add `--debug-artifacts` to keep them.
 
-For a Linux build optimized for the host machine, install Clang, `ld.lld` and the util-linux
-`script` command, then run the following command.
+For a Linux build optimized for the host machine, install Clang with its profile runtime
+(`libclang-rt-dev` on Debian and Ubuntu), `ld.lld` and the util-linux `script` command. Then run the following
+command.
 
 ```bash
 node scripts/build-worker.mjs --pgo

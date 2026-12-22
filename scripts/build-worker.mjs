@@ -9,6 +9,7 @@
 // The native build needs toolchain/ (npm ci --prefix toolchain) and takes several minutes.
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCliHost } from "./build-cli-host.mjs";
@@ -58,6 +59,17 @@ if (pgo && !process.env.SCRIPTC_LINKER) {
 }
 if (pgo && !spawnSync("script", ["--version"], { encoding: "utf8" }).stdout?.includes("util-linux")) {
 	throw new Error("Install util-linux script for --pgo. Its training uses the worker in a terminal.");
+}
+// The instrumented build links only after a long compilation, so check that Clang has its profile runtime first.
+if (pgo) {
+	const probe = fs.mkdtempSync(join(tmpdir(), "pi-pgo-"));
+	const { status, stderr } = spawnSync(process.env.SCRIPTC_LINKER ?? "clang", ["-fprofile-generate", "-x", "c", "-", "-o", join(probe, "probe")], {
+		input: "int main(void) { return 0; }\n", encoding: "utf8",
+	});
+	fs.rmSync(probe, { recursive: true, force: true });
+	if (status !== 0) {
+		throw new Error(`Install Clang and its profile runtime (libclang-rt-dev on Debian and Ubuntu) for --pgo.\n${stderr ?? ""}`);
+	}
 }
 
 // bundle.mjs passes an isolated entry with its own imports. Never replace the normal registry for this build.
