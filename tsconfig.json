@@ -279,7 +279,7 @@
 			"@earendil-works/pi-ai/providers/all": [
 				"./.stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts"
 			],
-			"pi-scriptc-tui-terminal": [
+			"pi-scriptc-tui-platform": [
 				"./.stage/pi/packages/tui/src/pi-scriptc/terminal-native.ts"
 			],
 			"@anthropic-ai/sdk": [

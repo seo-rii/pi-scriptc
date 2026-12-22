@@ -3,7 +3,7 @@
 // the compiler's undici shim. The build fails with SC2020 "the event 'data' with conflicting argument types", reported
 // at the shim (shims/undici/core/readable.ts), never at the class that causes it.
 //   scriptc build test/scriptc-repros/event-name-signature-program-wide.ts -o /tmp/repro   -> SC2020 at the shim
-// In Pi: tui's StdinBuffer through the @earendil-works/pi-tui barrel (patch 0020 substitutes it in the native profile).
+// In Pi: tui's StdinBuffer through the @earendil-works/pi-tui barrel (patch 0020 gives its keys a separate event in the native profile).
 import { EventEmitter } from "node:events";
 import * as undici from "undici";
 

@@ -1,33 +1,64 @@
-diff -u a/packages/tui/src/index.ts b/packages/tui/src/index.ts
 --- a/packages/tui/src/index.ts
 +++ b/packages/tui/src/index.ts
-@@ -123,10 +123,17 @@
- } from "./program-resume.ts";
- // Program status reporting (OSC 7501)
- export { formatProgramStatus, type ProgramStatus } from "./program-status.ts";
--// Input buffering for batch splitting
--export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
--// Terminal interface and implementations
--export { isAppleTerminalSession, ProcessTerminal, type Terminal } from "./terminal.ts";
-+// Input buffering for batch splitting, and the terminal interface and implementations.
-+// pi-scriptc: through "pi-scriptc-tui-terminal" (./terminal-exports.ts), so that a profile without the interactive
-+// terminal can leave StdinBuffer and ProcessTerminal out (see scripts/stage.mjs, substitutions).
-+export {
-+	isAppleTerminalSession,
-+	ProcessTerminal,
-+	StdinBuffer,
-+	type StdinBufferEventMap,
-+	type StdinBufferOptions,
-+	type Terminal,
-+} from "pi-scriptc-tui-terminal";
- // Terminal colors
- export {
- 	parseTerminalColorSchemeReport,
-diff -u a/packages/tui/src/terminal-exports.ts b/packages/tui/src/terminal-exports.ts
---- /dev/null
-+++ b/packages/tui/src/terminal-exports.ts
-@@ -0,0 +1,4 @@
-+// pi-scriptc: what index.ts re-exports from stdin-buffer.ts and terminal.ts, in one module that a build profile
-+// can substitute (scripts/stage.mjs, "pi-scriptc-tui-terminal").
-+export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
-+export { isAppleTerminalSession, ProcessTerminal, type Terminal } from "./terminal.ts";
+@@ -112,5 +112,5 @@
+ export { type RenderLatexOptions, renderLatex } from "./latex.ts";
+ // Native platform integration
+-export { getNativeClipboard, type NativeClipboard } from "./native-platform.ts";
++export { getNativeClipboard, type NativeClipboard } from "pi-scriptc-tui-platform";
+ export { oklabToOkhslLightness } from "./oklab.ts";
+ // Program resume reporting (OSC 7577)
+--- a/packages/tui/src/native-platform.ts
++++ b/packages/tui/src/native-platform.ts
+@@ -4,4 +4,6 @@
+ 
+ const cjsRequire = createRequire(import.meta.url);
++
++export const TERMINAL_KEY_EVENT = "data";
+ 
+ export type ModifierKey = "shift" | "command" | "control" | "option";
+--- a/packages/tui/src/native-modifiers.ts
++++ b/packages/tui/src/native-modifiers.ts
+@@ -1,3 +1,4 @@
+-import { getNativePlatformHelper, type ModifierKey } from "./native-platform.ts";
++import { getNativePlatformHelper } from "pi-scriptc-tui-platform";
++import type { ModifierKey } from "./native-platform.ts";
+ 
+ export type { ModifierKey } from "./native-platform.ts";
+--- a/packages/tui/src/stdin-buffer.ts
++++ b/packages/tui/src/stdin-buffer.ts
+@@ -19,4 +19,5 @@
+ 
+ import { EventEmitter } from "events";
++import { TERMINAL_KEY_EVENT } from "pi-scriptc-tui-platform";
+ 
+ const ESC = "\x1b";
+@@ -295,5 +296,5 @@
+ 
+ export type StdinBufferEventMap = {
+-	data: [string];
++	[TERMINAL_KEY_EVENT]: [string];
+ 	paste: [string];
+ };
+@@ -450,5 +451,5 @@
+ 
+ 		this.pendingKittyPrintableCodepoint = parseUnmodifiedKittyPrintableCodepoint(sequence);
+-		this.emit("data", sequence);
++		this.emit(TERMINAL_KEY_EVENT, sequence);
+ 	}
+ 
+--- a/packages/tui/src/terminal.ts
++++ b/packages/tui/src/terminal.ts
+@@ -3,5 +3,5 @@
+ import { setKittyProtocolActive } from "./keys.ts";
+ import { isNativeModifierPressed } from "./native-modifiers.ts";
+-import { getNativePlatformHelper } from "./native-platform.ts";
++import { getNativePlatformHelper, TERMINAL_KEY_EVENT } from "pi-scriptc-tui-platform";
+ import {
+ 	formatProgramStatus,
+@@ -250,5 +250,5 @@
+ 
+ 		// Forward individual sequences to the input handler
+-		this.stdinBuffer.on("data", (sequence) => {
++		this.stdinBuffer.on(TERMINAL_KEY_EVENT, (sequence) => {
+ 			if (isProgramStatusReply(sequence)) {
+ 				if (this.programStatusQueryPending) {

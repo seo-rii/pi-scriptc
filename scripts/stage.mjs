@@ -217,10 +217,10 @@ const substitutions = [
 		native: ".stage/pi/packages/ai/src/pi-scriptc/providers-all-native.ts",
 	},
 	{
-		// patch 0020: StdinBuffer and ProcessTerminal, the interactive terminal. Not in the headless profile; StdinBuffer's
-		// string "data" event would conflict with the Uint8Array "data" events of streams (docs/scriptc-findings.md).
-		specifier: "pi-scriptc-tui-terminal",
-		real: ".stage/pi/packages/tui/src/terminal-exports.ts",
+		// Patch 0020 keeps Pi's terminal and editor, replacing the optional Node
+		// platform helpers and separating keyboard events from byte streams.
+		specifier: "pi-scriptc-tui-platform",
+		real: ".stage/pi/packages/tui/src/native-platform.ts",
 		native: ".stage/pi/packages/tui/src/pi-scriptc/terminal-native.ts",
 	},
 ];
