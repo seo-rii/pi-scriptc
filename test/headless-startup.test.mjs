@@ -60,6 +60,61 @@ test("loading worker services omits interactive renderers, HTTP dispatcher and s
 	assert.deepEqual(modules.filter((name) => unwanted.test(name)), []);
 });
 
+// The services above can stay small while an import in src/worker loads the terminal for every mode. Follow only
+// static imports from the worker's entry. Dynamic ones load when a screen opens or models.json is invalid.
+test("print, JSON and RPC startup loads no terminal modules or models.json schema", async () => {
+	const entry = "src/worker/cli.ts";
+	const { metafile } = await esbuild.build({
+		absWorkingDir: root,
+		entryPoints: [entry],
+		outfile: join(work, "worker.mjs"),
+		bundle: true,
+		write: false,
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		tsconfig: join(root, "tsconfig.json"),
+		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
+		plugins: [keepPiAiSideEffects],
+		metafile: true,
+	});
+	const importers = new Map([[entry, undefined]]);
+	for (const file of importers.keys()) {
+		for (const { path, kind } of metafile.inputs[file]?.imports ?? []) {
+			if (kind !== "dynamic-import" && !importers.has(path)) importers.set(path, file);
+		}
+	}
+	const deferred = /\/marked\/|\/tui\/src\/(?:index|tui-(?:alt|main)-screen|components\/(?:editor|markdown))\.ts$|\/interactive-mode\.ts$|\/startup-ui\.ts$|\/typebox\/build\/schema\/|\/(?:model-config-schema|pi-ai-schemas)\.ts$/;
+	assert.ok(Object.keys(metafile.inputs).filter((file) => deferred.test(file)).length >= 100, "the worker contains them");
+	const loaded = [...importers.keys()].filter((file) => deferred.test(file)).map((file) => {
+		const chain = [file];
+		while (importers.get(chain[0])) chain.unshift(importers.get(chain[0]));
+		return chain.join(" -> ");
+	});
+	assert.deepEqual(loaded, []);
+});
+
+// scriptc compiles every module an import() refers to, even behind a condition that is always false. Bundle without
+// the variant's constants, so that esbuild does not drop such an import() either.
+test("the entry of the builds without a terminal refers to no terminal modules", async () => {
+	const { metafile } = await esbuild.build({
+		absWorkingDir: root,
+		entryPoints: ["src/worker/cli-headless.ts"],
+		outfile: join(work, "worker-headless.mjs"),
+		bundle: true,
+		write: false,
+		platform: "node",
+		format: "esm",
+		target: "node22",
+		tsconfig: join(root, "tsconfig.json"),
+		external: ["@silvia-odwyer/photon-node", "bufferutil", "utf-8-validate", "kerberos", "supports-color"],
+		plugins: [keepPiAiSideEffects],
+		metafile: true,
+	});
+	const terminal = /\/marked\/|\/tui\/src\/(?:index|tui-(?:alt|main)-screen|components\/(?:editor|markdown))\.ts$|\/interactive-mode\.ts$|\/startup-ui\.ts$|\/session-picker\.ts$/;
+	assert.deepEqual(Object.keys(metafile.inputs).filter((file) => terminal.test(file)), []);
+});
+
 test("Unicode width and shared segmenters still work when requested", () => {
 	assert.equal(services.visibleWidth("a한👩‍💻"), 5);
 	assert.equal(services.getGraphemeSegmenter(), services.getGraphemeSegmenter());

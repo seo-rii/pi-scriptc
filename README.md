@@ -36,9 +36,27 @@ Set-Location .\pi-native-v0.2.0-windows-x64
 .\pi-native.exe
 ```
 
-Keep the executable, `icudt78l.dat`, `pi-package/` and `pi-ext-host.mjs` together. To run Pi from
-any directory, add the extracted directory to your `PATH`. You can check the bundled Pi version with
-`pi-native --version`. The release tag and `BUILD-INFO.json` identify pi-scriptc itself.
+### Choose an archive
+
+Releases after v0.2.0 come in four variants for each platform. If you are not sure, take the one without a suffix.
+
+| Archive name ends with | Interactive terminal and `--resume` picker | Features that use Node |
+| --- | --- | --- |
+| `linux-x64`, `windows-x64` | Yes | Yes, once Node is installed |
+| `-headless` | No | Yes, once Node is installed |
+| `-no-node` | Yes | No |
+| `-headless-no-node` | No | No |
+
+The features that use Node are extensions loaded from files or packages, `--node-tui`, `auth`, OAuth accounts,
+`--list-models` and image conversion. All variants run print, JSON and RPC modes, sessions, HTML export and
+compiled extensions natively. A command that needs a missing part ends with a message that says so.
+
+### First steps
+
+Keep all files of the archive together. The executable needs `pi-package/`, `pi-ext-host.mjs` and `icudt78l.dat`,
+as far as the variant has them. To run Pi from any directory, add the extracted directory to your `PATH`.
+You can check the bundled Pi version with `pi-native --version`. The release tag and `BUILD-INFO.json` identify
+pi-scriptc itself.
 If you still see an error about the Pi CLI host at startup, run the executable in the extracted
 directory directly. Its `--help` output should list `--node-tui`.
 
@@ -109,15 +127,20 @@ directory when moving a build. Include `icudt*.dat` if the compiler emitted it.
 
 Use `--node-only` to build the Node bundle and extension host or `--native-only` for a native build.
 The default build strips symbols and removes intermediate LLVM files. Add `--debug-artifacts` to keep them.
+Add `--variant headless`, `--variant no-node` or `--variant headless-no-node` to build one of the
+[smaller variants](#choose-an-archive).
 
-For a Linux build optimized for the host machine, install Clang and `ld.lld` and run the following command.
+For a Linux build optimized for the host machine, install Clang 19 or later with its profile
+runtime (`libclang-rt-dev` on Debian and Ubuntu), `ld.lld` and the util-linux `script` command. Then run the
+following command.
 
 ```bash
 node scripts/build-worker.mjs --pgo
 ```
 
 The first compilation instruments the worker. It writes a file using a local mock server, resumes the session
-over RPC, then reads and edits the file. The second compilation uses that profile to lay out frequently
+over RPC, then reads and edits the file. It also reopens a conversation in both terminal modes to type,
+scroll, stream replies and run tools. The second compilation uses that profile to lay out frequently
 executed code together. Training runs offline. See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
 
 ## Bundle your own extensions
@@ -212,6 +235,19 @@ out/native/pi-native --export ./session.jsonl report.html
 - `--export` writes a standalone HTML file. The default name is `pi-session-<name>.html` in the current directory.
   Check the contents before sharing it because the file includes the conversation and tool results.
 
+### Project trust
+
+A project can carry its own extensions, settings, skills and prompts in `.pi/` and `.agents/skills`. The
+interactive UI asks before loading them. Print, JSON and RPC modes cannot ask, so they skip these files until
+you decide, as stock Pi does.
+
+- `--approve` loads the project's files for one run. `--no-approve` ignores them even if you saved trust.
+- To save a decision, answer the prompt in the interactive UI or use `/trust` there.
+- `"defaultProjectTrust": "always"` in your own `settings.json` trusts every project without a decision.
+
+Releases up to v0.2.0 loaded project files in these modes without a decision. Add `--approve` to scripts that
+depend on them.
+
 ### OAuth
 
 Sign in from a terminal. These commands use an OpenAI Codex account.
@@ -264,7 +300,8 @@ After building both workers, run the startup, model, adapter and conformance tes
 ```bash
 node --test --test-concurrency=1 test/headless-startup.test.mjs test/model-config.test.mjs \
   test/rpc-history.test.mjs test/openai-lite.test.mjs test/semver.test.mjs test/ext-host.test.mjs
-node --test test/conformance.test.mjs test/native-compaction.test.mjs
+node --test test/conformance.test.mjs test/native-compaction.test.mjs test/project-trust.test.mjs \
+  test/native-fences.test.mjs
 ```
 
 The following tests use temporary home directories and local mock servers. On Linux, install `script`

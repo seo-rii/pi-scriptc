@@ -4,8 +4,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { artifactDir } from "./package-dir.ts";
+import { HAS_NODE_HOSTS } from "./variant.ts";
 
 export function runBundle(args: string[]): void {
+	if (!HAS_NODE_HOSTS) {
+		console.error("This build does not use Node. Run npm run bundle in the pi-scriptc checkout.");
+		process.exit(1);
+	}
 	const root = process.env.PI_SCRIPTC_ROOT || resolve(artifactDir, "../..");
 	const script = join(root, "scripts", "bundle.mjs");
 	if (!existsSync(script) || !existsSync(join(root, "src", "worker", "cli.ts")) ||

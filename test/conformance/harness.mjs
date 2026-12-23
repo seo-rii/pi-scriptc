@@ -3,11 +3,14 @@
 // stream, the requests the provider received, the files left in the working directory and the session file.
 //
 // Everything the harness needs is in this file and plain Node (>= 22): it runs the same on Linux and Windows.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const isWindows = process.platform === "win32";
@@ -18,6 +21,12 @@ export const binaries = {
 	native: path.join(outDir, "native", isWindows ? "pi-native.exe" : "pi-native"),
 	extHost: path.join(outDir, "native", "pi-ext-host.mjs"),
 };
+
+/** The variant (scripts/variants.mjs) of the native build, or of a release archive unpacked in its place. */
+export function nativeVariant() {
+	const file = ["build.json", "BUILD-INFO.json"].map((name) => path.join(outDir, "native", name)).find((name) => fs.existsSync(name));
+	return file ? JSON.parse(fs.readFileSync(file, "utf8")).variant : "full";
+}
 
 export function sha256File(file) {
 	return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -106,7 +115,9 @@ function listFiles(dir, base = dir) {
 
 /**
  * Run one worker build on a scenario.
- * scenario: { name, turns, args, files?, settings?, rpc?: [{ send, until? }], timeoutMs?, steps?: [{ args, rpc? }] }
+ * scenario: { name, turns, args, files?, agentFiles?, settings?, rpc?: [{ send, until? }], timeoutMs?, steps?: [{ args, rpc?, terminal? }] }
+ * A step with `terminal` runs in a pseudo-terminal and sends its keys. See runTerminal.
+ * files are written to the working directory, agentFiles to the agent directory. "{cwd}" in their JSON strings is the working directory.
  * An rpc `send` may be a function of the records seen so far (to answer an extension_ui_request by id).
  * `until` matches only new records after that send. rpcMs measures each send through its matching record.
  * The stock Pi CLI has its own Node entry point and does not accept the worker's --run-manifest flag.
@@ -118,12 +129,17 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 	const agentDir = path.join(work, "agent");
 	const sessionDir = path.join(work, "sessions");
 	fs.mkdirSync(cwd, { recursive: true });
-	for (const [file, content] of Object.entries(scenario.files ?? {})) {
-		fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
-		fs.writeFileSync(path.join(cwd, file), content);
-	}
+	const cwdInJson = JSON.stringify(fs.realpathSync(cwd)).slice(1, -1);
+	const writeFiles = (dir, files) => {
+		for (const [file, content] of Object.entries(files ?? {})) {
+			fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+			fs.writeFileSync(path.join(dir, file), content.replaceAll("{cwd}", cwdInJson));
+		}
+	};
+	writeFiles(cwd, scenario.files);
 	const server = await startServer(scenario.turns, work);
 	writeAgentDir(agentDir, server.baseUrl, scenario.settings, scenario.modelCompat);
+	writeFiles(agentDir, scenario.agentFiles);
 	const runs = [];
 	let requests = null;
 	try {
@@ -152,7 +168,58 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 	return { work, cwd, agentDir, runs, requests, files: listFiles(cwd), sessions };
 }
 
+/**
+ * Run a shell command in a 120x40 pseudo-terminal, using the util-linux `script` command.
+ * steps: [[text, keys]]. Each step waits for its text, ignoring output that an earlier step matched, then sends the
+ * keys. An empty text waits for any new output, so single keys are drawn one at a time. After the last step the
+ * command must exit with 0 and leave the terminal settings as they were, including echo and line editing.
+ * The command gets env.PATH. `script` and `stty` come from the caller's own PATH.
+ */
+export async function runTerminal(command, steps, { cwd, env, timeoutMs = 25_000 }) {
+	const shell = [
+		"stty cols 120 rows 40",
+		"before=$(stty -g)",
+		`PATH="$COMMAND_PATH" ${command}`,
+		"status=$?",
+		'[ "$(stty -g)" = "$before" ] || { echo "Terminal settings changed"; exit 125; }',
+		'exit "$status"',
+	].join("\n");
+	const child = spawn("script", ["-qefc", shell, "/dev/null"], {
+		cwd,
+		env: { ...env, PATH: process.env.PATH, COMMAND_PATH: env.PATH, SHELL: "/bin/sh", TERM: "xterm-256color" },
+		timeout: timeoutMs,
+	});
+	let output = "";
+	let start = 0;
+	let step = 0;
+	child.stdout.setEncoding("utf8").on("data", (chunk) => {
+		output += chunk;
+		// Match across writes and cursor movement, but never match a previous turn.
+		if (step < steps.length && stripVTControlCharacters(output.slice(start)).includes(steps[step][0])) {
+			start = output.length;
+			child.stdin.write(steps[step++][1]);
+		}
+	});
+	child.stderr.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
+	const [code] = await once(child, "close");
+	const display = stripVTControlCharacters(output);
+	const diagnostic = `Waiting for ${steps[step]?.[0] ?? "exit"}\n${display.slice(-1500)}`;
+	assert.equal(code, 0, diagnostic);
+	assert.ok(!child.killed, diagnostic);
+	assert.equal(step, steps.length, diagnostic);
+	return display;
+}
+
 async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss, env }) {
+	if (step.terminal) {
+		const line = [command, ...args].map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ");
+		const stdout = await runTerminal(line, step.terminal, {
+			cwd,
+			env: { ...(env ?? process.env), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", COLORTERM: "truecolor" },
+			timeoutMs,
+		});
+		return { exitCode: 0, signal: null, stdout, stderr: "", records: [] };
+	}
 	const started = performance.now();
 	const child = spawn(command, args, {
 		cwd,

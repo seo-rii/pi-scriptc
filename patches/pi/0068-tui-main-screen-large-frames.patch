@@ -1,0 +1,108 @@
+--- a/packages/tui/src/tui-main-screen.ts
++++ b/packages/tui/src/tui-main-screen.ts
+@@ -19,7 +19,10 @@
+  * the final `flush()` writes any remainder, including the end sequence.
+  */
+ class BoundedTerminalWriter {
+-	private buffer = "";
++	// Collect the chunk's pieces and count their length. scriptc stores strings as UTF-8, so reading the length of
++	// one growing string with non-ASCII text scans all of it on every append.
++	private parts: string[] = [];
++	private bufferedChars = 0;
+ 	private writtenChars = 0;
+ 	private readonly write: (data: string) => void;
+ 
+@@ -32,17 +35,18 @@
+ 	 * @param value Terminal data to write in order; oversized values are split without splitting surrogate pairs.
+ 	 */
+ 	append(value: string): void {
++		const length = value.length;
+ 		let offset = 0;
+-		while (offset < value.length) {
+-			const capacity = MAX_RENDER_WRITE_CHARS - this.buffer.length;
++		while (offset < length) {
++			const capacity = MAX_RENDER_WRITE_CHARS - this.bufferedChars;
+ 			if (capacity === 0) {
+ 				this.flush();
+ 				continue;
+ 			}
+ 
+-			let end = Math.min(value.length, offset + capacity);
++			let end = Math.min(length, offset + capacity);
+ 			if (
+-				end < value.length &&
++				end < length &&
+ 				value.charCodeAt(end - 1) >= 0xd800 &&
+ 				value.charCodeAt(end - 1) <= 0xdbff &&
+ 				value.charCodeAt(end) >= 0xdc00 &&
+@@ -55,9 +59,10 @@
+ 				continue;
+ 			}
+ 
+-			this.buffer += value.slice(offset, end);
++			this.parts.push(end - offset === length ? value : value.slice(offset, end));
++			this.bufferedChars += end - offset;
+ 			offset = end;
+-			if (this.buffer.length === MAX_RENDER_WRITE_CHARS) {
++			if (this.bufferedChars === MAX_RENDER_WRITE_CHARS) {
+ 				this.flush();
+ 			}
+ 		}
+@@ -65,14 +70,15 @@
+ 
+ 	/** Write the current chunk, if any, and retain only its character count for debug output. */
+ 	flush(): void {
+-		if (!this.buffer) return;
+-		this.write(this.buffer);
+-		this.writtenChars += this.buffer.length;
+-		this.buffer = "";
++		if (this.bufferedChars === 0) return;
++		this.write(this.parts.join(""));
++		this.writtenChars += this.bufferedChars;
++		this.parts = [];
++		this.bufferedChars = 0;
+ 	}
+ 
+ 	get length(): number {
+-		return this.writtenChars + this.buffer.length;
++		return this.writtenChars + this.bufferedChars;
+ 	}
+ }
+ 
+@@ -222,11 +228,15 @@
+ 		const reuseEnd = Math.min(this.previousPureRows, pureRows);
+ 		let lines = new Array<string>(rawLines.length);
+ 		const kittyRows = new Set<number>();
++		// Read the fields once: this loop visits every line of the transcript on every frame.
++		const previousRawLines = this.previousRawLines;
++		const previousLines = this.previousLines;
++		const previousKittyRows = this.previousKittyRows.size > 0 ? this.previousKittyRows : undefined;
+ 		for (let i = 0; i < rawLines.length; i++) {
+ 			const raw = rawLines[i]!;
+-			if (i < reuseEnd && raw === this.previousRawLines[i]) {
+-				lines[i] = this.previousLines[i]!;
+-				if (this.previousKittyRows.has(i)) kittyRows.add(i);
++			if (i < reuseEnd && raw === previousRawLines[i]) {
++				lines[i] = previousLines[i]!;
++				if (previousKittyRows?.has(i)) kittyRows.add(i);
+ 				continue;
+ 			}
+ 			// Resolve fake cursors before compositing so overlays and line slicing see plain SGR codes.
+@@ -456,11 +466,14 @@
+ 		// Find first and last changed lines
+ 		let firstChanged = -1;
+ 		let lastChanged = -1;
+-		const maxLines = Math.max(newLines.length, this.previousLines.length);
++		const previousLines = this.previousLines;
++		const previousCount = previousLines.length;
++		const newCount = newLines.length;
++		const maxLines = Math.max(newCount, previousCount);
+ 		for (let i = 0; i < maxLines; i++) {
+ 			// A missing row differs from every line, also from an empty one, so added and removed rows count as changed.
+-			const oldLine = i < this.previousLines.length ? this.previousLines[i] : undefined;
+-			const newLine = i < newLines.length ? newLines[i] : undefined;
++			const oldLine = i < previousCount ? previousLines[i] : undefined;
++			const newLine = i < newCount ? newLines[i] : undefined;
+ 
+ 			if (oldLine !== newLine) {
+ 				if (firstChanged === -1) {

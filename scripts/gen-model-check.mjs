@@ -14,25 +14,13 @@ export async function generateModelCheck(stage, paths) {
 	const { Type, StringKey } = await import(pathToFileURL(requireFromPi.resolve("typebox")).href);
 	const src = join(stage, "packages", "coding-agent", "src");
 	const bundle = join(stage, "models-schema.mjs");
-	// Import only the schema. The filesystem reader, its utilities and our checker
-	// (which does not exist yet) are unused and must have no side effects here.
 	await build({
-		stdin: { contents: 'export { ModelsConfigSchema } from "./core/model-config.ts";', resolveDir: src },
+		stdin: { contents: 'export { ModelsConfigSchema } from "./core/model-config-schema.ts";', resolveDir: src },
 		outfile: bundle,
 		tsconfigRaw: { compilerOptions: { paths } },
 		platform: "node",
 		format: "esm",
 		bundle: true,
-		plugins: [{
-			name: "model-schema-only",
-			setup(builder) {
-				builder.onResolve({ filter: /^\.\.\/(utils\/|pi-scriptc\/model-check\.ts$)/ }, (args) => {
-					if (args.importer === join(src, "core", "model-config.ts")) {
-						return { path: args.path, external: true, sideEffects: false };
-					}
-				});
-			},
-		}],
 	});
 	const { ModelsConfigSchema } = await import(pathToFileURL(bundle).href);
 	rmSync(bundle);

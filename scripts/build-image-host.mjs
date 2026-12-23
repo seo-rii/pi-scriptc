@@ -8,6 +8,7 @@ import { esbuild } from "./build-ext-host.mjs";
 const root = resolve(import.meta.dirname, "..");
 const requireFromPi = createRequire(join(root, "upstream/pi/package.json"));
 
+/** Returns esbuild's metafile. It has no entry for Photon, which is copied. */
 export async function buildImageHost(packageDir) {
 	const dist = join(packageDir, "dist");
 	const photon = join(dist, "photon");
@@ -17,7 +18,9 @@ export async function buildImageHost(packageDir) {
 	for (const file of ["photon_rs_bg.wasm", "LICENSE.md"]) {
 		copyFileSync(join(dirname(entry), file), join(photon, file));
 	}
-	await esbuild.build({
+	const { metafile } = await esbuild.build({
+		absWorkingDir: root,
+		metafile: true,
 		entryPoints: [join(root, "src/image-host/host.mjs")],
 		outfile: join(dist, "image-host.cjs"),
 		bundle: true,
@@ -41,4 +44,5 @@ export async function buildImageHost(packageDir) {
 			},
 		}],
 	});
+	return metafile;
 }

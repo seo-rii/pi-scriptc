@@ -1,0 +1,30 @@
+--- a/packages/coding-agent/src/core/agent-session.ts
++++ b/packages/coding-agent/src/core/agent-session.ts
+@@ -244,11 +244,13 @@
+ 			delayMs: number;
+ 			errorMessage: string;
+ 	  }
+-	| { type: "summarization_retry_attempt_start"; source: "branchSummary" }
+ 	| {
++			// Keep one member per `type`. If two share one, scriptc compares fields instead of `type` when it converts
++			// an event, and takes a tool_execution_start for a tool_execution_update.
+ 			type: "summarization_retry_attempt_start";
+-			source: "compaction";
+-			reason: "manual" | "threshold" | "overflow";
++			source: "branchSummary" | "compaction";
++			/** Set when `source` is "compaction". */
++			reason?: "manual" | "threshold" | "overflow";
+ 	  }
+ 	| { type: "summarization_retry_finished" }
+ 	| { type: "bash_execution_update"; id?: string; delta: string };
+--- a/packages/coding-agent/src/modes/interactive/interactive-mode.ts
++++ b/packages/coding-agent/src/modes/interactive/interactive-mode.ts
+@@ -4034,7 +4034,7 @@
+ 
+ 			case "summarization_retry_attempt_start": {
+ 				this.clearStatusIndicator("retry");
+-				if (event.source === "branchSummary") {
++				if (event.source === "branchSummary" || !event.reason) {
+ 					this.showStatusIndicator(new BranchSummaryStatusIndicator(this.ui));
+ 				} else {
+ 					const colorFn = isEmbeddedStatus(this.editor)

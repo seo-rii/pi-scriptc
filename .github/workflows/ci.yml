@@ -81,6 +81,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test test/ext-host.test.mjs
 
+      # esbuild only: the import graph and service startup, without a built worker.
+      - name: Headless startup and models.json (no terminal modules or schema for print, JSON and RPC)
+        if: ${{ !cancelled() }}
+        run: node --test test/headless-startup.test.mjs test/model-config.test.mjs
+
+      - name: Terminal renderer (output of large and unchanged frames)
+        if: ${{ !cancelled() }}
+        run: node --test test/tui-render.test.mjs
+
       - name: ignore-lite adapter (differential against the npm package; native vs Node)
         if: ${{ !cancelled() }}
         run: node --test test/ignore-lite.test.mjs
@@ -135,11 +144,29 @@ jobs:
           grep -oE "error SC(3002|8005|8010)" "$log" | sort | uniq -c
           ! grep -E "error SC[0-9]+" "$log" | grep -vqE "SC(3002|8005|8010)"
 
+      # The build passes when scriptc defers a statement it cannot compile. The statement then throws at run time.
+      - name: No unreviewed statements that throw in the native worker
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        env:
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: node --test test/native-fences.test.mjs
+
+      - name: Project trust and terminal (stock Pi, Node and native)
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        env:
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: node --test --test-concurrency=1 test/project-trust.test.mjs test/cli-host.test.mjs
+
       - name: Conformance (Node vs native)
         if: ${{ !cancelled() && runner.os != 'Windows' }}
         env:
           PI_SCRIPTC_REQUIRE_NATIVE: "1"
         run: node --test test/conformance.test.mjs
+
+      # The other builds a release ships. release.yml tests their native workers, and native-variant below one of them.
+      - name: Release variants without the terminal or Node hosts (Node workers)
+        if: ${{ !cancelled() }}
+        run: node --test test/variants.test.mjs
 
       - name: Conformance (Node only; Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
@@ -170,6 +197,40 @@ jobs:
             out/native/pi-package
             out/native/pi-native.build.txt
             .stage/stage-manifest.json
+
+  # The native worker with both optional parts left out. It covers every compile-time switch of scripts/variants.mjs.
+  native-variant:
+    name: ubuntu-latest (headless-no-node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Pi's dependencies and the pinned toolchain
+        run: |
+          npm ci --prefix upstream/pi
+          npm ci --prefix toolchain
+
+      - name: Install ripgrep and fd
+        run: sudo apt-get update && sudo apt-get install -y ripgrep fd-find
+
+      - name: Stage Pi (patches + overlays)
+        run: node scripts/stage.mjs
+
+      - name: Build the worker
+        run: node scripts/build-worker.mjs --variant headless-no-node
+
+      - name: Test the variant (Node and native)
+        env:
+          PI_SCRIPTC_OUT: out
+          PI_SCRIPTC_REQUIRE_NATIVE: "1"
+        run: node --test --test-concurrency=1 test/variants.test.mjs test/native-fences.test.mjs test/conformance.test.mjs
 
   # The native Windows worker, built the way that works: cross-compiled on Linux against the win32 runtime pack with
   # the Intl overlay from seo-rii/scriptc-intl-windows installed (SC3002 otherwise), then run on Windows by the next

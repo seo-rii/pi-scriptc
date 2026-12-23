@@ -6,7 +6,8 @@ only the code paths exercised by this repository. Other paths may have additiona
 
 ## 1. Miscompilations and layout issues
 
-Sections 1.1 and 1.2 describe cases where the native build silently produces a different result.
+Sections 1.1 and 1.2 describe cases where the native build silently produces a different result. The one in
+1.3c ends the process.
 
 ### 1.1 Writes disappear when an `Array.map` callback returns different object shapes
 
@@ -55,6 +56,22 @@ In the full program the issue appeared as SC2003 at the call site.
 
 - Reproduce this with [nested-loop-return-undefined.ts](../test/scriptc-repros/nested-loop-return-undefined.ts).
 - The `which` function in cross-spawn-lite returns `""` when it cannot find the executable.
+
+### 1.3c Two union members with the same `type`
+
+When a value is converted to a union at run time, scriptc picks the member by its `type`. If two members
+share one `type`, it compares fields for the **whole** union instead and tries the members with the most fields
+first. A field declared `any` also matches when it is missing. `AgentSessionEvent` had two
+`summarization_retry_attempt_start` members, so a `tool_execution_start` event passed for a
+`tool_execution_update`, which has the same fields plus `partialResult: any`. The next `case` on the event then
+failed with `a narrowed value does not have the type its narrowing proved` and ended the process. In the native
+terminal this happened on **every tool call**. The print, JSON and RPC modes never read those fields.
+
+- Reproduce this with [union-shared-discriminant.ts](../test/scriptc-repros/union-shared-discriminant.ts).
+- Patch 0071 merges the two members into one with an optional `reason`. [cli-host.test.mjs](../test/cli-host.test.mjs)
+  runs the built-in tools in both terminal modes.
+- Of the 78 unions converted this way in the worker's LLVM IR, 27 are compared by fields. This was the only one
+  where a missing `any` field let a value pass for an earlier member.
 
 ### 1.4 EventEmitter signatures must be unique per event name across the program
 
@@ -169,6 +186,7 @@ entry point can check a suspected site in a few seconds.
 | D8 | The native YAML parser rejects a block map containing an explicit `? key` followed by a normal `key:` with `TypeError: expected boolean at $[1].explicitKey`. | Skill and prompt frontmatter (rare) | Recorded as a known difference in [yaml-minimatch-native.test.mjs](../test/yaml-minimatch-native.test.mjs). |
 | D9 | POSIX character classes in globs (e.g. `[[:alpha:]]`) fail in the native build when `@isaacs/nonrecursive-glob-match` destructures a single-element tuple. | Package configuration patterns and `--models` globs (rare) | Recorded in the same [test](../test/yaml-minimatch-native.test.mjs). |
 | D10 | With proper-lockfile-lite, an unhandled fatal signal leaves the lock directory behind. scriptc lacks `process.listeners`, so the adapter cannot implement the full signal-exit behavior. | The next caller can acquire the lock after the stale timeout, as with SIGKILL in the original package. | Documented in the adapter's header comment. |
+| D11 | Native strings are stored as UTF-8. Reading `length` or an index on a string that contains any non-ASCII text scans it from the start and records an index for that string. V8 answers in constant time. | Appending to a string and checking its length in a loop takes quadratic time. | Patch 0068 collects the pieces of terminal output in an array and counts their lengths. See [section 4.2](#42-terminal-editor-and-markdown). |
 
 ## 3. Language and runtime features that blocked the build
 
@@ -257,6 +275,19 @@ enumeration failed at runtime. Patch 0062 enumerates keys through `Record<string
 native renderer probe matched the Node output in 14 comparisons, including streaming updates, changes
 to link targets, tables, Hangul, emoji and line wrapping at widths of 20 and 64 columns.
 
+That probe missed a fence in the complete worker. `marked` builds links and images in one function with
+`title || null`, which the full program compiled to a throw (`SC1042`). The first `[text](url)` in an answer,
+`/changelog` and resuming a session with a link each ended the terminal. Small programs with the same
+version of `marked` compiled the expression. `patches/deps/javascript.json` writes it as `title ? title : null`.
+[native-fences.test.mjs](../test/native-fences.test.mjs) compares the deferred statements in the worker's build log
+with a reviewed list, and [cli-host.test.mjs](../test/cli-host.test.mjs) renders links in the real terminal.
+
+Reopening a long session in `regular` mode was slow in the native terminal. The output writer appended each
+line to one string and read its `length` to keep chunks below 1 MiB, which is quadratic here (D11). Patch 0068
+counts the pieces instead. It also reads the previous frame's fields once per frame, because every line of the
+transcript passes through those loops. Patch 0069 builds a container's line array only after a child changed.
+[tui-render.test.mjs](../test/tui-render.test.mjs) checks the bytes written for large, changed and unchanged frames.
+
 ### 4.3 Handing the terminal back to the editor
 
 In the complete Linux worker, an input callback still received a key after the session picker or
@@ -275,6 +306,9 @@ without redirection. The worker installs the print-mode output guard after the s
 - SC8005 ("calls into Node.js but no libnode pack") can omit the name of the offending module.
   We isolated the causes (Photon types and readline) by bisecting with small entry points for individual tools.
 - `--define` substitutes constants but leaves dead branches in place. Even branches that never execute must compile.
+  This includes modules that only a dead `import()` refers to. In a small program LLVM still removes them, but in the
+  worker they stayed and saved no space. Leave such modules out of the entry point's imports instead, and look for
+  them in the output of `--emit ir`.
 - `scriptc coverage` ran out of memory on the full `openai` SDK. An adapter implements the subset Pi needs.
 - The selector in `scriptc types patch <pkg> <selector> <type>` accepts only the `Name.member` form.
   It rejected `TUnsafe.~unsafe`, `TUnsafe['~unsafe']` and `TUnsafe["~unsafe"]`. Such members require
@@ -304,8 +338,9 @@ compilation rules. We saw two kinds of islands in npm dependencies.
   the available memory even on the full worker.
 - **Gap islands** cover packages that scriptc aims to compile but cannot yet handle completely. The build
   succeeds. Unsupported statements compile to **guards that throw when executed**, called fences
-  ("deferred to runtime" in coverage). Only running the affected path reveals the problem. A fence in
-  module initialization can terminate the program at startup.
+  ("deferred to runtime" in coverage). The build log lists them under "statements defer to run time", and
+  `test/native-fences.test.mjs` fails on any that has not been reviewed. A fence in module initialization
+  can terminate the program at startup.
 
 The table summarizes the Pi worker's coverage report in `reached` mode.
 
@@ -316,6 +351,7 @@ The table summarizes the Pi worker's coverage report in `reached` mode.
 | `hosted-git-info` and `lru-cache` | Gap, resolved | Writing to a record with a dynamic key in `addHost` | **During module initialization.** | The hosted-git-info-lite adapter supplies `fromUrl` and the fields Pi reads. |
 | `cross-spawn`, `which` and `isexe` | Gap, resolved | Nonliteral spawnSync options and using `process.chdir` as a value | Only on Windows. | Use the cross-spawn-lite adapter. Native execution on Windows remains unverified. |
 | `diff` | Gap, resolved | Compound assignment to a field in `formatPatch` | **Yes.** An edit deleting all file contents failed in the native build. | diff-lite re-exports the original package and ports only `formatPatch`. |
+| `marked` | Gap, resolved | `title \|\| null` in the function that builds links and images | **Yes.** Any inline link or image ended the native terminal. | `patches/deps/javascript.json` rewrites the expression. |
 | `yaml` | Gap, remaining | `delete this.directives` | No. Pi uses only `parse(text)` with versions 1.1 and 1.2. | No workaround needed. See [yaml-minimatch-native.test.mjs](../test/yaml-minimatch-native.test.mjs). |
 | `minimatch` | Gap, remaining | A class extending a computed expression in `defaults` | No. Neither Pi nor its dependencies call `defaults`. | No workaround needed. The same test covers this case. |
 | `ignore` | Gap, resolved | The REPLACERS tuple, among other issues | Yes. | Use the ignore-lite adapter. |

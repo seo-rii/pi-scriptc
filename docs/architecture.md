@@ -38,17 +38,19 @@ start a separate process on demand.
 1. Copy `src`, `examples`, `docs` and `package.json` from each package matching `upstream/pi/packages/*` into
    `.stage/pi.next`. Pi normally generates `packages/ai/src/providers/data` from online catalogs and leaves
    it out of Git. The build uses a pinned copy in `vendor/pi-model-data` so every checkout gets the same
-   catalog. The script links the installed dependencies and applies **declaration-only** fixes from
-   `patches/deps/declarations.json` to their `.d.mts` files. The only current fix affects the `'~unsafe'`
-   field of TypeBox's `TUnsafe`. The JavaScript that runs in Node stays unchanged. If a dependency update
-   leaves neither the original text nor the replacement in the file, staging fails.
+   catalog. The script links the installed dependencies and applies two sets of small fixes to them.
+   `patches/deps/declarations.json` changes only `.d.mts` files. Its one fix affects the `'~unsafe'` field of
+   TypeBox's `TUnsafe`. `patches/deps/javascript.json` rewrites single expressions without changing their
+   result, for both the Node and native builds. Its one fix lets scriptc compile the function in `marked`
+   that builds links and images. If a dependency update leaves neither the original text nor the
+   replacement in the file, staging fails.
 2. Apply `patches/pi/*.patch` in filename order with `git apply`. A skipped or rejected patch stops staging.
 3. Copy `overlays/pi/**` over the staged files. The manifest distinguishes replacements from new modules.
 4. Run the [model validator generator](../scripts/gen-model-check.mjs). It imports `ModelsConfigSchema` from
    the new tree and uses TypeBox's `Code` to generate a standalone validator, including the regular expressions
    in the schema.
 5. Generate `tsconfig.json` with the adapter paths and `tsconfig.upstream-sdk.json` with the upstream dependencies.
-6. Record the upstream commit, hashes of the patches, overlays and model validator, dependency declaration fixes
+6. Record the upstream commit, hashes of the patches, overlays and model validator, dependency fixes
    and the hash of the model data manifest in `.stage/stage-manifest.json`. Write `src/generated/build-info.ts`,
    move the prepared tree into `.stage/pi` and generate the static extension registry.
 
@@ -97,16 +99,21 @@ differences from differences in the selected implementations.
 
 The worker's theme and tool renderers import the Pi code they need from `tui/src/pi-scriptc/headless.ts`.
 This keeps the service layer independent of the interactive screen, editor and Markdown parser.
+`src/worker/terminal.ts` imports the terminal UI and the session picker with `import()` when a screen opens, and
+patch 0066 does the same for the project trust prompt. scriptc compiles those modules into the executable but
+runs their top-level code only at that point. `test/headless-startup.test.mjs` follows the static imports from
+`src/worker/cli.ts` and fails if one of them reaches the terminal modules.
 Extensions that import `@earendil-works/pi-tui` directly still see the full public API. The worker creates
 and shares each `Intl.Segmenter` for word and grapheme boundaries on first use.
 
 The worker reuses the settings manager only if the first session keeps the startup directory and project
 trust state. Reading HTTP timeout settings loads just the parser. `semver` builds its regular expressions
 only when Pi needs to compare package versions. The build compiles the six functions loaded by
-`src/worker/load-semver.cjs` with `--npm-static semver`.
+`src/worker/load-semver.cjs` with `--npm-static semver`. Patch 0070 compiles the patterns that decide
+whether a provider error is worth a retry when the first request fails.
 
 When reading `models.json`, the worker runs the generated `Check` first. Only if validation fails does it
-call `Errors` with the original schema for diagnostics. The [generator](../scripts/gen-model-check.mjs)
+load the original schema and TypeBox's `Errors` for diagnostics (patch 0067). The [generator](../scripts/gen-model-check.mjs)
 looks for fields with identical names and constraints across providers, models and overrides. It inserts
 TypeBox references only in the copy used for compilation, so those checks appear once in the generated code.
 
@@ -165,10 +172,14 @@ pages the system needs to load on startup and during tool calls.
    `--profile-generate`.
 2. Run the [training scenario](../scripts/train-worker.mjs) against a local server with dedicated home and
    settings directories. In print mode, the worker writes a file containing Korean text. In RPC mode, it
-   resumes the same session, reads the file and edits it. Training uses separate inputs from the benchmarks
-   and disables automatic extension loading and project context files.
-3. Verify the responses and file contents, merge both processes' profiles and build the final executable
-   with `--profile-use`. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
+   resumes the same session, reads the file and edits it. Then it opens a 24-turn conversation in a
+   pseudoterminal, once per renderer. The fullscreen session types, scrolls, opens a completion list and
+   streams a Markdown reply. The `regular` session also runs tools. Training uses separate inputs from the
+   benchmarks and disables automatic extension loading and project context files.
+   A build without a terminal skips the two terminal sessions.
+3. Verify the responses and file contents, merge the four processes' profiles and build the final executable
+   with `--profile-use`. Drawing the terminal adds up to about 45 times the counts of print and RPC, so their
+   profiles are merged 48 times each. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
    to override the compiler driver. The choice of linker can affect memory measurements.
 4. Remove the temporary directory whether the build succeeds or fails. The distributed worker needs neither
    the profile nor the training server.
@@ -222,8 +233,13 @@ body assembled from Pi's fixed filenames and UTF-8 report data.
 `--resume` requires a terminal. The session picker runs before the worker opens a session or
 initializes providers. Print mode starts redirecting ordinary output only after the picker closes,
 so the Windows console receives the picker's Unicode text and control sequences directly. On cancellation the worker exits successfully. On selection it continues in
-the requested mode, so `--resume -p` opens the picker and prints a single answer. The worker resolves
-project trust for the selected session's working directory before loading project resources.
+the requested mode, so `--resume -p` opens the picker and prints a single answer.
+
+Every mode resolves project trust for the session's working directory before loading project resources.
+`src/worker/project-trust.ts` follows Pi's order: `--approve` or `--no-approve`, a `project_trust` extension,
+the saved decision, then `defaultProjectTrust` from the user's settings. Only the interactive terminal can ask.
+Print, JSON and RPC modes skip the resources of an undecided project, as stock Pi does.
+`test/project-trust.test.mjs` runs the same projects through stock Pi and both workers.
 
 `--node-tui` selects the packaged CLI in `src/worker/cli-host.ts`. The child process inherits the
 terminal and the worker returns its exit code. A saved OAuth account alone never selects that path
@@ -252,9 +268,45 @@ directory nor a `PI_PACKAGE_DIR` override controls which host runs.
 For a conversion, `image-host.cjs` reads the image from stdin, returns the result and exits. The TUI uses
 the same Photon files.
 
-The release archives keep `icudt78l.dat` alongside the executable for ICU, together with the dynamic
-extension host and the full `pi-package/` tree. The [Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
+The release archives keep the parts of `pi-package/` and the dynamic extension host that the variant uses beside the
+executable. Builds with a terminal also need `icudt78l.dat`, ICU's data for word boundaries and number formats. The [Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
 copies the ICU file from the verified runtime pack before packaging.
+
+### Release variants
+
+[`scripts/variants.mjs`](../scripts/variants.mjs) lists the builds a release ships. Each one keeps or leaves out two parts.
+
+| Part | Constant | What a build without it lacks |
+| --- | --- | --- |
+| Terminal | `PI_SCRIPTC_TERMINAL` | The code of Pi's interactive mode, the `--resume` picker and the trust prompt, and `icudt78l.dat` |
+| Node hosts | `PI_SCRIPTC_NODE_HOSTS` | The files `pi-ext-host.mjs`, the packaged Pi CLI and Photon. The worker never looks for Node. |
+
+`build-worker.mjs --variant` passes both constants to the compilers as `process.env` definitions, so a worker does
+not read them from its environment. A constant is not enough to leave code out: scriptc also compiles an `import()`
+behind a condition that is always false. Builds without a terminal therefore start from `src/worker/cli-headless.ts`,
+which does not pass `src/worker/terminal.ts` to `main()`. This leaves out about 310 of 1,266 source files, and
+`test/headless-startup.test.mjs` checks that nothing else refers to them. A command that needs a missing
+part ends with an error. A worker without Node hosts treats a discovered extension as an error,
+as the full worker does when Node is missing, because skipping it could drop a guard the user relies on.
+
+[`scripts/package-release.mjs`](../scripts/package-release.mjs) packs a build from a clean checkout. It reads
+`out/native/build.json`, which the build writes with its variant, target and bundled npm packages. The archive
+gets a `README.txt` and `licenses/` for that variant, and a `BUILD-INFO.json` with the commit, the checksums and the
+oldest glibc version that can run the worker.
+
+```bash
+node scripts/build-worker.mjs --pgo --variant headless
+node scripts/package-release.mjs --release v1.2.3
+```
+
+The [release workflow](../.github/workflows/release.yml) does this for all variants and tests every packed archive.
+Start it from the Actions tab with a version or push a `v*` tag. It uploads the archives and `SHA256SUMS`
+to a **draft release**. Check the draft and publish it by hand. Linux archives are built on Ubuntu 22.04 with profile-guided
+optimization. Windows archives need the `SCRIPTC_INTL_WINDOWS_TOKEN` secret described in the
+[Windows build](scriptc-findings.md#72-building-the-native-windows-worker-on-linux). Without it, the workflow warns
+and drafts the Linux archives. Build the Windows ones with the commands in that section, pack them with
+`SCRIPTC_INTL_WINDOWS` set to the overlay checkout, then add them and their checksums to the draft.
+Pull requests that change the release scripts run the same builds and tests without a draft.
 
 ## Extensions
 

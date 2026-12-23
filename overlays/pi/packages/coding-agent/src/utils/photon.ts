@@ -17,6 +17,11 @@ export async function runImageHost(
 	operation: string,
 	options?: ImageResizeOptions,
 ): Promise<string> {
+	// scripts/build-worker.mjs --variant sets this at compile time.
+	if (process.env.PI_SCRIPTC_NODE_HOSTS === "0") {
+		process.stderr.write("This build cannot resize or convert images. Use the standard pi-native build.\n");
+		return "";
+	}
 	const native = process.env.PI_SCRIPTC_NATIVE === "1";
 	// Only execute code installed next to this artifact, never in PI_PACKAGE_DIR or the project.
 	const dir = native ? dirname(process.execPath) : dirname(fileURLToPath(import.meta.url));

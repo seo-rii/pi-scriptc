@@ -77,6 +77,10 @@ export function createJiti(_id: string, _options?: Record<string, unknown>): Ext
 
 /** Import one extension module through the host; resolves to the factory Pi's loader runs with the real `pi`. */
 export async function importThroughSidecar(modulePath: string): Promise<ExtensionFactory | undefined> {
+	// scripts/build-worker.mjs --variant sets this at compile time.
+	if (process.env.PI_SCRIPTC_NODE_HOSTS === "0") {
+		throw new Error("This build cannot load extensions from files. Pass --no-extensions, or use the standard pi-native build.");
+	}
 	const connection = sharedConnection();
 	const first = await connection.importPath(modulePath);
 	if (first.kind === "no-factory") return undefined;

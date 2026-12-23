@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { binaries, comparable, firstDifference, root, runScenario, sha256File } from "./conformance/harness.mjs";
+import { variants } from "../scripts/variants.mjs";
+import { binaries, comparable, firstDifference, nativeVariant, root, runScenario, sha256File } from "./conformance/harness.mjs";
 import { scenarios } from "./conformance/scenarios.mjs";
 
 const workRoot = process.env.PI_SCRIPTC_OUT
@@ -45,7 +46,9 @@ fs.mkdirSync(workRoot, { recursive: true });
 
 for (const scenario of scenarios) {
 	if (wantedScenarios && !wantedScenarios.includes(scenario.name)) continue;
-	test(`${scenario.name} [${scenario.level}]`, async (t) => {
+	// E3 extensions run in the Node host. test/variants.test.mjs checks how builds without one refuse them.
+	const skip = scenario.level === "E3" && !variants[nativeVariant()].nodeHosts && "this variant has no extension host";
+	test(`${scenario.name} [${scenario.level}]`, { skip }, async (t) => {
 		const results = {};
 		const entry = { name: scenario.name, level: scenario.level, runtimes: {} };
 		report.scenarios.push(entry);
