@@ -174,13 +174,20 @@ for (const runtime of ["node", "native"]) {
 		const mixed = inspect(["--provider", "local", "--model", "shared"], {
 			providers: { local: {
 				baseUrl, apiKey: "fixture", api: "openai-completions",
+				compat: { imageInput: "assets", sendImageOptInHeader: true },
+				imageModelOverrides: { shared: { name: "Image" } },
+				classifierModelOverrides: { shared: { name: "Decision" } },
 				models: [
 					{ id: "shared", name: "Chat" },
 					{ id: "shared", type: "image", api: "test-images" },
-					{ id: "shared", type: "classifier", api: "test-decisions", contextWindow: 2048 },
+					{
+						id: "shared", type: "classifier", api: "typesafe-system-one", contextWindow: 2048,
+						compat: { sendImageOptInHeader: false },
+					},
 				],
 			} },
 		});
+		assert.doesNotMatch(mixed.warnings, /models\.json error/);
 		assert.equal(mixed.model.name, "Chat");
 		assert.deepEqual(mixed.models, [mixed.model]);
 		// A bad non-chat entry loads the detailed schema lazily. Keep the built-in catalog usable.

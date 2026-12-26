@@ -204,6 +204,8 @@ different form of the same API can change the diagnostic or compile successfully
 | `in Object.prototype` | Build error | Schema compiler | Patch 0003 uses a list of names. |
 | Aliasing a wide record through assignment | SC2021 | Cost calculation tiers | Patch 0005 copies the required values. |
 | Union conversions | SC2003 | Cache control and ls stat | Check for null and use a wrapper. |
+| Conditional spread of a partial classifier record | SC2002 | Pi 1.12 `nonChatModelFromJson` | Patch 0072 builds the classifier first and adds `compat` only if the provider or model supplies it. Model fields take precedence. |
+| Collecting the chat, image and classifier override maps in one array | SC2003 | Pi 1.12 `applyModelsJson` | Patch 0072 tests each map for keys separately, preserving the check for an empty provider. |
 | `readline.createInterface` on child stdout | Requires an island | grep and find | Patch 0011 and `line-reader.ts`. |
 | CommonJS `require` and `createRequire` | SC8005 (requires an island) | provider-env and the extension loader | Patches 0010 and 0014. |
 | `worker_threads` | Requires an island | Image resize worker | The [image-resize.ts overlay](../overlays/pi/packages/coding-agent/src/utils/image-resize.ts) checks images in process and starts a Node helper only for resizing or conversion. |

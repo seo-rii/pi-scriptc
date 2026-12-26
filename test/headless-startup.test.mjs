@@ -247,9 +247,14 @@ test("a startup timeout during extension loading still permits offline model sel
 	assert.deepEqual(created.modelRuntime.getAvailableSnapshot().map((model) => model.id), ["offline"]);
 });
 
+function createModelRuntime(providers) {
+	const agentDir = mkdtempSync(join(work, "catalog-"));
+	const modelsPath = join(agentDir, "models.json");
+	writeFileSync(modelsPath, JSON.stringify({ providers }));
+	return services.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath });
+}
+
 test("model replacements retain the first position and inherit unspecified provider defaults", async () => {
-	const agentDir = join(work, "catalog");
-	mkdirSync(agentDir);
 	const a = { api: "openai-completions", baseUrl: "http://localhost:9001/v1" };
 	const b = { api: "openai-completions", baseUrl: "http://localhost:9002/v1" };
 	const local = {
@@ -259,11 +264,7 @@ test("model replacements retain the first position and inherit unspecified provi
 			{ id: "second", name: "override" }, { id: "first", ...b }, { id: "fourth", api: a.api },
 		],
 	};
-	writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local } }));
-	const runtime = await services.ModelRuntime.create({
-		authPath: join(agentDir, "auth.json"),
-		modelsPath: join(agentDir, "models.json"),
-	});
+	const runtime = await createModelRuntime({ local });
 	assert.equal(runtime.getError(), undefined);
 	assert.deepEqual(runtime.getModels("local").map(({ id, name, baseUrl }) => [id, name, baseUrl]), [
 		["first", "first", b.baseUrl],
@@ -274,8 +275,6 @@ test("model replacements retain the first position and inherit unspecified provi
 });
 
 test("models.json replacements keep chat, image and classifier entries with the same ID separate", async () => {
-	const agentDir = join(work, "catalog-types");
-	mkdirSync(agentDir);
 	const chat = { id: "shared", api: "openai-completions", baseUrl: "http://localhost/chat" };
 	const image = { id: "shared", type: "image", api: "test-images", baseUrl: "http://localhost/image" };
 	const classifier = {
@@ -291,9 +290,7 @@ test("models.json replacements keep chat, image and classifier entries with the 
 			{ id: "other" },
 		],
 	};
-	const modelsPath = join(agentDir, "models.json");
-	writeFileSync(modelsPath, JSON.stringify({ providers: { local } }));
-	const runtime = await services.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath });
+	const runtime = await createModelRuntime({ local });
 	assert.equal(runtime.getError(), undefined);
 	const all = runtime.getAllModels("local");
 	assert.equal(all.length, 4);
@@ -308,6 +305,57 @@ test("models.json replacements keep chat, image and classifier entries with the 
 	assert.deepEqual(runtime.getModels("local").map(({ id, baseUrl }) => [id, baseUrl]), [
 		["shared", chat.baseUrl], ["other", chat.baseUrl],
 	]);
+});
+
+test("System One classifiers inherit only applicable provider compat and prefer model settings", async () => {
+	const classifier = { type: "classifier", api: "typesafe-system-one", contextWindow: 4096 };
+	const provider = { baseUrl: "http://localhost/v1", apiKey: "fixture" };
+	const runtime = await createModelRuntime({
+		local: {
+			...provider,
+			compat: { supportsStore: true, imageInput: "assets", sendImageOptInHeader: true },
+			models: [
+				{ ...classifier, id: "inherited" },
+				{ ...classifier, id: "opt-out", compat: { sendImageOptInHeader: false } },
+				{ ...classifier, id: "images", compat: { imageInput: "images" } },
+			],
+		},
+		disabled: {
+			...provider,
+			compat: { sendImageOptInHeader: false },
+			models: [{ ...classifier, id: "inherited" }],
+		},
+		plain: {
+			...provider,
+			compat: { supportsStore: true },
+			models: [
+				{ ...classifier, id: "plain" },
+				{ ...classifier, id: "model-only", compat: { sendImageOptInHeader: false } },
+			],
+		},
+	});
+	assert.equal(runtime.getError(), undefined);
+	const get = (providerId, id) => runtime.getModelOfType("classifier", providerId, id);
+	assert.deepEqual(get("local", "inherited").compat, { imageInput: "assets", sendImageOptInHeader: true });
+	assert.deepEqual(get("local", "opt-out").compat, { imageInput: "assets", sendImageOptInHeader: false });
+	assert.deepEqual(get("local", "images").compat, { imageInput: "images", sendImageOptInHeader: true });
+	assert.deepEqual(get("disabled", "inherited").compat, { sendImageOptInHeader: false });
+	assert.equal(Object.hasOwn(get("plain", "plain"), "compat"), false);
+	assert.deepEqual(get("plain", "model-only").compat, { sendImageOptInHeader: false });
+});
+
+test("nonempty image or classifier overrides alone count as provider configuration", async () => {
+	for (const field of ["imageModelOverrides", "classifierModelOverrides"]) {
+		const runtime = await createModelRuntime({ local: { [field]: { shared: { name: "custom" } } } });
+		assert.equal(runtime.getError(), undefined, field);
+	}
+	const empty = await createModelRuntime({
+		local: { modelOverrides: {}, imageModelOverrides: {}, classifierModelOverrides: {} },
+	});
+	assert.match(
+		empty.getError(),
+		/Provider local: must specify .*"modelOverrides", "imageModelOverrides", "classifierModelOverrides"/,
+	);
 });
 
 test("extension registration checks conflicts against the original file then loads file changes", async () => {
