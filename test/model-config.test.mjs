@@ -187,6 +187,31 @@ test("JSONC providers stay deeply frozen and independent across reloads", async 
 	assert.equal(first.getProvider("local").models[0].id, "first");
 });
 
+test("the native copy-on-read path keeps all three override maps private", async (t) => {
+	const previous = process.env.PI_SCRIPTC_NATIVE;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_SCRIPTC_NATIVE;
+		else process.env.PI_SCRIPTC_NATIVE = previous;
+	});
+	process.env.PI_SCRIPTC_NATIVE = "1";
+	const path = join(work, "copy-on-read.json");
+	const local = {
+		modelOverrides: { shared: { samplingParams: { nested: [{ value: 1 }] } } },
+		imageModelOverrides: { shared: { output: ["image"] } },
+		classifierModelOverrides: { shared: { contextWindow: 512, compat: { imageInput: "assets" } } },
+	};
+	writeFileSync(path, JSON.stringify({ providers: { local } }));
+	const snapshot = await ModelConfig.load(path);
+	assert.equal(snapshot.getError(), undefined);
+	assert.equal(snapshot.getProvider("missing"), undefined);
+	const first = snapshot.getProvider("local");
+	assert.deepEqual(first, local);
+	first.modelOverrides.shared.samplingParams.nested[0].value = 2;
+	first.imageModelOverrides.shared.output.push("text");
+	first.classifierModelOverrides.shared.compat.imageInput = "images";
+	assert.deepEqual(snapshot.getProvider("local"), local);
+});
+
 test("a schema failure reports required and nested field paths and rejects the whole file", async () => {
 	const path = join(work, "invalid.json");
 	const input = {

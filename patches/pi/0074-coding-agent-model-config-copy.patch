@@ -1,0 +1,63 @@
+diff -u a/packages/coding-agent/src/core/model-config.ts b/packages/coding-agent/src/core/model-config.ts
+--- a/packages/coding-agent/src/core/model-config.ts
++++ b/packages/coding-agent/src/core/model-config.ts
+@@ -1,12 +1,11 @@
+ /** Immutable, credential-blind models.json snapshot. */
+ 
+ import { readFile } from "node:fs/promises";
+-import type { Static } from "typebox";
+ import { Check } from "../pi-scriptc/model-check.ts";
+ import { stripJsonComments } from "../utils/json.ts";
+ import { normalizePath } from "../utils/paths.ts";
+ import { stripBom } from "../utils/text.ts";
+-import type { ModelsConfigSchema, ModelsJsonProvider } from "./model-config-schema.ts";
++import type { ModelsJsonProvider } from "./model-config-schema.ts";
+ 
+ export type {
+ 	ModelsJsonClassifierModelOverride,
+@@ -17,7 +16,7 @@
+ } from "./model-config-schema.ts";
+ 
+ // Generated from ModelsConfigSchema by scripts/gen-model-check.mjs.
+-function checkModelsConfig(value: unknown): value is Static<typeof ModelsConfigSchema> {
++function checkModelsConfig(value: unknown): value is { providers: Record<string, unknown> } {
+ 	return Check(value);
+ }
+ 
+@@ -29,10 +28,10 @@
+ 
+ /** One immutable load of models.json. */
+ export class ModelConfig {
+-	private readonly providers: ReadonlyMap<string, ModelsJsonProvider>;
++	private readonly providers: ReadonlyMap<string, unknown>;
+ 	private readonly error: string | undefined;
+ 
+-	private constructor(providers: ReadonlyMap<string, ModelsJsonProvider>, error?: string) {
++	private constructor(providers: ReadonlyMap<string, unknown>, error?: string) {
+ 		this.providers = providers;
+ 		this.error = error;
+ 	}
+@@ -68,7 +67,7 @@
+ 			return new ModelConfig(new Map(), `Invalid models.json schema:\n${errors}\n\nFile: ${path}`);
+ 		}
+ 
+-		const providers = new Map<string, ModelsJsonProvider>();
++		const providers = new Map<string, unknown>();
+ 		for (const [providerId, provider] of Object.entries(parsed.providers)) {
+ 			// JSON.parse created this entire tree for this snapshot. No caller holds a mutable reference.
+ 			providers.set(providerId, process.env.PI_SCRIPTC_NATIVE === "1" ? provider : deepFreeze(provider));
+@@ -78,9 +77,11 @@
+ 
+ 	getProvider(providerId: string): ModelsJsonProvider | undefined {
+ 		const provider = this.providers.get(providerId);
+-		// scriptc cannot freeze nested JSON maps such as modelOverrides.
+-		// Keep the native snapshot private by copying on read instead.
+-		return provider && process.env.PI_SCRIPTC_NATIVE === "1" ? structuredClone(provider) : provider;
++		if (provider === undefined) return undefined;
++		// Keep validated JSON in its original shape until after the native copy.
++		// Cloning a typed provider can misread image and classifier override maps.
++		const copy = process.env.PI_SCRIPTC_NATIVE === "1" ? structuredClone(provider) : provider;
++		return copy as ModelsJsonProvider;
+ 	}
+ 
+ 	getProviderIds(): readonly string[] {
