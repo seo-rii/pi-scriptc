@@ -38,6 +38,32 @@ export const scenarios = [
 		},
 	},
 	{
+		name: "typed-model-overrides",
+		level: "E0",
+		settings: noRetry,
+		args: ["--mode", "json", "--no-session", "--no-tools", "reply to the chat model"],
+		providerConfig: {
+			models: [
+				{ id: "fixture-model", headers: { "X-Fixture-Model": "base" } },
+				{ id: "fixture-model", type: "image", api: "test-images" },
+				{ id: "fixture-model", type: "classifier", api: "typesafe-system-one", contextWindow: 2048 },
+			],
+			modelOverrides: { "fixture-model": { headers: { "X-Fixture-Model": "chat" } } },
+			imageModelOverrides: { "fixture-model": { headers: { "X-Fixture-Model": "image" } } },
+			classifierModelOverrides: { "fixture-model": { headers: { "X-Fixture-Model": "classifier" } } },
+		},
+		turns: [{ text: ["chat reply"] }],
+		check({ runs: [run], requests }) {
+			assert.equal(run.signal, null);
+			assert.equal(run.exitCode, 0, run.stderr);
+			assert.equal(requests.length, 1);
+			assert.equal(requests[0].body.model, "fixture-model");
+			assert.equal(requests[0].modelHeader, "chat");
+			const reply = run.records.find((r) => r.type === "message_end" && r.message.role === "assistant");
+			assert.equal(reply.message.content[0].text, "chat reply");
+		},
+	},
+	{
 		// Anthropic-style prompt caching through an OpenAI-compatible endpoint: the provider writes cache_control into
 		// the request's system prompt, last tool and last conversation message after building them.
 		name: "provider-cache-control",

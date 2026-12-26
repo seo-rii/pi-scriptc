@@ -75,7 +75,10 @@ const server = http.createServer((req, res) => {
 		try {
 			parsed = JSON.parse(body);
 		} catch {}
-		requests.push({ method: req.method, url: req.url, auth: req.headers.authorization ?? null, body: parsed });
+		requests.push({
+			method: req.method, url: req.url, auth: req.headers.authorization ?? null,
+			modelHeader: req.headers["x-fixture-model"], body: parsed,
+		});
 		if (!req.url?.endsWith("/chat/completions")) {
 			res.writeHead(404, { "content-type": "application/json" });
 			res.end(JSON.stringify({ error: { message: "not found" } }));

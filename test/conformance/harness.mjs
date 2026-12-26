@@ -61,7 +61,7 @@ export async function startServer(turns, work) {
 	};
 }
 
-function writeAgentDir(agentDir, baseUrl, settings, modelCompat) {
+function writeAgentDir(agentDir, baseUrl, { settings, modelCompat, providerConfig }) {
 	fs.mkdirSync(agentDir, { recursive: true });
 	if (settings) fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify(settings));
 	fs.writeFileSync(
@@ -80,6 +80,7 @@ function writeAgentDir(agentDir, baseUrl, settings, modelCompat) {
 							...(modelCompat ? { compat: modelCompat } : {}),
 						},
 					],
+					...providerConfig,
 				},
 			},
 		}),
@@ -138,7 +139,7 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 	};
 	writeFiles(cwd, scenario.files);
 	const server = await startServer(scenario.turns, work);
-	writeAgentDir(agentDir, server.baseUrl, scenario.settings, scenario.modelCompat);
+	writeAgentDir(agentDir, server.baseUrl, scenario);
 	writeFiles(agentDir, scenario.agentFiles);
 	const runs = [];
 	let requests = null;
