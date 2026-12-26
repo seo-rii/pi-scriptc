@@ -94,40 +94,42 @@ test("Anthropic preserves Pi's credential precedence and sends bearer tokens as 
 
 for (const runtime of ["node", "native"]) {
 	const required = runtime === "native" && process.env.PI_SCRIPTC_REQUIRE_NATIVE === "1";
-	test(`${runtime} resolves API-key models and models.json overrides through RPC without a CLI host`, {
-		skip: !required && !existsSync(binaries[runtime]),
-	}, () => {
-		function inspect(args, { auth, providers, keys, switchTo } = {}) {
-			const cwd = mkdtempSync(join(work, runtime + "-"));
-			if (auth) writeFileSync(join(cwd, "auth.json"), JSON.stringify(auth));
-			if (providers) writeFileSync(join(cwd, "models.json"), JSON.stringify({ providers }));
-			const command = runtime === "native" ? binaries.native : process.execPath;
-			const prefix = runtime === "native" ? [] : [binaries.node];
-			const commands = [{ id: "state", type: "get_state" }, { id: "list", type: "get_available_models" }];
-			if (switchTo) commands.push({ id: "switch", type: "set_model", ...switchTo });
-			const result = spawnSync(command, [
-				...prefix, "--mode", "rpc", "--no-session", "--no-tools", "--no-extensions", ...args,
-			], {
-				cwd, encoding: "utf8", timeout: 15_000,
-				input: commands.map((command) => JSON.stringify(command) + "\n").join(""),
-				env: {
-					HOME: cwd, USERPROFILE: cwd, SystemRoot: process.env.SystemRoot, PI_OFFLINE: "1",
-					PI_CODING_AGENT_DIR: cwd, PI_SCRIPTC_NODE: join(cwd, "missing-node"), ...keys,
-				},
-			});
-			assert.ifError(result.error);
-			assert.equal(result.status, 0, result.stderr.slice(-600));
-			const replies = result.stdout.trim().split("\n").map((line) => JSON.parse(line));
-			const switched = replies.find((r) => r.id === "switch");
-			if (switchTo) assert.equal(switched?.success, true, switched?.error);
-			return {
-				model: replies.find((r) => r.id === "state").data.model,
-				models: replies.find((r) => r.id === "list").data.models,
-				switched: switched?.data,
-				warnings: result.stderr,
-			};
-		}
+	const skip = !required && !existsSync(binaries[runtime]);
+	const baseUrl = "http://127.0.0.1:9/v1";
 
+	function inspect(args, { auth, providers, keys, switchTo } = {}) {
+		const cwd = mkdtempSync(join(work, runtime + "-"));
+		if (auth) writeFileSync(join(cwd, "auth.json"), JSON.stringify(auth));
+		if (providers) writeFileSync(join(cwd, "models.json"), JSON.stringify({ providers }));
+		const command = runtime === "native" ? binaries.native : process.execPath;
+		const prefix = runtime === "native" ? [] : [binaries.node];
+		const commands = [{ id: "state", type: "get_state" }, { id: "list", type: "get_available_models" }];
+		if (switchTo) commands.push({ id: "switch", type: "set_model", ...switchTo });
+		const result = spawnSync(command, [
+			...prefix, "--mode", "rpc", "--no-session", "--no-tools", "--no-extensions", ...args,
+		], {
+			cwd, encoding: "utf8", timeout: 15_000,
+			input: commands.map((command) => JSON.stringify(command) + "\n").join(""),
+			env: {
+				HOME: cwd, USERPROFILE: cwd, SystemRoot: process.env.SystemRoot, PI_OFFLINE: "1",
+				PI_CODING_AGENT_DIR: cwd, PI_SCRIPTC_NODE: join(cwd, "missing-node"), ...keys,
+			},
+		});
+		assert.ifError(result.error);
+		assert.equal(result.signal, null);
+		assert.equal(result.status, 0, result.stderr.slice(-600));
+		const replies = result.stdout.trim().split("\n").map((line) => JSON.parse(line));
+		const switched = replies.find((r) => r.id === "switch");
+		if (switchTo) assert.equal(switched?.success, true, switched?.error);
+		return {
+			model: replies.find((r) => r.id === "state").data.model,
+			models: replies.find((r) => r.id === "list").data.models,
+			switched: switched?.data,
+			warnings: result.stderr,
+		};
+	}
+
+	test(`${runtime} resolves API-key models and models.json overrides through RPC without a CLI host`, { skip }, () => {
 		const inline = inspect(["--model", "gpt-4o", "--api-key", "fixture"]);
 		assert.deepEqual(inline.model, openai.find((model) => model.id === "gpt-4o"));
 		assert.deepEqual(inline.models, openai);
@@ -140,7 +142,6 @@ for (const runtime of ["node", "native"]) {
 			keys: { ANTHROPIC_AUTH_TOKEN: "fixture", OPENAI_API_KEY: "fixture" },
 		});
 		assert.deepEqual(both.models, [...anthropic, ...openai]);
-		const baseUrl = "http://127.0.0.1:9/v1";
 		const custom = inspect(["--provider", "openai", "--model", "gpt-4o"], {
 			providers: { openai: {
 				baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "gpt-4o", name: "Local" }],
@@ -170,6 +171,33 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(switched.switched.name, "RPC target");
 		assert.equal(switched.switched.api, "openai-responses");
 		assert.deepEqual(switched.models.find((m) => m.provider === "openai" && m.id === "gpt-4o"), switched.switched);
+		const local = inspect(["--provider", "local", "--model", "test"], {
+			providers: { local: { baseUrl, apiKey: "fixture", api: "openai-completions", models: [{ id: "test" }] } },
+		});
+		assert.deepEqual(local.models, [local.model]);
+	});
+
+	for (const [description, extra] of [
+		["an image definition", { models: [{ id: "image", type: "image", api: "test-images" }] }],
+		["an empty image override map", { imageModelOverrides: {} }],
+		["image overrides", { imageModelOverrides: { shared: { name: "Image" } } }],
+		["an empty classifier override map", { classifierModelOverrides: {} }],
+		["classifier overrides", { classifierModelOverrides: { shared: { name: "Decision" } } }],
+	]) {
+		test(`${runtime} keeps the chat model available with ${description}`, { skip }, () => {
+			const result = inspect(["--provider", "local", "--model", "shared"], {
+				providers: { local: {
+					baseUrl, apiKey: "fixture", api: "openai-completions", ...extra,
+					models: [{ id: "shared", name: "Chat" }, ...(extra.models ?? [])],
+				} },
+			});
+			assert.doesNotMatch(result.warnings, /models\.json error/);
+			assert.equal(result.model.name, "Chat");
+			assert.deepEqual(result.models, [result.model]);
+		});
+	}
+
+	test(`${runtime} lists the chat model when three model types share an ID`, { skip }, () => {
 		// RPC lists only chat models. Adjacent non-chat entries with the same ID must not replace one.
 		const mixed = inspect(["--provider", "local", "--model", "shared"], {
 			providers: { local: {
@@ -190,19 +218,23 @@ for (const runtime of ["node", "native"]) {
 		assert.doesNotMatch(mixed.warnings, /models\.json error/);
 		assert.equal(mixed.model.name, "Chat");
 		assert.deepEqual(mixed.models, [mixed.model]);
-		// A bad non-chat entry loads the detailed schema lazily. Keep the built-in catalog usable.
+	});
+
+	test(`${runtime} reports invalid non-chat entries and keeps the built-in catalog usable`, { skip }, () => {
 		const invalid = inspect(["--model", "gpt-4o", "--api-key", "fixture"], {
-			providers: { local: { models: [
-				{ type: "image", id: "picture", output: ["text"] },
-				{ type: "classifier", id: "decision" },
-			] } },
+			providers: { local: {
+				models: [
+					{ type: "image", id: "picture", output: ["text"] },
+					{ type: "classifier", id: "decision" },
+				],
+				imageModelOverrides: { picture: { output: ["text"] } },
+				classifierModelOverrides: { decision: { contextWindow: 0 } },
+			} },
 		});
 		assert.match(invalid.warnings, /providers\.local\.models\.0\.output:/);
 		assert.match(invalid.warnings, /providers\.local\.models\.1\.contextWindow:/);
-		assert.deepEqual(invalid.model, inline.model);
-		const local = inspect(["--provider", "local", "--model", "test"], {
-			providers: { local: { baseUrl, apiKey: "fixture", api: "openai-completions", models: [{ id: "test" }] } },
-		});
-		assert.deepEqual(local.models, [local.model]);
+		assert.match(invalid.warnings, /providers\.local\.imageModelOverrides\.picture\.output:/);
+		assert.match(invalid.warnings, /providers\.local\.classifierModelOverrides\.decision\.contextWindow:/);
+		assert.deepEqual(invalid.model, openai.find((model) => model.id === "gpt-4o"));
 	});
 }
