@@ -2,7 +2,7 @@
 // reach, so they need no adapter:
 //   - yaml@2.9.0 dist/doc/Document.js:276 `delete this.directives` (setSchema(null)): Pi calls yaml only as
 //     `parse(text)` in utils/frontmatter.ts, where the version is "1.2" (or "1.1" after a %YAML 1.1 directive).
-//   - minimatch@11.0.9 dist/esm/index.js:205 (a class extending `orig.Minimatch` in minimatch.defaults): Pi calls
+//   - minimatch@11.0.13 dist/esm/index.js:223 (a class extending `orig.Minimatch` in minimatch.defaults): Pi calls
 //     `minimatch(path, pattern[, { nocase }])` and `new Minimatch(pattern, { dot, noext, nocase }).match(path)`,
 //     never `defaults`, and no other runtime package imports minimatch.
 //
@@ -124,9 +124,11 @@ after(() => {
 	if (work) rmSync(work, { recursive: true, force: true });
 });
 
-test("the real packages are yaml@2.9.0 and minimatch@11.0.9", () => {
+test("the real packages are yaml@2.9.0 and minimatch@11.0.13", () => {
 	assert.equal(JSON.parse(readFileSync(join(modules, "yaml", "package.json"), "utf8")).version, "2.9.0");
-	assert.equal(JSON.parse(readFileSync(join(modules, "minimatch", "package.json"), "utf8")).version, "11.0.9");
+	assert.equal(JSON.parse(readFileSync(join(modules, "minimatch", "package.json"), "utf8")).version, "11.0.13");
+	assert.equal(readFileSync(yamlDocument, "utf8").split("\n")[276 - 1].trim(), "delete this.directives;");
+	assert.equal(readFileSync(minimatchEsm, "utf8").split("\n")[223 - 1].trim(), "Minimatch: class Minimatch extends orig.Minimatch {");
 });
 
 test("staged Pi uses yaml only as parse(text) and minimatch never through defaults", () => {

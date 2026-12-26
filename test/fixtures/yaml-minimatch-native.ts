@@ -1,5 +1,5 @@
 // Native check for the yaml and minimatch fences that `scriptc coverage` lists in the worker (yaml@2.9.0
-// Document.js:276 `delete this.directives` in setSchema(null); minimatch@11.0.9 index.js:205, the class extending
+// Document.js:276 `delete this.directives` in setSchema(null); minimatch@11.0.13 index.js:223, the class extending
 // `orig.Minimatch` inside minimatch.defaults). Pi reaches neither: it calls yaml only as `parse(text)` through
 // utils/frontmatter.ts (the version is always "1.1" or "1.2" there), and minimatch only as `minimatch(path, pattern)`,
 // `minimatch(id, glob, { nocase: true })` and `new Minimatch(pattern, { dot, noext, nocase }).match(path)`, never
