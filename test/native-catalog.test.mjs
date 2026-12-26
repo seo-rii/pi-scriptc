@@ -124,6 +124,7 @@ for (const runtime of ["node", "native"]) {
 				model: replies.find((r) => r.id === "state").data.model,
 				models: replies.find((r) => r.id === "list").data.models,
 				switched: switched?.data,
+				warnings: result.stderr,
 			};
 		}
 
@@ -182,6 +183,16 @@ for (const runtime of ["node", "native"]) {
 		});
 		assert.equal(mixed.model.name, "Chat");
 		assert.deepEqual(mixed.models, [mixed.model]);
+		// A bad non-chat entry loads the detailed schema lazily. Keep the built-in catalog usable.
+		const invalid = inspect(["--model", "gpt-4o", "--api-key", "fixture"], {
+			providers: { local: { models: [
+				{ type: "image", id: "picture", output: ["text"] },
+				{ type: "classifier", id: "decision" },
+			] } },
+		});
+		assert.match(invalid.warnings, /providers\.local\.models\.0\.output:/);
+		assert.match(invalid.warnings, /providers\.local\.models\.1\.contextWindow:/);
+		assert.deepEqual(invalid.model, inline.model);
 		const local = inspect(["--provider", "local", "--model", "test"], {
 			providers: { local: { baseUrl, apiKey: "fixture", api: "openai-completions", models: [{ id: "test" }] } },
 		});
