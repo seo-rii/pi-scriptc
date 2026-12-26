@@ -1,4 +1,4 @@
-// The terminal renderer's patches (0068, 0069) must not change what reaches the terminal.
+// The writer patch (0068) and Pi's container cache must not change what reaches the terminal.
 // Run node scripts/stage.mjs before node --test test/tui-render.test.mjs.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";

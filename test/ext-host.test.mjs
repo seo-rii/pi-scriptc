@@ -554,6 +554,9 @@ test("the first dynamic import starts one host that can resolve Pi and TypeBox a
 			const { Type } = require("typebox");
 			const ai = require("@earendil-works/pi-ai");
 			assert.equal(ai.Type, Type);
+			// The full SDK registers these providers on import, before an extension asks for a model.
+			assert.equal(typeof ai.getClassifierApiProvider("pi-decision")?.classify, "function");
+			assert.equal(typeof ai.getImagesApiProvider("pi-image")?.generateImages, "function");
 			assert.equal(require("@mariozechner/pi-ai/compat").Type, Type);
 			const [model] = ai.getModels("openai");
 			assert.equal(require("@earendil-works/pi-ai/providers/all").getBuiltinModel("openai", model.id), model);

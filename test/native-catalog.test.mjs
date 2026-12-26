@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { esbuild, keepPiAiSideEffects } from "../scripts/build-ext-host.mjs";
+import { validateGeneratedModelData } from "../upstream/pi/packages/ai/scripts/model-data.ts";
 import { binaries, root } from "./conformance/harness.mjs";
 
 const work = mkdtempSync(join(tmpdir(), "pi-catalog-"));
@@ -40,6 +41,10 @@ after(() => {
 		else process.env[key] = value;
 	}
 	rmSync(work, { recursive: true, force: true });
+});
+
+test("the staged provider files match the pinned Pi catalog and manifest", () => {
+	validateGeneratedModelData(join(root, ".stage/pi/packages/ai"));
 });
 
 test("the native catalog exposes pinned chat models, including pricing and thinking levels", () => {
@@ -164,6 +169,19 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(switched.switched.name, "RPC target");
 		assert.equal(switched.switched.api, "openai-responses");
 		assert.deepEqual(switched.models.find((m) => m.provider === "openai" && m.id === "gpt-4o"), switched.switched);
+		// RPC lists only chat models. Adjacent non-chat entries with the same ID must not replace one.
+		const mixed = inspect(["--provider", "local", "--model", "shared"], {
+			providers: { local: {
+				baseUrl, apiKey: "fixture", api: "openai-completions",
+				models: [
+					{ id: "shared", name: "Chat" },
+					{ id: "shared", type: "image", api: "test-images" },
+					{ id: "shared", type: "classifier", api: "test-decisions", contextWindow: 2048 },
+				],
+			} },
+		});
+		assert.equal(mixed.model.name, "Chat");
+		assert.deepEqual(mixed.models, [mixed.model]);
 		const local = inspect(["--provider", "local", "--model", "test"], {
 			providers: { local: { baseUrl, apiKey: "fixture", api: "openai-completions", models: [{ id: "test" }] } },
 		});

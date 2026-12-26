@@ -273,6 +273,43 @@ test("model replacements retain the first position and inherit unspecified provi
 	]);
 });
 
+test("models.json replacements keep chat, image and classifier entries with the same ID separate", async () => {
+	const agentDir = join(work, "catalog-types");
+	mkdirSync(agentDir);
+	const chat = { id: "shared", api: "openai-completions", baseUrl: "http://localhost/chat" };
+	const image = { id: "shared", type: "image", api: "test-images", baseUrl: "http://localhost/image" };
+	const classifier = {
+		id: "shared", type: "classifier", api: "test-decisions", baseUrl: "http://localhost/classify", contextWindow: 500,
+	};
+	const local = {
+		apiKey: "fixture",
+		models: [
+			image, chat, classifier,
+			{ id: "shared", type: "chat", name: "chat replacement" },
+			{ id: "shared", type: "image", name: "image replacement" },
+			{ id: "shared", type: "classifier", name: "classifier replacement", contextWindow: 750 },
+			{ id: "other" },
+		],
+	};
+	const modelsPath = join(agentDir, "models.json");
+	writeFileSync(modelsPath, JSON.stringify({ providers: { local } }));
+	const runtime = await services.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath });
+	assert.equal(runtime.getError(), undefined);
+	const all = runtime.getAllModels("local");
+	assert.equal(all.length, 4);
+	for (const expected of [chat, image, classifier]) {
+		const type = expected.type ?? "chat";
+		const actual = all.find((model) => (model.type ?? "chat") === type && model.id === expected.id);
+		assert.equal(actual?.name, type + " replacement");
+		assert.equal(actual.api, expected.api);
+		assert.equal(actual.baseUrl, expected.baseUrl);
+	}
+	assert.equal(runtime.getModelsOfType("classifier", "local")[0].contextWindow, 750);
+	assert.deepEqual(runtime.getModels("local").map(({ id, baseUrl }) => [id, baseUrl]), [
+		["shared", chat.baseUrl], ["other", chat.baseUrl],
+	]);
+});
+
 test("extension registration checks conflicts against the original file then loads file changes", async () => {
 	const agentDir = join(work, "changed");
 	writeLocalModels(agentDir, "before");

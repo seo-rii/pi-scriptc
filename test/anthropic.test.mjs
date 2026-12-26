@@ -142,6 +142,20 @@ for (const runtime of ["node", "native"]) {
 		assert.equal(messages[1].usage.totalTokens, 16);
 	});
 
+	test(`${runtime} retries a rejected Anthropic schema without preferred strict tools for the rest of the session`, { skip }, async (t) => {
+		const rejected = { error: {
+			type: "invalid_request_error", message: "A tool property is not supported, because it is not a JSON Schema keyword.",
+		} };
+		const turns = [rejected, reply(true), reply()];
+		const { requests, messages, code, stderr } = await runWorker(t, runtime, turns, { supportsStrictTools: true });
+		assert.equal(code, 0, stderr || messages.at(-1)?.errorMessage);
+		assert.deepEqual(requests.map((r) => r.body.tools[0].strict), [true, undefined, undefined]);
+		assert.deepEqual(requests[1].body.messages, requests[0].body.messages);
+		const fallback = messages[0].diagnostics?.find((d) => d.type === "anthropic_strict_tools_fallback");
+		assert.equal(fallback?.details.reason, "strict_tool_schema_unsupported");
+		assert.equal(messages[1].stopReason, "stop");
+	});
+
 	test(`${runtime} retries unsupported Anthropic threads with the full request`, { skip }, async (t) => {
 		const unsupported = { error: { type: "invalid_request_error", details: { error_code: "thread_unsupported_request" } } };
 		const { requests, messages, code, stderr } = await runWorker(t, runtime, [unsupported, reply()], { supportsMessageThreads: true });

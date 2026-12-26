@@ -108,6 +108,33 @@ export const scenarios = [
 		},
 	},
 	{
+		name: "literal-file-paths",
+		level: "E0",
+		args: ["--mode", "json", "--no-session", "--tools", "read,edit,write", "update the memo"],
+		// A leading @ and an ideographic space can both be part of a real filename.
+		files: { "@회의\u3000메모.txt": "original\n", "@회의 메모.txt": "plain space\n", "회의\u3000메모.txt": "no prefix\n" },
+		turns: [
+			{ toolCalls: [{ id: "r", name: "read", arguments: { path: "@회의\u3000메모.txt" } }] },
+			{ toolCalls: [{
+				id: "e", name: "edit",
+				arguments: { path: "@회의\u3000메모.txt", edits: [{ oldText: "original", newText: "updated" }] },
+			}] },
+			{ toolCalls: [{ id: "w", name: "write", arguments: { path: "@새\u3000메모.txt", content: "new\n" } }] },
+			{ text: ["done"] },
+		],
+		check(result) {
+			const [run] = result.runs;
+			assert.equal(run.exitCode, 0, run.stderr);
+			const results = toolResults(run);
+			assert.deepEqual(results.map((r) => [r.name, r.isError]), [["read", false], ["edit", false], ["write", false]]);
+			assert.equal(results[0].text, "original\n");
+			assert.equal(result.files["@회의\u3000메모.txt"], "updated\n");
+			assert.equal(result.files["@회의 메모.txt"], "plain space\n");
+			assert.equal(result.files["회의\u3000메모.txt"], "no prefix\n");
+			assert.equal(result.files["@새\u3000메모.txt"], "new\n");
+		},
+	},
+	{
 		name: "static-guards-print",
 		level: "E1",
 		// No UI in json mode: protected-paths blocks writes to .env, permission-gate blocks rm -rf.

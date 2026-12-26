@@ -1,4 +1,4 @@
-// Exercise Pi's staged models.json reader against the worker's TypeBox implementation.
+// Compare the worker's models.json reader and generated checker with the pinned Pi source.
 // Run node scripts/stage.mjs before node --test test/model-config.test.mjs.
 
 import assert from "node:assert/strict";
@@ -13,7 +13,8 @@ import { esbuild } from "../scripts/build-ext-host.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let work;
 let ModelConfig;
-let ModelsConfigSchema;
+let UpstreamModelConfig;
+let reference;
 let Check;
 
 before(async () => {
@@ -21,11 +22,14 @@ before(async () => {
 	const outfile = join(work, "model-config.mjs");
 	await esbuild.build({
 		stdin: {
-			resolveDir: join(root, ".stage/pi/packages/coding-agent/src"),
+			resolveDir: root,
 			contents: `
-				export { ModelConfig } from "./core/model-config.ts";
-				export { ModelsConfigSchema } from "./core/model-config-schema.ts";
-				export { Check } from "./pi-scriptc/model-check.ts";
+				export { ModelConfig } from "./.stage/pi/packages/coding-agent/src/core/model-config.ts";
+				export { Check } from "./.stage/pi/packages/coding-agent/src/pi-scriptc/model-check.ts";
+				export {
+					ModelConfig as UpstreamModelConfig,
+					ModelsConfigSchema,
+				} from "./upstream/pi/packages/coding-agent/src/core/model-config.ts";
 			`,
 		},
 		outfile,
@@ -35,7 +39,9 @@ before(async () => {
 		target: "node22",
 		tsconfig: join(root, "tsconfig.json"),
 	});
-	({ ModelConfig, ModelsConfigSchema, Check } = await import(pathToFileURL(outfile).href));
+	const bundle = await import(pathToFileURL(outfile).href);
+	({ ModelConfig, UpstreamModelConfig, Check } = bundle);
+	reference = Compile(bundle.ModelsConfigSchema);
 });
 
 after(() => {
@@ -43,28 +49,102 @@ after(() => {
 });
 
 test("the staged checker agrees with TypeBox compilation on full and malformed catalogs", () => {
-	const reference = Compile(ModelsConfigSchema);
-	const compare = (input) => assert.equal(Check(input), reference.Check(input));
+	const compare = (input) => assert.equal(Check(input), reference.Check(input), JSON.stringify(input));
 	for (const input of [null, 10, "text", [], {}, { providers: {} }]) compare(input);
-	const variants = [null, 0, 1, -1, "", "text", "한글", true, false, {}, [], ["image"], { test: "value" }];
+	const variants = [
+		null, 0, 1, -1, "", "text", "한글", "chat", "image", "classifier", true, false, {}, [],
+		["image"], ["text"], ["text", "image"], { test: "value" }, { imageInput: "invalid" },
+	];
+	const branches = [
+		[{ id: "a" }, "modelOverrides", [
+			"reasoning", "thinkingLevelMap", "promptCache", "contextWindow", "maxTokens",
+			"samplingParams", "samplingParamsByThinkingLevel", "compat",
+		]],
+		[{ id: "a", type: "image" }, "imageModelOverrides", ["output"]],
+		[{ id: "a", type: "classifier", contextWindow: 1 }, "classifierModelOverrides", ["contextWindow", "compat"]],
+	];
 	for (const value of variants) {
-		for (const field of ["baseUrl", "headers", "compat", "oauth", "apiKey", "models", "modelOverrides"]) {
+		for (const field of ["name", "baseUrl", "api", "headers", "compat", "oauth", "apiKey", "authHeader", "models"]) {
 			compare({ providers: { local: { [field]: value } } });
 		}
-		for (const field of [
-			"id", "name", "api", "reasoning", "thinkingLevelMap", "input", "inputLimits", "cost", "promptCache",
-			"contextWindow", "maxTokens", "samplingParams", "samplingParamsByThinkingLevel", "headers", "compat",
-		]) {
-			compare({ providers: { local: { models: [{ id: "a", [field]: value }] } } });
+		compare({ providers: { local: { models: [value] } } });
+		for (const [model, overrides, fields] of branches) {
+			compare({ providers: { local: { [overrides]: value } } });
+			const shared = ["name", "input", "inputLimits", "cost", "headers", ...fields];
+			for (const field of ["type", "id", "api", "baseUrl", ...shared]) {
+				compare({ providers: { local: { models: [{ ...model, [field]: value }] } } });
+			}
+			for (const field of shared) {
+				compare({ providers: { local: { [overrides]: { a: { [field]: value } } } } });
+			}
 		}
 	}
 	const models = Array.from({ length: 500 }, (_, i) => ({
 		id: `model-${i}`, input: ["text"], contextWindow: 8192, compat: { supportsDeveloperRole: false },
 	}));
 	const catalog = { providers: { local: { models } } };
+	compare(catalog);
 	assert.equal(Check(catalog), true);
 	models.at(-1).contextWindow = 0;
+	compare(catalog);
 	assert.equal(Check(catalog), false);
+});
+
+test("chat, image and classifier entries can share an ID and have separate optional overrides", async () => {
+	const path = join(work, "mixed.json");
+	const models = [
+		{ type: "chat", id: "shared", api: "openai-completions" },
+		{ type: "image", id: "shared", api: "openrouter-chat-images", output: ["text", "image"] },
+		{ type: "classifier", id: "shared", api: "typesafe-system-one", contextWindow: 4096 },
+	];
+	const overrides = {
+		modelOverrides: { shared: { maxTokens: 128 } },
+		imageModelOverrides: { shared: { output: ["image"] } },
+		classifierModelOverrides: { shared: { compat: { imageInput: "images" } } },
+	};
+	for (const local of [{ models }, { models, ...overrides }]) {
+		const input = { providers: { local } };
+		assert.equal(reference.Check(input), true);
+		assert.equal(Check(input), true);
+		writeFileSync(path, JSON.stringify(input));
+		const snapshot = await ModelConfig.load(path);
+		assert.equal(snapshot.getError(), undefined);
+		assert.deepEqual(snapshot.getProvider("local"), local);
+	}
+});
+
+test("models.json diagnoses each entry against its chosen model type", async () => {
+	const path = join(work, "invalid-types.json");
+	const local = {
+		models: [
+			{ id: "chat", maxTokens: 0 },
+			{ type: "image", id: "picture", output: ["text"] },
+			{ type: "classifier", id: "decision" },
+			{ type: "video" },
+			{ type: null },
+			null,
+		],
+		imageModelOverrides: { picture: { output: [] } },
+		classifierModelOverrides: { decision: { contextWindow: 0 } },
+	};
+	const input = { providers: { local } };
+	assert.equal(reference.Check(input), false);
+	assert.equal(Check(input), false);
+	writeFileSync(path, JSON.stringify(input));
+	const snapshot = await ModelConfig.load(path);
+	assert.deepEqual(snapshot.getProviderIds(), []);
+	const diagnostic = snapshot.getError();
+	assert.equal(diagnostic, (await UpstreamModelConfig.load(path)).getError());
+	assert.match(diagnostic, /providers\.local\.models\.0\.maxTokens:/);
+	assert.match(diagnostic, /providers\.local\.models\.1\.output:/);
+	assert.match(diagnostic, /providers\.local\.models\.2\.contextWindow:/);
+	for (const index of [3, 4]) {
+		assert.ok(diagnostic.includes(`providers.local.models.${index}.type: must be "chat", "image" or "classifier"`));
+	}
+	assert.match(diagnostic, /providers\.local\.models\.5: must be object/);
+	assert.match(diagnostic, /providers\.local\.imageModelOverrides\.picture\.output:/);
+	assert.match(diagnostic, /providers\.local\.classifierModelOverrides\.decision\.contextWindow:/);
+	assert.doesNotMatch(diagnostic, /anyOf|constant|\.id:/);
 });
 
 test("a missing models.json yields an empty snapshot without a diagnostic", async () => {

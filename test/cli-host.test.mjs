@@ -235,17 +235,19 @@ for (const runtime of ["node", "native"]) {
 	test(`${runtime} renders links and images in new answers, resumed sessions and the changelog`, { skip }, async (t) => {
 		// marked builds both in one function that scriptc once compiled to a throw. It ended the terminal.
 		const { env, server } = await fixture(t, [
-			'See [the guide](https://example.com/guide), [titled](https://example.com/titled "Title") and ![diagram](https://example.com/a.png). first-end',
+			'See [the guide](https://example.com/guide), [titled](https://example.com/titled "Title") and ![diagram](https://example.com/a.png).\n\n[Local memo](./memo.md) first-end',
 			"second-end",
 		]);
+		writeFileSync(join(env.HOME, "agent", "settings.json"), JSON.stringify({ markdown: { showLinkUrls: true } }));
 		const first = await terminal(runtime, env.HOME, args + " --tui-mode regular question-one", [["first-end", "\x04"]]);
-		for (const text of ["the guide", "titled", "diagram"]) assert.ok(first.includes(text), text);
+		for (const text of ["the guide", "titled", "diagram", "Local memo", "./memo.md"]) assert.ok(first.includes(text), text);
 		const resumed = await terminal(runtime, env.HOME, args + " --tui-mode regular --continue", [
 			["first-end", "question-two\r"],
 			["second-end", "/changelog\r"],
 			["What's New", "\x04"],
 		]);
 		assert.ok(resumed.includes("the guide"));
+		assert.ok(resumed.includes("./memo.md"));
 		assert.equal((await server.requests()).length, 2);
 	});
 
