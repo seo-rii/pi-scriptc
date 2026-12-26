@@ -307,6 +307,38 @@ test("models.json replacements keep chat, image and classifier entries with the 
 	]);
 });
 
+test("models.json applies each override map only to models of its own type", async () => {
+	const runtime = await createModelRuntime({ local: {
+		baseUrl: "http://localhost/v1", apiKey: "fixture", api: "openai-completions",
+		models: [
+			{ id: "shared" },
+			{ id: "shared", type: "image", api: "test-images" },
+			{ id: "other", type: "image", api: "test-images" },
+			{ id: "shared", type: "classifier", api: "typesafe-system-one", contextWindow: 512,
+				compat: { imageInput: "assets", sendImageOptInHeader: true } },
+		],
+		modelOverrides: { shared: { name: "Chat", contextWindow: 4096 } },
+		imageModelOverrides: { shared: { name: "Image", output: ["text", "image"] } },
+		classifierModelOverrides: {
+			shared: { name: "Decision", contextWindow: 1024, compat: { sendImageOptInHeader: false } },
+		},
+	} });
+	assert.equal(runtime.getError(), undefined);
+	const chat = runtime.getModelOfType("chat", "local", "shared");
+	assert.equal(chat.name, "Chat");
+	assert.equal(chat.contextWindow, 4096);
+	assert.equal(chat.output, undefined);
+	const image = runtime.getModelOfType("image", "local", "shared");
+	assert.equal(image.name, "Image");
+	assert.deepEqual(image.output, ["text", "image"]);
+	assert.equal(image.contextWindow, undefined);
+	assert.deepEqual(runtime.getModelOfType("image", "local", "other").output, ["image"]);
+	const classifier = runtime.getModelOfType("classifier", "local", "shared");
+	assert.equal(classifier.name, "Decision");
+	assert.equal(classifier.contextWindow, 1024);
+	assert.deepEqual(classifier.compat, { imageInput: "assets", sendImageOptInHeader: false });
+});
+
 test("System One classifiers inherit only applicable provider compat and prefer model settings", async () => {
 	const classifier = { type: "classifier", api: "typesafe-system-one", contextWindow: 4096 };
 	const provider = { baseUrl: "http://localhost/v1", apiKey: "fixture" };
