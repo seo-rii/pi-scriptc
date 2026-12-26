@@ -49,10 +49,10 @@ diff -u a/packages/coding-agent/src/core/mcp-servers.ts b/packages/coding-agent/
 diff -u a/packages/coding-agent/src/core/provider-composer.ts b/packages/coding-agent/src/core/provider-composer.ts
 --- a/packages/coding-agent/src/core/provider-composer.ts
 +++ b/packages/coding-agent/src/core/provider-composer.ts
-@@ -273,7 +273,10 @@
+@@ -329,7 +329,10 @@
+ 		maxTokens: definition.maxTokens ?? 16384,
  		samplingParams: definition.samplingParams,
  		samplingParamsByThinkingLevel: definition.samplingParamsByThinkingLevel,
- 		headers: undefined,
 -		compat: mergeCompat(providerConfig.compat, definition.compat),
 +		// pi-scriptc: the provider's models.json compat (one merged record type) is first merged onto nothing, which
 +		// builds it as a Model compat value; scriptc cannot pick an arm of the compat union for the record itself.

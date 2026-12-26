@@ -83,7 +83,7 @@ diff -u a/packages/coding-agent/src/core/model-runtime.ts b/packages/coding-agen
  		const controller =
  			refreshFromNetwork && options.modelRefreshTimeoutMs !== undefined ? new AbortController() : undefined;
 @@ -934,7 +933,7 @@
- 		return { aborted: result.aborted || (options.signal?.aborted ?? false), errors };
+ 		return { aborted: result.aborted || signal.aborted, errors };
  	}
  
 -	registerNativeProvider(provider: Provider): void {

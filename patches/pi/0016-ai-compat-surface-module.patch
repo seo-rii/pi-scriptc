@@ -4,7 +4,7 @@ diff -u a/packages/ai/src/compat-surface.ts b/packages/ai/src/compat-surface.ts
 @@ -0,0 +1,20 @@
 +/**
 + * The part of compat.ts's export surface that re-exports other modules: per-API lazy stream wrappers, image
-+ * generation, legacy aliases. Moved out of compat.ts by pi-scriptc so a build profile can leave it out.
++ * generation, legacy aliases and built-in API registrations that the native worker leaves out.
 + */
 +export * from "./api/anthropic-messages.lazy.ts";
 +export * from "./api/azure-openai-responses.lazy.ts";
@@ -19,13 +19,13 @@ diff -u a/packages/ai/src/compat-surface.ts b/packages/ai/src/compat-surface.ts
 +export * from "./api/pi-messages.lazy.ts";
 +export * from "./image-models.ts";
 +export * from "./images.ts";
-+export * from "./images-api-registry.ts";
 +export * from "./legacy-api-aliases.ts";
++export * from "./providers/classifiers/register-builtins.ts";
 +export * from "./providers/images/register-builtins.ts";
 diff -u a/packages/ai/src/compat.ts b/packages/ai/src/compat.ts
 --- a/packages/ai/src/compat.ts
 +++ b/packages/ai/src/compat.ts
-@@ -10,24 +10,11 @@
+@@ -11,26 +11,13 @@
   * ModelManager migration.
   */
  
@@ -40,15 +40,17 @@ diff -u a/packages/ai/src/compat.ts b/packages/ai/src/compat.ts
 -export * from "./api/openai-completions.lazy.ts";
 -export * from "./api/openai-responses.lazy.ts";
 -export * from "./api/pi-messages.lazy.ts";
+ export * from "./classifier-api-registry.ts";
  export * from "./env-api-keys.ts";
 -export * from "./image-models.ts";
 -export * from "./images.ts";
--export * from "./images-api-registry.ts";
+ export * from "./images-api-registry.ts";
  export * from "./index.ts";
 -export * from "./legacy-api-aliases.ts";
+-export * from "./providers/classifiers/register-builtins.ts";
 -export * from "./providers/images/register-builtins.ts";
-+// pi-scriptc: the per-API lazy wrappers, image generation and legacy aliases are re-exported from
-+// ./compat-surface.ts, through a specifier a build profile can map (the native profile compiles none of them in).
++// pi-scriptc: provider composition needs the registries in every build. Only the full SDK profile
++// exports the lazy wrappers, image generation, legacy aliases and built-in registrations below.
 +export * from "pi-scriptc-compat-surface";
  
  // pi-scriptc: the built-in API list lives in ./api/builtin-apis.ts, imported through a specifier a build profile can map

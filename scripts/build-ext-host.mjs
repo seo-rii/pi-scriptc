@@ -27,7 +27,7 @@ export const esbuild = requireFromPi("esbuild");
 
 // pi-ai's package.json lists its side-effect modules by their dist/*.js names, so bare imports of the staged
 // sources (`import "./providers/images/register-builtins.ts"`) would be dropped. Keep them.
-const sideEffectSources = /[\\/]packages[\\/]ai[\\/]src[\\/](compat|images|providers[\\/]images[\\/]register-builtins)\.ts$/;
+const sideEffectSources = /[\\/]packages[\\/]ai[\\/]src[\\/](compat|images|providers[\\/](images|classifiers)[\\/]register-builtins)\.ts$/;
 export const keepPiAiSideEffects = {
 	name: "keep-pi-ai-side-effects",
 	setup(build) {
