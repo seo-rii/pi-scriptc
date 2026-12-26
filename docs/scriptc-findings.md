@@ -232,6 +232,7 @@ different form of the same API can change the diagnostic or compile successfully
 | --- | --- | --- |
 | `undefined is not representable in a Theme slot` | The global theme before initialization | Patch 0008. |
 | `undefined is not representable in the target union` | The `ctx` argument in `tool-definition-wrapper.ts` | Patch 0008 casts to a signature with an optional `ctx`. |
+| `undefined is not representable in the target union` | Converting a `models.json` image entry to the image or classifier union reads the classifier's required `contextWindow`. | Patch 0073 keeps the validated value as `unknown` until the type check, then casts it to the narrowed type. |
 | `expected object at $.~unsafe, got null` (at startup, in `Type.Optional(ThinkingLevelMapSchema)` in `model-config.ts`) | TypeBox declares `'~unsafe': T` in `TUnsafe<T>`, but `Unsafe()` stores `null`. The native runtime checks the declared field type. | `patches/deps/declarations.json` changes only the installed TypeBox declaration to `T \| null`, leaving the JavaScript intact. The `scriptc types patch` selector syntax cannot express a member name containing `~` (`'TUnsafe.~unsafe' is not a selector`). |
 
 ### 4.1 JSON values and checked casts in the sidecar
