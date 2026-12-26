@@ -5,7 +5,7 @@ intact and applies **small patches and overlays** to a copy of a pinned revision
 a Node bundle with esbuild from the same sources, so the two workers can run side by side on identical inputs.
 
 ```text
-upstream/pi (submodule, 06e5d1f8)          patches/pi/*.patch      overlays/pi/**
+upstream/pi (submodule, 145f6b3a)          patches/pi/*.patch      overlays/pi/**
               \______________________________|_______________________/
                                              v
                           node scripts/stage.mjs  ->  .stage/pi  (+ stage-manifest.json, src/generated/build-info.ts)
@@ -22,7 +22,7 @@ upstream/pi (submodule, 06e5d1f8)          patches/pi/*.patch      overlays/pi/*
 
 | Component | Version | Source |
 | --- | --- | --- |
-| Pi | `06e5d1f818ccee0a4dbd10972918afecc68094eb` | `upstream/pi` submodule |
+| Pi | [1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0) (`145f6b3a1f9239e82e587ad60a17290227ae1b55`) | `upstream/pi` submodule |
 | scriptc | 0.5.2 | `toolchain/package.json`, `toolchain/package-lock.json` |
 | Node for scriptc | 24.24.0 | `toolchain` (scriptc 0.5.2 requires Node 24) |
 | Node for the reference worker and tests | 22.19 or later | System installation |
@@ -37,8 +37,8 @@ start a separate process on demand.
 
 1. Copy `src`, `examples`, `docs` and `package.json` from each package matching `upstream/pi/packages/*` into
    `.stage/pi.next`. Pi normally generates `packages/ai/src/providers/data` from online catalogs and leaves
-   it out of Git. The build uses a pinned copy in `vendor/pi-model-data` so every checkout gets the same
-   catalog. The script links the installed dependencies and applies two sets of small fixes to them.
+   it out of Git. The build uses the [catalog from the matching pi-ai package](../vendor/pi-model-data/README.md)
+   so every checkout gets the same data. The script links the installed dependencies and applies two sets of small fixes to them.
    `patches/deps/declarations.json` changes only `.d.mts` files. Its one fix affects the `'~unsafe'` field of
    TypeBox's `TUnsafe`. `patches/deps/javascript.json` rewrites single expressions without changing their
    result, for both the Node and native builds. Its one fix lets scriptc compile the function in `marked`
@@ -119,9 +119,11 @@ TypeBox references only in the copy used for compilation, so those checks appear
 
 The Node worker recursively freezes the parsed model configuration. scriptc cannot apply `Object.freeze`
 to nested objects with dynamic keys such as `modelOverrides`, so the native worker keeps the original
-private and returns a copy from `getProvider()`. When merging lists, it records the first position of each
-chat model in a `Map` and replaces matching IDs in place. If the model and provider settings already supply
-both the API and base URL, the worker can skip the search for defaults in existing models.
+private and returns a copy from `getProvider()`. The catalog indexes each model by its type and ID.
+A chat, image and classifier model can share an ID. A replacement keeps the position of the first
+matching entry. Only chat models can inherit a missing API or base URL from a different model.
+The native worker streams chat responses. Registering an image or classifier model in the catalog
+does not add native generation or classification support.
 
 Without extensions, the worker reads the model file once at startup. With extensions, Pi checks registration
 conflicts against the initial list. After registration, it reads the file again to pick up extension edits and

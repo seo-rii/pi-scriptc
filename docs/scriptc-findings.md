@@ -285,7 +285,8 @@ with a reviewed list, and [cli-host.test.mjs](../test/cli-host.test.mjs) renders
 Reopening a long session in `regular` mode was slow in the native terminal. The output writer appended each
 line to one string and read its `length` to keep chunks below 1 MiB, which is quadratic here (D11). Patch 0068
 counts the pieces instead. It also reads the previous frame's fields once per frame, because every line of the
-transcript passes through those loops. Patch 0069 builds a container's line array only after a child changed.
+transcript passes through those loops. Pi 1.12.0 reuses unchanged child output and joins nested containers
+on demand, replacing patch 0069.
 [tui-render.test.mjs](../test/tui-render.test.mjs) checks the bytes written for large, changed and unchanged frames.
 
 ### 4.3 Handing the terminal back to the editor

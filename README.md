@@ -4,11 +4,15 @@ Run the [Pi coding agent](https://github.com/earendil-works/pi) as a native exec
 **Open the interactive terminal, resume conversations and chat with an API key without installing Node.**
 Run `pi-native` for the terminal UI, or add `-p` for a single answer. JSON and RPC also run natively.
 
-This project compiles Pi's original TypeScript with [scriptc](https://www.npmjs.com/package/scriptc) 0.5.2.
+This checkout compiles [Pi 1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0) with
+[scriptc](https://www.npmjs.com/package/scriptc) 0.5.2.
 It pins an upstream commit and applies a small set of patches and overlays. A Node bundle built from the
 same sources provides a reference for testing behavior, latency and memory use.
 
 ## Download and run
+
+The published v0.2.0 archives bundle Pi 1.10.0. To run Pi 1.12.0 from this checkout, follow the
+[build instructions](#build).
 
 Download [v0.2.0](https://github.com/seo-rii/pi-scriptc/releases/tag/v0.2.0) for
 [Windows x64](https://github.com/seo-rii/pi-scriptc/releases/download/v0.2.0/pi-native-v0.2.0-windows-x64.zip)
