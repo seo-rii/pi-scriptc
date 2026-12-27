@@ -33,10 +33,12 @@ export function sha256File(file) {
 }
 
 /** Start the fixture server on an ephemeral port with the given scripted turns. */
-export async function startServer(turns, work) {
+export async function startServer(turns, work, checkpoint) {
 	const scriptFile = path.join(work, "turns.json");
 	fs.writeFileSync(scriptFile, JSON.stringify(turns));
-	const child = spawn(process.execPath, [path.join(root, "test", "fixtures", "openai-server.mjs"), "--script", scriptFile], {
+	const args = [path.join(root, "test", "fixtures", "openai-server.mjs"), "--script", scriptFile];
+	if (checkpoint) args.push("--checkpoint", checkpoint);
+	const child = spawn(process.execPath, args, {
 		stdio: ["ignore", "pipe", "inherit"],
 	});
 	const port = await new Promise((resolve, reject) => {
@@ -123,7 +125,9 @@ function listFiles(dir, base = dir) {
  * `until` matches only new records after that send. rpcMs measures each send through its matching record.
  * The stock Pi CLI has its own Node entry point and does not accept the worker's --run-manifest flag.
  */
-export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeEntry = binaries.node, manifest = true, env } = {}) {
+export async function runScenario(runtime, scenario, workRoot, watchRss, {
+	nodeEntry = binaries.node, nativeEntry = binaries.native, prefix = [], checkpoint, manifest = true, env,
+} = {}) {
 	const work = path.join(workRoot, scenario.name, runtime);
 	fs.rmSync(work, { recursive: true, force: true });
 	const cwd = path.join(work, "cwd");
@@ -138,7 +142,7 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 		}
 	};
 	writeFiles(cwd, scenario.files);
-	const server = await startServer(scenario.turns, work);
+	const server = await startServer(scenario.turns, work, checkpoint);
 	writeAgentDir(agentDir, server.baseUrl, scenario);
 	writeFiles(agentDir, scenario.agentFiles);
 	const runs = [];
@@ -154,9 +158,13 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 				"fixture-model",
 				...step.args.map((arg) => arg.replaceAll("{sessionDir}", sessionDir).replaceAll("{root}", root)),
 			];
-			const command = runtime === "native" ? binaries.native : process.execPath;
-			const commandArgs = runtime === "native" ? args : [nodeEntry, ...args];
-			runs.push(await runProcess(command, commandArgs, { cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss, env }));
+			// Optional measurement tools wrap only the worker, never the fixture server.
+			const worker = runtime === "native" ? [nativeEntry] : [process.execPath, nodeEntry];
+			const [command, ...commandArgs] = [...prefix, ...worker, ...args];
+			runs.push(await runProcess(command, commandArgs, {
+				cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss, env,
+				group: prefix.length > 0 && process.platform === "linux",
+			}));
 			runs[runs.length - 1].manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, "utf8")) : null;
 			fs.writeFileSync(path.join(work, `stdout-${index}.jsonl`), runs[runs.length - 1].stdout);
 			fs.writeFileSync(path.join(work, `stderr-${index}.txt`), runs[runs.length - 1].stderr);
@@ -211,7 +219,7 @@ export async function runTerminal(command, steps, { cwd, env, timeoutMs = 25_000
 	return display;
 }
 
-async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss, env }) {
+async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss, env, group }) {
 	if (step.terminal) {
 		const line = [command, ...args].map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ");
 		const stdout = await runTerminal(line, step.terminal, {
@@ -223,7 +231,7 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watch
 	}
 	const started = performance.now();
 	const child = spawn(command, args, {
-		cwd,
+		cwd, detached: group,
 		env: {
 			...(env ?? {
 				...process.env,
@@ -250,7 +258,15 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watch
 	child.stderr.on("data", (chunk) => {
 		stderr += chunk;
 	});
-	const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+	const timer = setTimeout(() => {
+		// A measurement wrapper and the worker share the output pipes. Kill both on timeout.
+		if (!group || !child.pid) return child.kill("SIGKILL");
+		try {
+			process.kill(-child.pid, "SIGKILL");
+		} catch (error) {
+			if (error.code !== "ESRCH") throw error;
+		}
+	}, timeoutMs);
 	const exited = new Promise((resolve, reject) => {
 		child.once("error", reject);
 		child.once("close", (code, signal) => {

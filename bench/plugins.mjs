@@ -108,7 +108,7 @@ export function checkPluginResult(scenario, result) {
 
 // Stock emits an empty assistant start. The headless provider can already have the
 // first SSE fragment and response id at this point. Keep all deltas and finished messages.
-function comparison(result, scenario) {
+export function pluginComparison(result, scenario) {
 	const output = comparable(result, scenario);
 	for (const { type, message } of output.runs[0].records) {
 		if (type === "message_start" && message.role === "assistant" && message.stopReason === "pending") {
@@ -140,7 +140,7 @@ export async function measurePlugins(name, { warmup, runs, memory }, launch) {
 				const scenario = scenarios[label];
 				const result = await launch(scenario);
 				checkPluginResult(scenario, result);
-				const output = comparison(result, scenario);
+				const output = pluginComparison(result, scenario);
 				const enabled = scenario.plugins.length > 0;
 				if (!reference.has(enabled)) reference.set(enabled, output);
 				const diff = firstDifference(reference.get(enabled), output);

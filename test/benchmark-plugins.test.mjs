@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkPluginResult, measurePlugins, pluginFiles, pluginScenario, runOrder } from "../bench/plugins.mjs";
-import { root } from "./conformance/harness.mjs";
+import { root, runScenario, startServer } from "./conformance/harness.mjs";
 
 const modes = ["stock", "dynamic", "static"];
 const controls = ["stock-none", "native-none"];
@@ -128,4 +130,54 @@ test("invalid CLI options fail before building the stock CLI", () => {
 		assert.equal(child.status, 1);
 		assert.match(child.stderr, /--runs|--warmup|unknown scenario/);
 	}
+});
+
+test("memory-only requests wait for the sampling checkpoint before returning", async (t) => {
+	const work = mkdtempSync(join(tmpdir(), "pi-model-checkpoint-"));
+	t.after(() => rmSync(work, { recursive: true, force: true }));
+	const checkpoint = join(work, "sample");
+	const server = await startServer([{ text: ["ok"] }], work, checkpoint);
+	t.after(() => server.stop());
+	const response = fetch(server.baseUrl + "/chat/completions", { method: "POST", body: "{}" });
+	const deadline = performance.now() + 8_000;
+	while (!existsSync(checkpoint)) {
+		assert.ok(performance.now() < deadline, "model request never reached the checkpoint");
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	assert.equal((await server.requests()).length, 1);
+	unlinkSync(checkpoint);
+	assert.match(await (await response).text(), /"content":"ok"/);
+});
+
+test("the PGO comparison requires balanced pairs before building stock Pi", { skip: process.platform !== "linux" || process.arch !== "x64" }, () => {
+	for (const flag of ["--runs=3", "--memory=5"]) {
+		const child = spawnSync(process.execPath, [join(root, "bench/plugin-pgo/compare.mjs"),
+			"--before=a", "--after=b", "--adapter=c", "--output=d", flag], { encoding: "utf8" });
+		assert.equal(child.status, 1);
+		assert.match(child.stderr, /even run counts/);
+	}
+});
+
+test("the PGO comparison detects accidental self-comparisons", { skip: process.platform !== "linux" || process.arch !== "x64" }, (t) => {
+	const work = mkdtempSync(join(tmpdir(), "pi-pgo-check-"));
+	t.after(() => rmSync(work, { recursive: true, force: true }));
+	mkdirSync(join(work, "native"));
+	writeFileSync(join(work, "native", "build.json"), JSON.stringify({ variant: "full", target: "x86_64-linux-gnu", pgo: true }));
+	writeFileSync(join(work, "native", "pi-native"), "same worker");
+	const child = spawnSync(process.execPath, [join(root, "bench/plugin-pgo/compare.mjs"),
+		"--before", work, "--after", work, "--adapter", process.execPath, "--output", join(work, "report.json")], { encoding: "utf8" });
+	assert.equal(child.status, 1);
+	assert.match(child.stderr, /Identical workers require --self-check/);
+});
+
+test("a timeout closes the worker pipes held by a measurement wrapper and its child", { skip: process.platform !== "linux" }, async (t) => {
+	const work = mkdtempSync(join(tmpdir(), "pi-pgo-timeout-"));
+	t.after(() => rmSync(work, { recursive: true, force: true }));
+	const result = await runScenario("native", { name: "timeout", args: [], turns: [], timeoutMs: 1_000 }, work, undefined, {
+		prefix: ["/bin/sh", "-c", 'echo ready >&2; /bin/sleep 10 & wait'],
+	});
+	const [run] = result.runs;
+	assert.equal(run.signal, "SIGKILL");
+	assert.match(run.stderr, /ready/);
+	assert.ok(run.wallMs < 8_000, "descendant held the output pipes open");
 });
