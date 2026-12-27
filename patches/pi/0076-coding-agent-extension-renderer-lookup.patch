@@ -1,0 +1,15 @@
+diff -u a/packages/coding-agent/src/core/tools/renderers/index.ts b/packages/coding-agent/src/core/tools/renderers/index.ts
+--- a/packages/coding-agent/src/core/tools/renderers/index.ts
++++ b/packages/coding-agent/src/core/tools/renderers/index.ts
+@@ -52,7 +52,10 @@
+ 	toolName: string,
+ 	definition: TDefinition | undefined,
+ ): TDefinition | ToolRenderers | undefined {
+-	const builtIn = createAllToolRenderers()[toolName as ToolName];
++	// scriptc 0.5.2 traps when a typed Record lookup misses. Extensions can supply any tool name.
++	const renderers = createAllToolRenderers();
++	if (!Object.hasOwn(renderers, toolName)) return definition;
++	const builtIn = renderers[toolName as ToolName];
+ 	if (!definition) return builtIn;
+ 	if (!builtIn) return definition;
+ 	return {
