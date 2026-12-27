@@ -181,14 +181,21 @@ pages the system needs to load on startup and during tool calls.
    settings directories. In print mode, the worker writes a file containing Korean text. In RPC mode, it
    resumes the same session, reads the file and edits it. Then it opens a 24-turn conversation in a
    pseudoterminal, once per renderer. The fullscreen session types, scrolls, opens a completion list and
-   streams a Markdown reply. The `regular` session also runs tools. Training uses separate inputs from the
-   benchmarks and disables automatic extension loading and project context files.
-   A build without a terminal skips the two terminal sessions.
-3. Verify the responses and file contents, merge the four processes' profiles and build the final executable
-   with `--profile-use`. Drawing the terminal adds up to about 45 times the counts of print and RPC, so their
-   profiles are merged 48 times each. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
-   to override the compiler driver. The choice of linker can affect memory measurements.
-4. Remove the temporary directory whether the build succeeds or fails. The distributed worker needs neither
+   streams a Markdown reply. The `regular` session also runs tools. A headless build skips both terminal
+   sessions. Training disables extension discovery and project context files.
+3. On full and headless builds, load [one explicit extension](../test/fixtures/extensions/route-label.ts)
+   via the freshly built Node host. The worker has an empty search path. The trainer supplies absolute
+   paths to Node and the host, checks the extension list and verifies the system prompt change, tool
+   result and final event. This exercises the native side of extension loading and communication.
+   Only the instrumented worker emits a profile. The two no-Node variants omit this step.
+   The benchmark reserves `word-count` and `protected-paths` for evaluation.
+4. Check the number of profiles, merge them and build the final executable with `--profile-use`. The full
+   build collects five profiles, headless three, no-node four and headless-no-node two. Drawing the
+   terminal produces about 45 times the counts of print and RPC. Each terminal profile gets weight 1.
+   Print, RPC and the extension session each get weight 48. The default build uses
+   [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER` to override the compiler driver.
+   The choice of linker can affect memory measurements.
+5. Remove the temporary directory whether the build succeeds or fails. The distributed worker needs neither
    the profile nor the training server.
 
 Each patch's filename and contents explain the change. The [scriptc findings](scriptc-findings.md) document

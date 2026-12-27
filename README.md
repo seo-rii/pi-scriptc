@@ -142,10 +142,11 @@ following command.
 node scripts/build-worker.mjs --pgo
 ```
 
-The first compilation instruments the worker. It writes a file using a local mock server, resumes the session
-over RPC, then reads and edits the file. It also reopens a conversation in both terminal modes to type,
-scroll, stream replies and run tools. The second compilation uses that profile to lay out frequently
-executed code together. Training runs offline. See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
+The first compilation instruments the worker. Offline training exercises file tools, session resumption
+over RPC and, when available, both terminal renderers. The full and headless builds also load a fixed
+extension through the dynamic host, run its hook and call its tool. The benchmark uses different
+extensions. The second compilation uses the measured profile to guide inlining and code layout.
+See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
 
 ## Bundle your own extensions
 

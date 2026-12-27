@@ -211,23 +211,28 @@ if (!nodeOnly) {
 			}
 			console.log("Building the instrumented worker for offline profile collection");
 			scriptc([...build, "--no-keep-llvm", "--profile-generate", pattern, "-o", join(scratch, "native", "pi-native")]);
-			const kinds = variant.terminal ? ["headless", "terminal"] : ["headless"];
-			execFileSync(process.execPath, [join(root, "scripts", "train-worker.mjs"), ...kinds], {
+			// Terminal drawing generates about 45 times the counts of print and RPC. Keep their existing
+			// relative weights and give the single extension session the weight of one headless session.
+			const groups = [{ name: "headless", count: 2, weight: 48 }];
+			if (variant.terminal) groups.push({ name: "terminal", count: 2, weight: 1 });
+			const useHost = variant.nodeHosts && bundleIndex < 0;
+			if (useHost) groups.push({ name: "plugin", count: 1, weight: 48 });
+			execFileSync(process.execPath, [join(root, "scripts", "train-worker.mjs"), ...groups.map((g) => g.name)], {
 				stdio: "inherit",
 				env: {
 					// PATH is for the terminal driver. The worker itself gets an empty one.
-					HOME: scratch, LANG: "C.UTF-8", PATH: process.env.PATH,
+					HOME: scratch, TMPDIR: scratch, LANG: "C.UTF-8", PATH: process.env.PATH,
 					PI_SCRIPTC_OUT: scratch, PI_PACKAGE_DIR: join(out, "native", "pi-package"), LLVM_PROFILE_FILE: pattern,
+					...(useHost ? { PI_SCRIPTC_EXT_HOST: join(out, "native", "pi-ext-host.mjs") } : {}),
 				},
 			});
-			const [headless, terminal = []] = kinds.map((kind) => {
-				const names = fs.readdirSync(scratch).filter((name) => name.startsWith(`${kind}-`) && name.endsWith(".profraw"));
-				if (names.length !== 2) throw new Error(`Expected profiles from 2 ${kind} workers, found ${names.length}`);
-				return names.map((name) => join(scratch, name));
+			// merge-profiles has no weights. Repeat input paths instead of copying profile data.
+			const profiles = groups.flatMap(({ name, count, weight }) => {
+				const files = fs.readdirSync(scratch).filter((file) => file.startsWith(`${name}-`) && file.endsWith(".profraw"));
+				if (files.length !== count) throw new Error(`Expected ${count} ${name} profiles, found ${files.length}`);
+				return Array(weight).fill(files.map((file) => join(scratch, file))).flat();
 			});
-			// Drawing the terminal adds up to about 45 times the counts of print and RPC, which would make their code look
-			// rarely used. merge-profiles has no weights, so repeat the smaller profiles until both parts count the same.
-			scriptc(["merge-profiles", "-o", profile, ...Array(48).fill(headless).flat(), ...terminal]);
+			scriptc(["merge-profiles", "-o", profile, ...profiles]);
 			console.log("Building the optimized worker");
 			release.push("--profile-use", profile);
 		}
