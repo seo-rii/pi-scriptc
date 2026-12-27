@@ -10,12 +10,11 @@ import { renderRegistry } from "../scripts/gen-static-registry.mjs";
 import { binaries, root, runTerminal, startServer } from "./conformance/harness.mjs";
 
 async function fixture(t, answers) {
-	const cwd = mkdtempSync(join(tmpdir(), "pi cli-"));
-	t.after(() => rmSync(cwd, { recursive: true, force: true }));
-	const server = await startServer(answers.map((answer) => ({ text: [answer] })), cwd);
+	const cwd = sandbox(t);
+	const turns = answers.map((answer) => typeof answer === "string" ? { text: [answer] } : answer);
+	const server = await startServer(turns, cwd);
 	t.after(() => server.stop());
 	const agent = join(cwd, "agent");
-	mkdirSync(agent);
 	const provider = {
 		baseUrl: server.baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "fixture-model" }],
 	};
@@ -123,6 +122,8 @@ function terminal(runtime, home, args, steps, nodeHost = false) {
 	});
 }
 
+const call = (name, args) => ({ id: `call-${name}`, name, arguments: args });
+
 for (const runtime of ["node", "native"]) {
 	const required = runtime === "native" && process.env.PI_SCRIPTC_REQUIRE_NATIVE === "1";
 	const skip = !hasPty || (!required && !existsSync(binaries[runtime]));
@@ -169,11 +170,26 @@ for (const runtime of ["node", "native"]) {
 		assert.match(display, /Full output:/);
 	});
 
+	for (const mode of ["regular", "fullscreen"]) test(`${runtime} runs the precompiled word_count extension tool in ${mode} mode`, { skip }, async (t) => {
+		const { cwd, server } = await fixture(t, [
+			{ toolCalls: [call("word_count", { text: "한글 테스트\none 😀" })] },
+			"count-finished",
+		]);
+		await terminal(runtime, cwd, `${args} --tui-mode ${mode}`, [
+			["clear/exit", "count words\r"],
+			["count-finished", "\x04"],
+		]);
+		const requests = await server.requests();
+		assert.equal(requests.length, 2);
+		assert.deepEqual(requests[1].body.messages.at(-1), {
+			role: "tool", tool_call_id: "call-word_count", content: "4 words, 2 lines, 13 characters",
+		});
+	});
+
 	for (const mode of ["regular", "fullscreen"]) test(`${runtime} shows tool calls, their updates and results in ${mode} mode`, {
 		skip: skip || !existsSync("/bin/bash"),
 	}, async (t) => {
 		const home = sandbox(t);
-		const call = (name, args) => ({ id: `call-${name}`, name, arguments: args });
 		const server = await startServer([
 			{ text: ["Reading the note."], toolCalls: [call("read", { path: "note.txt" })] },
 			{
