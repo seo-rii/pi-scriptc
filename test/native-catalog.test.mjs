@@ -13,7 +13,9 @@ import { binaries, root } from "./conformance/harness.mjs";
 const work = mkdtempSync(join(tmpdir(), "pi-catalog-"));
 const catalog = (name) => JSON.parse(readFileSync(join(root, "vendor/pi-model-data", name + ".json"), "utf8"));
 const anthropic = Object.values(catalog("anthropic")["anthropic-messages"]);
-const openai = Object.values(catalog("openai")["openai-responses"]);
+const openaiCatalog = catalog("openai");
+const openai = Object.values(openaiCatalog["openai-responses"]);
+const openaiClassifiers = Object.values(openaiCatalog["openai-decisions"]);
 const env = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "OPENAI_API_KEY"];
 const original = new Map(env.map((key) => [key, process.env[key]]));
 let pi;
@@ -54,6 +56,13 @@ test("the native catalog exposes pinned chat models, including pricing and think
 		assert.deepEqual(pi.getBuiltinModels(provider), models);
 		for (const model of models) assert.deepEqual(pi.getBuiltinModel(provider, model.id), model);
 	}
+});
+
+test("the OpenAI catalog keeps classifier metadata separate from its chat models", () => {
+	assert.deepEqual(pi.getBuiltinClassifierModels("openai"), openaiClassifiers);
+	assert.deepEqual(pi.getAllBuiltinModels("openai"), [...openai, ...openaiClassifiers]);
+	for (const model of openaiClassifiers) assert.deepEqual(pi.getBuiltinClassifierModel("openai", model.id), model);
+	assert.deepEqual(pi.getBuiltinClassifierModels("anthropic"), []);
 });
 
 test("only selected or configured providers participate in a headless run", () => {
@@ -218,6 +227,57 @@ for (const runtime of ["node", "native"]) {
 		assert.doesNotMatch(mixed.warnings, /models\.json error/);
 		assert.equal(mixed.model.name, "Chat");
 		assert.deepEqual(mixed.models, [mixed.model]);
+	});
+
+	test(`${runtime} inherits the OpenAI classifier API without losing same-ID chat overrides`, { skip }, () => {
+		const id = "gpt-6-luna";
+		const result = inspect(["--model", "openai/" + id, "--api-key", "fixture"], {
+			providers: { openai: {
+				baseUrl, apiKey: "fixture",
+				models: [{ id, type: "classifier", name: "Local classifier", contextWindow: 2048 }],
+				modelOverrides: { [id]: { name: "Local chat" } },
+			} },
+		});
+		assert.equal(result.warnings.trim(), "");
+		const expected = openai.map((model) => ({
+			...model, baseUrl, name: model.id === id ? "Local chat" : model.name,
+		}));
+		assert.deepEqual(result.model, expected.find((model) => model.id === id));
+		assert.deepEqual(result.models, expected);
+	});
+
+	test(`${runtime} rejects mismatched built-in API types and falls back to the original chat catalog`, { skip }, () => {
+		const provider = (model) => ({ baseUrl, apiKey: "fixture", models: [model] });
+		const result = inspect(["--model", "openai/gpt-4o", "--api-key", "fixture"], {
+			providers: {
+				decisions: provider({ id: "decision", api: "typesafe-system-one" }),
+				studio: provider({ id: "picture", type: "image", api: "typesafe-system-one" }),
+				media: provider({ id: "render", api: "openrouter-images" }),
+				judge: provider({ id: "judge", type: "classifier", api: "google-generative-ai", contextWindow: 512 }),
+			},
+		});
+		assert.match(result.warnings, /model decision: "typesafe-system-one" is a classifier API/);
+		assert.match(result.warnings, /model picture: "typesafe-system-one" is a classifier API/);
+		assert.match(result.warnings, /"openrouter-images" is an image API/);
+		assert.match(result.warnings, /"google-generative-ai" is a chat API/);
+		assert.deepEqual(result.model, openai.find((model) => model.id === "gpt-4o"));
+		assert.deepEqual(result.models, openai);
+	});
+
+	test(`${runtime} accepts custom API names for all three model types`, { skip }, () => {
+		const result = inspect(["--model", "local/chat"], {
+			providers: { local: {
+				baseUrl, apiKey: "fixture",
+				models: [
+					{ id: "chat", api: "custom-chat" },
+					{ id: "image", type: "image", api: "custom-images" },
+					{ id: "classifier", type: "classifier", api: "custom-decisions", contextWindow: 512 },
+				],
+			} },
+		});
+		assert.equal(result.warnings.trim(), "");
+		assert.equal(result.model.api, "custom-chat");
+		assert.deepEqual(result.models, [result.model]);
 	});
 
 	test(`${runtime} reports invalid non-chat entries and keeps the built-in catalog usable`, { skip }, () => {
