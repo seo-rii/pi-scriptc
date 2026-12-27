@@ -76,7 +76,7 @@ for the execution mode of each command.
 | Extension imports (jiti) | Node sidecar via `ext-sidecar.ts` | jiti and Babel compile TypeScript at runtime. |
 | Extension module resolution | `extension-resolution-sidecar.ts` (patch 0014) | Resolution needs `require.resolve` and the full table of virtual modules. |
 | API registration | `builtin-apis-native.ts` registers `openai-completions`, `openai-responses` and `anthropic-messages` (patch 0015). | Static registration avoids computing dynamic import paths at runtime. |
-| Built-in provider catalog | `providers-all-native.ts` supplies OpenAI and Anthropic chat models. | The pinned JSON lets API key requests run without loading OAuth modules. |
+| Built-in provider catalog | `providers-all-native.ts` supplies OpenAI and Anthropic chat models and OpenAI classifier metadata. | The pinned JSON lets API key requests run without loading OAuth modules. |
 | `compat.ts` re-exports (image generation and legacy aliases) | `compat-surface-native.ts` (patch 0016) | This keeps the full SDK's lazy loaders out of the native dependency tree. |
 | OpenRouter catalog personalization | `openrouter-native.ts` returns the catalog unchanged. | The profile omits the built-in OpenRouter provider. |
 
@@ -122,6 +122,11 @@ to nested objects with dynamic keys such as `modelOverrides`, so the native work
 private and returns a copy from `getProvider()`. The catalog indexes each model by its type and ID.
 A chat, image and classifier model can share an ID. A replacement keeps the position of the first
 matching entry. Only chat models can inherit a missing API or base URL from a different model.
+For example, an OpenAI classifier that replaces `gpt-6-luna` inherits `openai-decisions` even when
+the catalog also contains a chat model with that ID.
+
+Patch 0075 checks model types against Pi's built-in API names even when the worker omits the
+implementation. An extension can still supply its own implementation for another model type.
 The native worker streams chat responses. Registering an image or classifier model in the catalog
 does not add native generation or classification support.
 

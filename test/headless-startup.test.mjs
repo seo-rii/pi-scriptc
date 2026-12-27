@@ -27,6 +27,7 @@ before(async () => {
 				export { ExtensionRunner } from "pi-src/coding-agent/src/core/extensions/runner.ts";
 				export { ModelConfig } from "pi-src/coding-agent/src/core/model-config.ts";
 				export { ModelRuntime } from "pi-src/coding-agent/src/core/model-runtime.ts";
+				export { validateExtensionProvider } from "pi-src/coding-agent/src/core/provider-composer.ts";
 				export { getGraphemeSegmenter, getWordSegmenter, visibleWidth } from "pi-src/tui/src/utils.ts";
 			`,
 		},
@@ -374,6 +375,14 @@ test("System One classifiers inherit only applicable provider compat and prefer 
 	assert.deepEqual(get("disabled", "inherited").compat, { sendImageOptInHeader: false });
 	assert.equal(Object.hasOwn(get("plain", "plain"), "compat"), false);
 	assert.deepEqual(get("plain", "model-only").compat, { sendImageOptInHeader: false });
+});
+
+test("extensions can explicitly implement an API for a different model type", () => {
+	const api = "typesafe-system-one";
+	const provider = { baseUrl: "http://localhost/v1", api, models: [{ id: "custom" }] };
+	const validate = (config) => services.validateExtensionProvider("local", undefined, undefined, config);
+	assert.throws(() => validate(provider), /"typesafe-system-one" is a classifier API/);
+	assert.doesNotThrow(() => validate({ ...provider, streamSimple() {} }));
 });
 
 test("nonempty image or classifier overrides alone count as provider configuration", async () => {
