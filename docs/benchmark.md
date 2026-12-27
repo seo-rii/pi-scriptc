@@ -1,5 +1,8 @@
 # Pi worker latency and memory use
 
+For the Pi 1.12.0 comparison, see [training PGO with an extension](#training-pgo-with-an-extension).
+The following baseline results are from 2026-12-21.
+
 For a single request, median elapsed time fell from **149.83 to 83.28 ms**, and median peak
 resident set size (RSS) fell from **71.72 to 33.18 MiB**. These results come from alternating
 the baseline native worker and a build with profile-guided optimization (PGO) on the same machine.
@@ -7,7 +10,7 @@ For a follow-up request to an idle RPC worker, median latency fell from **7.63 t
 
 A local OpenAI-compatible server returns fixed responses. The timings include worker startup,
 tool execution, request serialization and response handling. They exclude network latency to
-external APIs and model inference time. All runs were headless. The [plugin comparison](#plugin-execution-modes)
+external APIs and model inference time. These earlier runs were headless. The [plugin comparison](#plugin-execution-modes)
 also includes the stock Pi CLI.
 
 The binaries measured on 2026-12-21 predate the `bundle` command and the fix for saving automatic
@@ -89,6 +92,101 @@ after an HTTP 400 context overflow the worker saves the summary, retries the exp
 of times and keeps the summary for the next prompt.
 
 ## Plugin execution modes
+
+### Training PGO with an extension
+
+On 2026-12-27, we compared two Linux x64 full builds of Pi 1.12.0. The reference used
+[the previous PGO workload](https://github.com/seo-rii/pi-scriptc/tree/1321dc4c5c2880f15eb13631c1b28ba144160e6a).
+The candidate added one offline [route-label](../test/fixtures/extensions/route-label.ts)
+session to training. Both builds used the same staged Pi revision, scriptc 0.5.2, Node 24.24.0,
+JS extension host, package files, ICU data and compiler options. The native executable grew
+from 111.68 to 112.08 MiB. The benchmark used different plugins from training.
+
+The **peak RSS fell in all 200 paired memory runs with an external host**. The reduction
+in the medians was 13.31–14.16 MiB with the Node host and 13.13–14.56 MiB with the experimental
+native host. With the built-in extensions, median peak RSS fell by 2.28–3.01 MiB. Without
+extensions it changed from 43.14 to 42.37 MiB. Timing varied on the shared eight-vCPU AMD EPYC
+7B12 host, where the one-minute load average was 25.72 at the start and 22.15 at the end.
+
+#### One tool call
+
+The timer covers a fresh worker from launch through exit. The worker loads `word-count`, runs
+its hook, calls the tool and returns a final answer. Node and Jiti caches are warm. Stock Pi
+loads the same extension in-process. In the three native modes the arrow goes from previous
+training to extension training. The separate host uses both original plugin factories compiled
+into one executable. It is a benchmark fixture with a limited API.
+
+| Mode | Median ms | p95 ms | Median peak RSS MiB | Median peak PSS MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Stock Pi | 1760.17 | 2548.28 | 114.82 | 80.44 |
+| Dynamic Node host | 518.44 → 510.61 | 880.70 → 761.41 | 131.04 → 117.07 | 100.37 → 86.31 |
+| Built-in | 139.29 → 130.39 | 217.45 → 219.28 | 47.78 → 45.11 | 45.78 → 43.11 |
+| Separate native host | 143.19 → 139.65 | 215.50 → 274.38 | 62.43 → 48.09 | 59.09 → 44.74 |
+
+The candidate with a separate native host used about 3 MiB more peak RSS than the built-in
+extension. The host itself used 3.08 MiB at the final model request. The timing change for
+this mode was −2.5%, with a paired 95% bootstrap interval of −16.1% to +15.6%. The intervals
+for the dynamic and built-in modes also included zero. This comparison supports a memory
+improvement. It gives little evidence for a general speedup from changing PGO training.
+
+#### Other plugin workloads
+
+Each cell shows median elapsed time in ms and median peak RSS in MiB for stock Pi or the
+candidate. The no-extension control uses the same prompt and response as the hook case.
+The two-plugin case verifies both a word count and a rejected write to a protected file.
+The RPC time is per follow-up, excluding the first prompt of each session. RPC memory covers
+all six prompts and shutdown.
+
+| Workload | Stock Pi | Dynamic Node host | Built-in | Separate native host |
+| --- | ---: | ---: | ---: | ---: |
+| No extensions | 2130.69 / 113.79 | 143.54 / 42.37 | 143.54 / 42.37 | 143.54 / 42.37 |
+| Hook only | 2162.17 / 115.98 | 673.38 / 116.13 | 155.01 / 43.67 | 159.18 / 46.56 |
+| Empty caches | 2688.58 / 155.09 | 1542.94 / 163.28 | 124.66 / 44.82 | 138.25 / 47.94 |
+| Two plugins | 1736.71 / 129.78 | 552.76 / 118.96 | 139.66 / 45.57 | 156.94 / 48.87 |
+| RPC follow-up | 47.56 / 132.20 | 37.28 / 119.29 | 29.67 / 46.10 | 31.81 / 50.36 |
+
+Each of the 38 configurations ran 40 timed iterations and 20 separate memory iterations.
+The [raw samples](benchmarks/2026-12-27-linux-x64-plugin-pgo.json) include order, executable
+hashes, request snapshots and the before and after values. The successful series covered
+2,280 measured launches and 8,580 measured local model requests. Including preflights and
+warmups, it checked 2,470 launches and 9,295 requests. An interrupted preliminary run was
+discarded in full. See [how memory is measured](#how-memory-is-measured) and the
+[reproduction steps](#reproducing-the-extension-training-comparison).
+
+#### Default prompt without Node
+
+In a separate offline sandbox we removed the Node executable, JS host and TypeScript plugin
+sources and used the default system prompt with a run manifest. The old single-tool prototype
+went from 64.21 to 50.33 MiB. The two-factory benchmark host running the same tool went
+from 65.16 to 51.18 MiB, including 3.17 MiB for the host in both builds. At the last request,
+resident executable pages mapped from the worker fell from 44.86 to 30.97 MiB. This accounts
+for most of the observed difference. Each of those comparisons ran 24 paired rounds.
+Using the default prompt and writing a manifest changes the workload, so compare these values
+within this series. See the [supplementary samples](benchmarks/2026-12-27-linux-x64-plugin-probes.json).
+
+#### Interactive checks
+
+Both Linux native builds failed when the TUI tried to display a call to the extension-defined
+`word_count` tool. This affected regular and fullscreen rendering with all three loading modes.
+The Node bundle completed all 14 interactive checks. Both native builds passed the eight checks
+without extensions or with a hook alone, then failed the six actual extension tool calls with
+`record has no key`. The JSON and RPC tool calls in the main comparison completed successfully.
+The supplementary samples include the interactive check matrix. Failed calls have no timing.
+
+We measured the working TUI path with a hook and a fixed reply. Each configuration ran
+16 timing and 16 memory rounds with two warmups per pass. These are medians, with previous
+training on the left and extension training on the right. The timer includes the pseudo-terminal,
+first draw, prompt, reply and exit. The memory totals exclude the terminal driver.
+
+| TUI workload | Regular ms | Regular peak RSS MiB | Fullscreen ms | Fullscreen peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: |
+| No extensions | 570.78 → 547.73 | 60.01 → 60.62 | 505.65 → 500.23 | 60.12 → 61.30 |
+| Dynamic Node host | 924.64 → 1011.05 | 147.59 → 136.36 | 872.63 → 902.88 | 147.08 → 136.51 |
+| Built-in | 514.37 → 517.90 | 65.65 → 64.50 | 514.41 → 501.25 | 65.64 → 64.85 |
+| Separate native host | 553.84 → 577.57 | 79.28 → 68.67 | 552.14 → 513.27 | 78.79 → 68.17 |
+
+The external hosts saved about 11 MiB in both renderers. With extensions disabled, median
+peak RSS rose by 0.61 MiB in regular mode and 1.18 MiB in fullscreen mode.
 
 ### Dynamic extension host startup cost
 
@@ -323,7 +421,22 @@ availability alone cannot explain the timing differences.
 
 ## How memory is measured
 
-On Linux the harness reads `VmRSS` from each process's `/proc/<pid>/status` every 5 ms, from
+For the [Pi 1.12 extension training comparison](#reproducing-the-extension-training-comparison)
+we measure time and memory in separate passes. The Linux x64 [memory probe](../bench/plugin-pgo/memory.py)
+reads `smaps_rollup` for the worker and its host. It checks `kcmp(KCMP_VM)` before and after
+reading each child, counts a shared address space only once and discards observations that cross
+an exec or exit. A newly spawned child can briefly share the parent's entire address space.
+Summing both PIDs then double-counts the worker. The raw sum is retained as `RawRss`.
+
+Each memory run records the largest simultaneous RSS total observed, and separately the largest
+proportional set size (PSS) total. RSS can count a shared library once per distinct address space.
+PSS apportions shared pages among their users, including other programs running on the machine.
+The probe pauses for 3 ms after each sample. To cover short calls, the local model waits for one
+extra snapshot at every request in memory runs only. Brief peaks can still be missed. Neither the
+sampler nor the fixture server contributes to the totals. The optional child CPU counter only
+includes reaped processes, which can omit a host at RPC shutdown.
+
+For the earlier tables, the Linux harness reads `VmRSS` from each process's `/proc/<pid>/status` every 5 ms, from
 just after worker startup until exit. It follows the child PIDs of every thread and sums the
 RSS of the worker and its live descendants at each sample, counting each PID once. The total
 includes the Node process for dynamic extensions and excludes the harness and mock server.
@@ -378,6 +491,63 @@ in 10 of 11 scenarios. For `rpc-abort`, cancellation timing varies, so the harne
 only that each runtime stopped correctly.
 
 ## Reproducing the results
+
+### Reproducing the extension training comparison
+
+Use Linux x64 with readable `/proc`, permission to call `kcmp`, Python 3.11 at `/usr/bin/python3`
+and the [PGO build dependencies](../README.md#build). Run the setup through `scripts/stage.mjs`
+in each checkout. Use matching Pi sources, compiler, build variant and toolchain for both builds.
+Keep the two output directories separate. The reference uses the previous training workload
+at `1321dc4` and the candidate adds the [route-label training session](../scripts/train-worker.mjs).
+Use the pinned Node version throughout.
+
+```bash
+# In the checkout with the previous PGO training workload
+export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
+node scripts/build-worker.mjs --pgo --out out/before
+export PI_BEFORE="$PWD/out/before"
+
+# In the checkout with the extension training workload
+export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
+node scripts/build-worker.mjs --pgo --out out/after
+(
+  cd bench/plugin-pgo
+  node ../../upstream/pi/node_modules/typescript/bin/tsc -p tsconfig.json
+  scriptc build native-host.ts --node-islands=off --strip --no-keep-llvm -o ../../out/plugin-host
+)
+python3 -B test/plugin_pgo_test.py
+node --test test/benchmark-plugins.test.mjs test/benchmark.test.mjs
+node bench/plugin-pgo/compare.mjs --before "$PI_BEFORE" --after out/after \
+  --adapter out/plugin-host --output out/plugin-pgo.json --runs 40 --memory 20 --warmup 2
+python3 -B bench/plugin-pgo/report.py out/plugin-pgo.json
+```
+
+The [comparison](../bench/plugin-pgo/compare.mjs) requires two distinct PGO workers with matching
+runtime files and build metadata. Use `--self-check` with identical workers to measure noise.
+Each output path must be new. The full report is written after all checks pass. An interrupted run
+can leave an incomplete `.partial` file containing finished cases. Select a subset with repeated
+`--scenario` options. The [report reader](../bench/plugin-pgo/report.py) audits run order, sample
+counts and request snapshots. It reports median and nearest-rank p95 times, then changes in medians.
+The 95% ranges use 5,000 bootstrap draws of whole forward/reverse round pairs. For RPC, each round
+keeps the five follow-ups from the same session together. The faster-round count compares each
+session's median follow-up time.
+
+Each configuration has a manifest or CLI preflight and two warmups per measurement pass. The
+runner rotates the starting point and reverses every other round. It gives each configuration
+separate Node and Jiti caches and resets them before each `first-use` run. All workloads disable
+automatic discovery and use fresh agent directories. Stock Pi uses its own distribution entry
+point. The [same workload checks](../bench/plugins.mjs) cover each run including warmups, with
+the plugin-free controls compared separately. The harness checks the model requests, the hook,
+tool results, rejection of a protected write and the normalized event stream.
+
+The [separate native host](../bench/plugin-pgo/native-host.ts) is an experiment. It compiles
+the two original extension factories into one executable. For this benchmark only,
+`PI_SCRIPTC_NODE` points to that executable and the JS host path points to a missing file.
+The executable handles the tested subset of `pi-ext-host/1` and uses the supplied paths to
+select compiled factories. It cannot import a new TypeScript extension. Preflight checks the
+calls and the Linux probe checks which executable actually runs. The worker manifest labels
+the protocol as `node-sidecar` in both external modes. See the
+[compiler and ABI experiments](scriptc-findings.md#8-compiling-extensions-separately).
 
 ### Plugin benchmark
 

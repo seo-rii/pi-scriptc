@@ -330,12 +330,31 @@ node scripts/run-probes.mjs
 
 ## Benchmarks
 
-The benchmarks use local mock servers. They require no API key or external model call. On Linux the
-harness measures memory for the worker and its child processes. **The figures below predate the TUI
-and native provider additions.** The plugin comparison includes the dynamic host startup improvements.
-The no-Node and PGO measurements below it predate the `bundle` command and the automatic compaction fix.
+The benchmarks use local mock servers. They require no API key or external model call.
+
+### Pi 1.12.0 with extension training
+
+On Linux x64, adding a dynamic extension to profile-guided optimization (PGO) reduced median
+peak RSS by **13–15 MiB** for the two external hosts across five workloads. The following
+medians cover one `word_count` call in a fresh process with warm caches. Times include startup
+and shutdown. Memory includes the host. Each row uses 40 timing runs and 20 separate memory runs.
+
+| Execution mode | Time (ms) | Peak RSS (MiB) | Peak PSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Stock Pi on Node | 1760.17 | 114.82 | 80.44 |
+| Native worker with dynamic Node host | 510.61 | 117.07 | 86.31 |
+| Native worker with built-in extension | 130.39 | 45.11 | 43.11 |
+| Native worker with separate native host (experiment) | 139.65 | 48.09 | 44.74 |
+
+With the previous training workload, the external native host and worker used 62.43 MiB
+combined. The timing differences between training workloads varied on this busy machine.
+The separate executable recognizes two precompiled fixtures. Ordinary `-e` extensions still
+use Node. See the [paired results, TUI limitation and reproduction steps](docs/benchmark.md#training-pgo-with-an-extension).
 
 ### Plugin execution modes
+
+The remaining figures predate the TUI and native provider additions. The older no-Node and
+PGO measurements also predate the `bundle` command and the automatic compaction fix.
 
 Each run used the same `word-count` extension and called `word_count` once. On Linux x64 on 2026-12-22,
 each mode ran in 30 fresh processes after cache warmup. The timer ran through the final answer and
