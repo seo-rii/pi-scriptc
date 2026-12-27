@@ -461,3 +461,86 @@ Earlier `windows-latest` CI runs, before the overlay, verified the bundled Node 
 build of `ignore-lite`. The Windows matrix job still checks that building the native worker on a Windows
 host fails only with the known errors listed above. If a toolchain update makes the build succeed or
 introduces a new error, the step fails to flag that change.
+
+## 8. Compiling extensions separately
+
+### 8.1 When is the set of modules known?
+
+The compiler can [bound an import to a finite set](https://github.com/vercel-labs/scriptc/blob/v0.5.2/docs/content/limitations/language-features/dynamic-imports.mdx).
+On Linux x64 with scriptc 0.5.2 we selected one of two literal paths at runtime. Both choices worked
+after we removed the source files. Passing a path directly from `process.argv` produced `SC1090`.
+A generated list of imports can defer evaluation of known extensions. Adding a new candidate requires
+another build. [PR #2629](https://github.com/vercel-labs/scriptc/pull/2629) discusses a runtime
+filesystem loader backed by Node for `require`.
+
+Upstream work on [compilation units](https://github.com/vercel-labs/scriptc/pull/4251),
+[merging shard output](https://github.com/vercel-labs/scriptc/pull/4954) and
+[reusing lowered IR](https://github.com/vercel-labs/scriptc/pull/5426) addresses build cost.
+The compiler plans one program and can reuse work across compatible builds. The plan still has to
+include the selected modules. Setting `SCRIPTC_UNITS=split` in a 0.5.2 development build failed with
+`SC3002`. The [canary mode selector](https://github.com/vercel-labs/scriptc/blob/a18aec47c2c8c1c1db3b913c45c68b9448058b53/packages/compiler/src/units/mode.ts#L53-L65)
+also rejects that explicit mode. This is separate from automatic reuse of compiler IR.
+
+### 8.2 Can the host stay compiled?
+
+Two small Linux experiments used a synchronous function taking a UTF-8 string and returning a number.
+The two implementations counted words and lines. These were ABI tests with toy hosts.
+
+- **At installation time**, compile the host with `--ffi` and `--print=native-link-info` and the plugin
+  with `--lib --profile`. Relinking the same host object with either archive worked. Each
+  [program object](https://github.com/vercel-labs/scriptc/blob/v0.5.2/docs/content/docs/native-objects.mdx)
+  defines `main`, so use library mode for the second entry. An installer would need a matching
+  target toolchain, runtime pack and link recipe.
+- **At process startup**, a small C bridge loaded either shared library via `dlopen` and looked up
+  the declared entry points. The same host binary ran each implementation without Node or TypeScript
+  sources. A third library advertised an incompatible ABI and was rejected before calling the
+  plugin's initialization function. Native code runs with the host's privileges. A version check
+  provides compatibility information only. Use trusted inputs.
+
+With [`abi.localize_runtime`](https://github.com/vercel-labs/scriptc/blob/v0.5.2/packages/compiler/src/library/library-profile.ts#L99-L126),
+each library owns its allocator and runtime state. A single process can still contain multiple runtimes.
+Pass values through a defined byte or record format, with explicit ownership and lifetimes. A shared
+library by itself provides no guarantee of a lower memory footprint.
+
+### 8.3 What would a general interface need?
+
+Compiling the original [word-count extension](../extensions/static/word-count.ts) into a library
+failed with `SC4005` at its async `execute` method. The pinned compiler enforces an
+[async-free library graph](https://github.com/vercel-labs/scriptc/blob/v0.5.2/packages/compiler/src/library/ir-policy.ts#L5-L14).
+Our [benchmark host](../bench/plugin-pgo/native-host.ts) therefore compiles both measured
+extension factories into one **separate executable** that speaks the existing extension protocol.
+It covers only the hooks and tool in those fixtures. Pi still owns the session and model loop.
+
+Upstream merged [an opt-in host-driven event loop](https://github.com/vercel-labs/scriptc/pull/5133)
+into canary on 2026-12-22. Its
+[host-loop contract](https://github.com/vercel-labs/scriptc/blob/a18aec47c2c8c1c1db3b913c45c68b9448058b53/docs/content/docs/host-loop.mdx)
+supports a cooperative pump, `Promise<void>` exports and host operations with resolve, reject and
+cancel paths. Direct networking and subprocesses remain restricted. We have not tested this newer
+contract with Pi.
+
+For a general loader, scriptc could own target and ABI checks, module identity, typed entry points,
+buffer lifetimes, operation IDs, cancellation and shutdown. A Pi adapter could then send the event
+and just the context fields each handler reads, requesting other data via declared host operations.
+Keep event ordering, permissions, model selection and session state in Pi. A tool that returns a
+value asynchronously would need a completion callback keyed by its call ID. Before changing the
+default, compare those calls with the existing protocol, including large sessions, cancellation
+and handlers that read context immediately. Preserve the existing path for extensions whose context
+requirements are unknown.
+
+### 8.4 How much context do these plugins use?
+
+The current [connection](../overlays/pi/packages/coding-agent/src/pi-scriptc/ext-sidecar.ts)
+already sends changed fields, session deltas and a model catalog when the model list changes.
+The first snapshot still carries the full catalog. In an offline Pi 1.12.0 experiment a relay
+kept event payloads and tool inputs intact and retained only `hasUI` in the context passed to the host.
+The two plugins used in the benchmark can read everything else they need from the event and arguments.
+We checked both hosts with a single tool, a blocked write and six RPC prompts. The normalized results
+matched in [all 24 runs](benchmarks/2026-12-27-linux-x64-plugin-probes.json) across two catalog
+sizes, two hosts, three workloads and two relay modes.
+
+For one `word_count` call with one configured model, the relay received **17,285 bytes** from Pi and
+forwarded **2,127 bytes** to the host. With 500 models the figures were **167,160** and **2,127**.
+These counts include the worker-to-host messages from import through shutdown, with UTF-8 framing.
+The relay ran after serialization. To save work in Pi, negotiate the required fields before
+constructing the snapshot. Use the union of all active subscriptions and send initial values when
+the set grows. Any RSS or timing benefit still requires an implementation and measurement.
