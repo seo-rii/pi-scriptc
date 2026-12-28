@@ -47,6 +47,23 @@ for (const runtime of ["node", "native"]) {
 		assert.match(auth.stderr, /PI_SCRIPTC_NODE/);
 	});
 
+	test(runtime + " handles package commands and never sends them to a model", { skip }, (t) => {
+		const { run, missing } = sandbox(t, runtime);
+		const plugin = join(t.name.replaceAll(" ", "-"), "missing");
+		assert.match(run(["list"], missing).stdout, /No packages installed/);
+		for (const [args, message] of [
+			[["install"], /install needs a source/],
+			[["install", plugin], /Path does not exist/],
+			[["remove", plugin], /No matching package found/],
+			[["install", "--global", plugin], /Unexpected argument --global for install/],
+			[["list", plugin], /Unexpected argument .* for list/],
+		]) {
+			const result = run(args, missing);
+			assert.equal(result.status, 1, args.join(" "));
+			assert.match(result.stderr, message);
+		}
+	});
+
 	test(runtime + " isolates auth arguments and honors --agent-dir without writing a manifest", { skip }, (t) => {
 		const { run, agent, manifest } = sandbox(t, runtime);
 		writeFileSync(join(agent, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "local-only-key" } }));

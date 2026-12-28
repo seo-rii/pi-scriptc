@@ -282,6 +282,9 @@ test("each plugin directory has its own process, and one that dies leaves the ot
 		await assert.rejects(tool(first.world, "hello").execute("h", { name: "x" }), /not running/);
 		assert.match(text(await tool(second.world, "todo").execute("t", { action: "list" })), /survive/);
 		assert.ok(await waitFor(() => running().length === 1));
+		// Loading it again, as /reload does, starts a new process.
+		const again = await loadWorld(fac, [join(one, "hello.js")], work);
+		assert.equal(text(await tool(again.world, "hello").execute("h", { name: "again" })), "Hello, again!");
 	});
 });
 

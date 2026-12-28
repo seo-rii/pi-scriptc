@@ -46,6 +46,7 @@ import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBuildTool } from "./build-tools.ts";
 import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
+import { runPackageCommand } from "./packages.ts";
 import { createProjectTrustResolver } from "./project-trust.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
 import type { TerminalUI } from "./terminal.ts";
@@ -250,6 +251,7 @@ export async function main(
 	// Auth has a separate parser (--api-key is a switch there). Never interpret
 	// its arguments as messages or put a login invocation in a run manifest.
 	if (worker.piArgs[0] === "auth") runCliHost(worker.piArgs);
+	if (await runPackageCommand(worker.piArgs)) return;
 	const parsed = parseArgs(worker.piArgs);
 	const spec = worker.staticExtensions ?? (bundled && !parsed.noExtensions ? "all" : "none");
 	const staticExtensions = selectStaticExtensions(available, spec);
@@ -292,6 +294,7 @@ export async function main(
 				"  --list-models [search]             Show models in Pi's catalog",
 			] : []),
 			"  --static-extensions all|none|a,b   Select compiled extensions",
+			"  install|remove <source>, list      Manage packages and native plugins (see install --help)",
 			...(HAS_NODE_HOSTS ? [
 				"  plugin build <name|path>...        Compile extensions for this pi-native (see plugin --help)",
 				"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
