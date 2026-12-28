@@ -349,7 +349,7 @@ and shutdown. Memory includes the host. Each row uses 40 timing runs and 20 sepa
 With the previous training workload, the external native host and worker used 62.43 MiB
 combined. The timing differences between training workloads varied on this busy machine.
 The separate executable recognizes two precompiled fixtures. Ordinary `-e` extensions still
-use Node. See the [paired results, TUI limitation and reproduction steps](docs/benchmark.md#training-pgo-with-an-extension).
+use Node. See the [paired results, TUI fix and reproduction steps](docs/benchmark.md#training-pgo-with-an-extension).
 
 ### Plugin execution modes
 

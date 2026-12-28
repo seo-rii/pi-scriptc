@@ -166,12 +166,20 @@ within this series. See the [supplementary samples](benchmarks/2026-12-27-linux-
 
 #### Interactive checks
 
-Both Linux native builds failed when the TUI tried to display a call to the extension-defined
-`word_count` tool. This affected regular and fullscreen rendering with all three loading modes.
+Both Linux native builds in the original comparison failed when the TUI tried to display a
+`word_count` call. This affected regular and fullscreen rendering with all three loading modes.
 The Node bundle completed all 14 interactive checks. Both native builds passed the eight checks
 without extensions or with a hook alone, then failed the six actual extension tool calls with
 `record has no key`. The JSON and RPC tool calls in the main comparison completed successfully.
-The supplementary samples include the interactive check matrix. Failed calls have no timing.
+The supplementary samples include that check matrix. Failed calls have no timing.
+
+The [renderer fix](../patches/pi/0076-coding-agent-extension-renderer-lookup.patch) checks
+whether a tool has a built-in renderer before looking it up. We rebuilt the Linux x64 full PGO
+worker and Node bundle at [`ebb22d5`](https://github.com/seo-rii/pi-scriptc/commit/ebb22d55ccc8d31efb47abc58645808a2ff45710).
+Each passed all 14 checks, including the six `word_count` calls across both screen modes with
+the built-in extension, dynamic Node host and experimental native host. The
+[regression tests](../test/cli-host.test.mjs) verify the tool result in the next model request
+and check that Pi restores terminal settings on exit. The tables use the original builds.
 
 We measured the working TUI path with a hook and a fixed reply. Each configuration ran
 16 timing and 16 memory rounds with two warmups per pass. These are medians, with previous
@@ -497,19 +505,25 @@ only that each runtime stopped correctly.
 Use Linux x64 with readable `/proc`, permission to call `kcmp`, Python 3.11 at `/usr/bin/python3`
 and the [PGO build dependencies](../README.md#build). Run the setup through `scripts/stage.mjs`
 in each checkout. Use matching Pi sources, compiler, build variant and toolchain for both builds.
-Keep the two output directories separate. The reference uses the previous training workload
-at `1321dc4` and the candidate adds the [route-label training session](../scripts/train-worker.mjs).
-Use the pinned Node version throughout.
+Keep the two output directories separate and use the pinned Node version throughout.
+The original comparison used `1321dc4` for the reference, `4ac2ad8` for the candidate with
+[route-label training](../scripts/train-worker.mjs) and `e907a14` for the benchmark harness.
+All three revisions predate the renderer fix.
 
 ```bash
-# In the checkout with the previous PGO training workload
+# In the reference checkout (1321dc4)
 export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
 node scripts/build-worker.mjs --pgo --out out/before
 export PI_BEFORE="$PWD/out/before"
 
-# In the checkout with the extension training workload
+# In the candidate checkout (4ac2ad8)
 export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
 node scripts/build-worker.mjs --pgo --out out/after
+export PI_AFTER="$PWD/out/after"
+
+# In the benchmark checkout (e907a14)
+export PATH="$PWD/toolchain/node_modules/.bin:$PATH"
+mkdir -p out
 (
   cd bench/plugin-pgo
   node ../../upstream/pi/node_modules/typescript/bin/tsc -p tsconfig.json
@@ -517,7 +531,7 @@ node scripts/build-worker.mjs --pgo --out out/after
 )
 python3 -B test/plugin_pgo_test.py
 node --test test/benchmark-plugins.test.mjs test/benchmark.test.mjs
-node bench/plugin-pgo/compare.mjs --before "$PI_BEFORE" --after out/after \
+node bench/plugin-pgo/compare.mjs --before "$PI_BEFORE" --after "$PI_AFTER" \
   --adapter out/plugin-host --output out/plugin-pgo.json --runs 40 --memory 20 --warmup 2
 python3 -B bench/plugin-pgo/report.py out/plugin-pgo.json
 ```
