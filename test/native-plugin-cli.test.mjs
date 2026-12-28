@@ -47,7 +47,7 @@ const count = call("word_count", { text: "one two" });
 const greet = call("hello", { name: "you" });
 
 for (const [runtime, command] of workers) {
-	const nodeHosts = runtime === "node" || variants[nativeVariant()].nodeHosts;
+	const { nodeHosts } = variants[nativeVariant()];
 
 	/** Runs the worker several times with the same settings. Each run has its own model answers. */
 	async function session(t) {
