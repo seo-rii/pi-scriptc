@@ -126,7 +126,7 @@ function listFiles(dir, base = dir) {
  * The stock Pi CLI has its own Node entry point and does not accept the worker's --run-manifest flag.
  */
 export async function runScenario(runtime, scenario, workRoot, watchRss, {
-	nodeEntry = binaries.node, nativeEntry = binaries.native, prefix = [], checkpoint, manifest = true, env,
+	nodeEntry = binaries.node, nativeEntry = binaries.native, nodeExe = process.execPath, prefix = [], checkpoint, manifest = true, env,
 } = {}) {
 	const work = path.join(workRoot, scenario.name, runtime);
 	fs.rmSync(work, { recursive: true, force: true });
@@ -159,7 +159,7 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, {
 				...step.args.map((arg) => arg.replaceAll("{sessionDir}", sessionDir).replaceAll("{root}", root)),
 			];
 			// Optional measurement tools wrap only the worker, never the fixture server.
-			const worker = runtime === "native" ? [nativeEntry] : [process.execPath, nodeEntry];
+			const worker = runtime === "native" ? [nativeEntry] : [nodeExe, nodeEntry];
 			const [command, ...commandArgs] = [...prefix, ...worker, ...args];
 			runs.push(await runProcess(command, commandArgs, {
 				cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss, env,
@@ -222,12 +222,13 @@ export async function runTerminal(command, steps, { cwd, env, timeoutMs = 25_000
 async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss, env, group }) {
 	if (step.terminal) {
 		const line = [command, ...args].map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ");
+		const started = performance.now();
 		const stdout = await runTerminal(line, step.terminal, {
 			cwd,
 			env: { ...(env ?? process.env), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", COLORTERM: "truecolor" },
 			timeoutMs,
 		});
-		return { exitCode: 0, signal: null, stdout, stderr: "", records: [] };
+		return { exitCode: 0, signal: null, stdout, stderr: "", records: [], wallMs: performance.now() - started, rpcMs: [] };
 	}
 	const started = performance.now();
 	const child = spawn(command, args, {
@@ -249,10 +250,12 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watch
 	let stdout = "";
 	let stderr = "";
 	const waiters = [];
+	const chunks = []; // When each part of stdout arrived: [length so far, time since the start].
 	child.stdout.setEncoding("utf8");
 	child.stderr.setEncoding("utf8");
 	child.stdout.on("data", (chunk) => {
 		stdout += chunk;
+		chunks.push([stdout.length, performance.now() - started]);
 		for (const waiter of [...waiters]) waiter();
 	});
 	child.stderr.on("data", (chunk) => {
@@ -309,7 +312,7 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watch
 	}
 	child.stdin.end();
 	const { code, signal, wallMs } = await exited;
-	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), wallMs, rpcMs, peakRssKiB: peakRss?.() };
+	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), chunks, wallMs, rpcMs, peakRssKiB: peakRss?.() };
 }
 
 // ---- normalization --------------------------------------------------------------------------------------------

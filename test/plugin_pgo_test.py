@@ -26,16 +26,16 @@ class AddressSpaceTests(unittest.TestCase):
             return probe.sample(1001)
 
     def test_same_vm_is_only_counted_once_in_rss_and_pss(self):
-        _, row, host, shared = self.snapshot([True, True])
+        _, row, hosts, shared = self.snapshot([True, True])
         self.assertTrue(shared)
-        self.assertIsNone(host)
+        self.assertEqual(hosts, [])
         self.assertEqual((row["RawRss"], row["Rss"], row["Pss"]), (190, 100, 90))
         self.assertEqual(row["HostRss"], 0)
 
     def test_separate_vm_is_counted_even_when_the_path_matches(self):
-        _, row, host, shared = self.snapshot([False, False])
+        _, row, hosts, shared = self.snapshot([False, False])
         self.assertFalse(shared)
-        self.assertEqual(host, (1002, "/worker"))
+        self.assertEqual(hosts, [(1002, "/worker")])
         self.assertEqual((row["Rss"], row["Pss"], row["HostRss"]), (190, 170, 90))
 
     def test_transition_during_read_is_discarded(self):
@@ -46,9 +46,9 @@ class AddressSpaceTests(unittest.TestCase):
         with patch.object(probe, "memory", return_value=("/worker", dict(Rss=300))), \
              patch.object(probe, "shares_vm", side_effect=lambda parent, pid: pid == 3), \
              patch.object(probe, "children", side_effect=[{2, 3}, set()]):
-            _, row, host, shared = probe.sample(1)
+            _, row, hosts, shared = probe.sample(1)
         self.assertTrue(shared)
-        self.assertEqual(host, (2, "/worker"))
+        self.assertEqual(hosts, [(2, "/worker")])
         self.assertEqual((row["RawRss"], row["Rss"], row["HostRss"]), (900, 600, 300))
 
     def test_unexpected_processes_do_not_silently_disappear(self):
@@ -57,6 +57,13 @@ class AddressSpaceTests(unittest.TestCase):
              patch.object(probe, "children", side_effect=[{2, 3}, set()]):
             with self.assertRaisesRegex(ValueError, "extra processes"):
                 probe.sample(1)
+
+    def test_several_plugin_processes_are_counted_up_to_the_expected_number(self):
+        with patch.object(probe, "memory", return_value=("/plugin", dict(Rss=300))), \
+             patch.object(probe, "shares_vm", return_value=False), \
+             patch.object(probe, "children", side_effect=lambda pid: {2, 3} if pid == 1 else set()):
+            _, row, hosts, _ = probe.sample(1, 2)
+        self.assertEqual((row["Rss"], row["WorkerRss"], row["HostRss"], len(hosts)), (900, 300, 600, 2))
 
 
 class ReportTests(unittest.TestCase):

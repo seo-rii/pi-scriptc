@@ -1,4 +1,4 @@
-"""Linux x86-64 probe for the PGO plugin benchmark. Each worker has at most one host."""
+"""Linux x86-64 probe for the plugin benchmarks: memory.py OUTPUT [--hosts N] COMMAND... A worker has at most N hosts (1)."""
 import ctypes
 import errno
 import json
@@ -49,10 +49,10 @@ def children(pid):
     return result
 
 
-def sample(pid):
+def sample(pid, limit=1):
     exe, worker = memory(pid)
     row = dict(worker, WorkerRss=worker["Rss"], HostRss=0, RawRss=worker["Rss"])
-    host = None
+    hosts = []
     duplicate = False
     for child in children(pid):
         shared = shares_vm(pid, child)
@@ -64,18 +64,18 @@ def sample(pid):
             # An attempted spawn can still share the worker VM while the real host runs.
             duplicate = True
             continue
-        if host:
-            raise ValueError(f"Unexpected extra processes in benchmark: {host[1]}, {child_exe}")
+        if len(hosts) == limit:
+            raise ValueError(f"Unexpected extra processes in benchmark: {[path for _, path in hosts]}, {child_exe}")
         if children(child):
             raise ValueError("Unexpected extension-host subprocess")
-        host = child, child_exe
+        hosts.append((child, child_exe))
         for name, value in values.items():
             row[name] += value
-        row["HostRss"] = values["Rss"]
-    return exe, row, host, duplicate
+        row["HostRss"] += values["Rss"]
+    return exe, row, hosts, duplicate
 
 
-def profile(command, checkpoint):
+def profile(command, checkpoint, limit=1):
     if sys.platform != "linux" or os.uname().machine != "x86_64":
         raise RuntimeError("Requires Linux x86-64")
     if not shares_vm(os.getpid(), os.getpid()):
@@ -88,7 +88,7 @@ def profile(command, checkpoint):
             while child.poll() is None:
                 try:
                     requested = checkpoint.exists()
-                    exe, row, host, duplicate = sample(child.pid)
+                    exe, row, hosts, duplicate = sample(child.pid, limit)
                     if exe != expected:
                         # Skip initial launcher mappings until the worker image replaces them.
                         if not samples and exe == os.path.realpath(sys.executable):
@@ -96,8 +96,7 @@ def profile(command, checkpoint):
                             time.sleep(INTERVAL_MS / 1000)
                             continue
                         raise ValueError(f"Unexpected worker executable {exe} after {samples} observations")
-                    if host:
-                        observed.add(host)
+                    observed.update(hosts)
                     shared += int(duplicate)
                     samples += 1
                     if requested:
@@ -123,6 +122,11 @@ def profile(command, checkpoint):
 
 
 if __name__ == "__main__":
-    result = profile(sys.argv[2:], Path(sys.argv[1] + ".request"))
-    with open(sys.argv[1], "x") as output:
+    output_path, *command = sys.argv[1:]
+    limit = 1
+    if command[0] == "--hosts":
+        limit = int(command[1])
+        command = command[2:]
+    result = profile(command, Path(output_path + ".request"), limit)
+    with open(output_path, "x") as output:
         json.dump(result, output)
