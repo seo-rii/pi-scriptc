@@ -43,7 +43,7 @@ import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme
 import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
-import { runBundle } from "./bundle.ts";
+import { runBuildTool } from "./build-tools.ts";
 import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
 import { createProjectTrustResolver } from "./project-trust.ts";
@@ -240,8 +240,8 @@ export async function main(
 	bundled: boolean,
 	ui?: TerminalUI,
 ): Promise<void> {
-	if (cliArgs[0] === "bundle") {
-		runBundle(cliArgs.slice(1));
+	if (cliArgs[0] === "bundle" || cliArgs[0] === "plugin") {
+		runBuildTool(cliArgs[0], cliArgs.slice(1));
 		return;
 	}
 	const agentDirArg = applyAgentDirArg(cliArgs);
@@ -293,6 +293,7 @@ export async function main(
 			] : []),
 			"  --static-extensions all|none|a,b   Select compiled extensions",
 			...(HAS_NODE_HOSTS ? [
+				"  plugin build <name|path>...        Compile extensions for this pi-native (see plugin --help)",
 				"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
 			] : []),
 			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.",
@@ -300,8 +301,8 @@ export async function main(
 				`This build has no terminal UI.${HAS_NODE_HOSTS ? "" : " It does not use Node."}`,
 			]),
 			HAS_NODE_HOSTS
-				? "--node-tui, auth, saved OAuth, --list-models, image conversion and dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE)."
-				: "OAuth, --list-models, image conversion and dynamic extensions need the standard build.",
+				? "--node-tui, auth, saved OAuth, --list-models, image conversion and extensions that are not compiled use Node 22.19+ (PI_SCRIPTC_NODE)."
+				: "OAuth, --list-models, image conversion and extensions that are not compiled need the standard build.",
 		].join("\n"));
 		process.exit(0);
 	}

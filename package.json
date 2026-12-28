@@ -5,9 +5,10 @@
 	"description": "Pi coding agent compiled natively with scriptc (research harness)",
 	"scripts": {
 		"bundle": "node scripts/bundle.mjs",
+		"plugin": "node scripts/plugin.mjs",
 		"bench": "node scripts/benchmark.mjs",
 		"bench:plugins": "node scripts/benchmark-plugins.mjs",
 		"stage": "node scripts/stage.mjs",
-		"typecheck": "node upstream/pi/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json"
+		"typecheck": "node upstream/pi/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && node upstream/pi/node_modules/typescript/bin/tsc --noEmit -p tsconfig.plugins.json"
 	}
 }
