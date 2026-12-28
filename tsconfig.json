@@ -330,5 +330,8 @@
 		"test",
 		".stage/pi/packages/coding-agent/src/utils/highlight-js.d.ts",
 		".stage/pi/packages/coding-agent/src/bun/quickjs-wasm.d.ts"
+	],
+	"exclude": [
+		"src/plugin-host"
 	]
 }

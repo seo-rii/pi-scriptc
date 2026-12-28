@@ -15,6 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateModelCheck } from "./gen-model-check.mjs";
+import { writePluginTypes } from "./plugin-types.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const upstream = path.join(root, "upstream", "pi");
@@ -153,6 +154,7 @@ for (const rel of overlayFiles) {
 	fs.mkdirSync(path.dirname(dst), { recursive: true });
 	fs.copyFileSync(path.join(overlaysDir, rel), dst);
 }
+writePluginTypes(stage);
 
 // tsconfig.json maps every package export of the staged workspace to its TypeScript source, so scriptc, esbuild
 // and tsc resolve "@earendil-works/*" exactly as the published packages do, but from staged sources.
@@ -275,12 +277,38 @@ fs.writeFileSync(
 		{
 			...tsconfig,
 			compilerOptions: { ...tsconfig.compilerOptions, paths: { ...paths, ...adapters } },
+			exclude: ["src/plugin-host"],
 		},
 		null,
 		"\t",
 	)}\n`,
 );
 fs.writeFileSync(path.join(root, "tsconfig.upstream-sdk.json"), `${JSON.stringify(tsconfig, null, "\t")}\n`);
+// Separately compiled plugins see Pi's extension types and the plugin SDK where the worker sees Pi's own sources.
+// scripts/plugin.mjs extends this from the private directory of each build.
+fs.writeFileSync(
+	path.join(root, "tsconfig.plugins.json"),
+	`${JSON.stringify(
+		{
+			...tsconfig,
+			compilerOptions: {
+				...tsconfig.compilerOptions,
+				paths: {
+					...paths,
+					...adapters,
+					"@earendil-works/pi-coding-agent": ["./src/plugin-host/sdk.ts"],
+					"@earendil-works/pi-ai": ["./src/plugin-host/pi-ai.ts"],
+					"pi-src/coding-agent/src/core/extensions/types.ts": [
+						"./.stage/pi/packages/coding-agent/src/core/extensions/plugin-types.ts",
+					],
+				},
+			},
+			include: ["src/plugin-host", "src/worker/load-semver.d.ts", ...tsconfig.include.filter((file) => file.startsWith(".stage/"))],
+		},
+		null,
+		"\t",
+	)}\n`,
+);
 
 fs.mkdirSync(path.join(root, ".stage"), { recursive: true });
 fs.writeFileSync(path.join(root, ".stage", "profile-substitutions.json"), `${JSON.stringify(substitutions, null, 2)}\n`);
