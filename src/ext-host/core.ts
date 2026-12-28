@@ -37,6 +37,7 @@ import {
 	type McpServerDescriptor,
 	type ProviderRegistrationDescriptor,
 	type SessionSnapshot,
+	type ThemeSnapshot,
 	type SourceInfoJson,
 	type ToolDescriptor,
 	type ToolParams,
@@ -99,7 +100,8 @@ export interface LoadOutcome {
 export interface HostPlatform {
 	/** Runs once per import. `ext` is the index actions, notifications and contexts of this extension carry. */
 	load(params: ImportParams, ext: number): Promise<LoadOutcome>;
-	theme(): ExtensionUIContext["theme"];
+	/** ctx.ui.theme. `snapshot` keeps its identity until the worker's theme changes. */
+	theme(snapshot: ThemeSnapshot | undefined): ExtensionUIContext["theme"];
 	/** A live read-only view of {@link session}: an extension may hold it across calls. */
 	sessionManager: ExtensionContext["sessionManager"];
 	/** The mirror changed: anything derived from it is stale. */
@@ -272,6 +274,7 @@ export interface HostState {
 	thinkingLevel: string | undefined;
 	isIdle: boolean;
 	isProjectTrusted: boolean;
+	theme: ThemeSnapshot | undefined;
 	hasPendingMessages: boolean;
 	contextUsage: unknown;
 	systemPrompt: string;
@@ -294,6 +297,7 @@ export const state: HostState = {
 	thinkingLevel: undefined,
 	isIdle: true,
 	isProjectTrusted: true,
+	theme: undefined,
 	hasPendingMessages: false,
 	contextUsage: undefined,
 	systemPrompt: "",
@@ -356,6 +360,7 @@ function applySnapshot(snapshot: CtxSnapshot | undefined, ext: number): void {
 	if (snapshot.thinkingLevel !== undefined) state.thinkingLevel = snapshot.thinkingLevel;
 	if (snapshot.isIdle !== undefined) state.isIdle = snapshot.isIdle;
 	if (snapshot.isProjectTrusted !== undefined) state.isProjectTrusted = snapshot.isProjectTrusted;
+	if (snapshot.theme !== undefined) state.theme = snapshot.theme;
 	if (snapshot.hasPendingMessages !== undefined) state.hasPendingMessages = snapshot.hasPendingMessages;
 	if (snapshot.contextUsage !== undefined)
 		state.contextUsage = snapshot.contextUsage === null ? undefined : snapshot.contextUsage;
@@ -434,6 +439,7 @@ function makeUI(ext: number, call: string | undefined): ExtensionUIContext {
 		setTitle: (title) => fireAction("ctx.ui.setTitle", [title], ext, call),
 		custom: async <T>() => {
 			unsupported("ctx.ui.custom");
+			// As in Pi's print and RPC modes. A native caller whose T does not admit undefined gets an error.
 			return undefined as T;
 		},
 		pasteToEditor: (text) => fireAction("ctx.ui.pasteToEditor", [text], ext, call),
@@ -445,7 +451,7 @@ function makeUI(ext: number, call: string | undefined): ExtensionUIContext {
 		},
 		getEditorComponent: () => undefined,
 		get theme() {
-			return hostPlatform().theme();
+			return hostPlatform().theme(read(ext, "theme").theme);
 		},
 		getAllThemes: () => [],
 		getTheme: () => undefined,
@@ -862,8 +868,7 @@ async function doImport(params: ImportParams): Promise<ImportResult> {
 	if (params.protocol !== EXT_HOST_PROTOCOL) {
 		throw new Error(`Protocol mismatch: native speaks ${params.protocol}, host speaks ${EXT_HOST_PROTOCOL}`);
 	}
-	// A later import does not know the session's directory, which a snapshot may have set.
-	if (hostExtensions.length === 0) state.cwd = params.cwd;
+	state.cwd = params.cwd;
 	const index = hostExtensions.length;
 	const entry: HostExtension = {
 		index,

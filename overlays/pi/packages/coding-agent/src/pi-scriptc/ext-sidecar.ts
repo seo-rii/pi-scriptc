@@ -41,6 +41,7 @@ import type {
 	ToolNamespace,
 } from "../core/extensions/types.ts";
 import type { McpServerConfig } from "../core/mcp-servers.ts";
+import { THEME_TOKENS, type ThemeBg, type ThemeColor } from "../modes/interactive/theme/theme-tokens.ts";
 import {
 	type CommandDescriptor,
 	type CommandParams,
@@ -55,11 +56,12 @@ import {
 	readNumber,
 	readString,
 	type SessionSnapshot,
+	type ThemeSnapshot,
 	type ToolDescriptor,
 	type ToolParams,
 } from "./ext-host-protocol.ts";
 import { findNativePlugin, type PluginEntry } from "./native-plugin.ts";
-import { normalizeCompletions, normalizeHandlerValue, normalizeToolResult } from "./ext-wire.ts";
+import { eventFromWire, eventToWire, normalizeCompletions, normalizeHandlerValue, normalizeToolResult } from "./ext-wire.ts";
 
 // ============================================================================
 // jiti stand-in
@@ -70,14 +72,16 @@ export interface ExtensionModuleImporter {
 	import(id: string, options?: { default?: boolean }): Promise<unknown>;
 }
 
-export function createJiti(_id: string, _options?: Record<string, unknown>): ExtensionModuleImporter {
+export function createJiti(_id: string, options?: Record<string, unknown>): ExtensionModuleImporter {
+	// The directory of the session, where pi.exec runs commands (patch 0077). It need not be the process's.
+	const cwd = options ? readString(options, "extensionCwd") : undefined;
 	return {
-		import: (id: string) => importThroughSidecar(id),
+		import: (id: string) => importThroughSidecar(id, cwd ?? process.cwd()),
 	};
 }
 
 /** Import one extension module through a host; resolves to the factory Pi's loader runs with the real `pi`. */
-export async function importThroughSidecar(modulePath: string): Promise<ExtensionFactory | undefined> {
+export async function importThroughSidecar(modulePath: string, cwd: string): Promise<ExtensionFactory | undefined> {
 	const found = findNativePlugin(modulePath);
 	const plugin = found.plugin;
 	// scripts/build-worker.mjs --variant sets this at compile time.
@@ -95,12 +99,12 @@ export async function importThroughSidecar(modulePath: string): Promise<Extensio
 	// Pi's loader caches factories and runs them again on reload: each run binds to the host that is alive then.
 	if (plugin && plugin.start === "lazy") {
 		return async (pi: ExtensionAPI) => {
-			connectionTo(found.executable).bindLater(plugin, modulePath, pi);
+			connectionTo(found.executable).bindLater(plugin, modulePath, cwd, pi);
 		};
 	}
 	let connection = connectionTo(found.executable);
 	const context = plugin ? plugin.context : undefined;
-	const first = await connection.importPath(modulePath, context);
+	const first = await connection.importPath(modulePath, cwd, context);
 	if (first.kind === "no-factory") return undefined;
 	let pending: ExtensionDescriptor | undefined = first.extension;
 	const factory: ExtensionFactory = async (pi: ExtensionAPI) => {
@@ -109,7 +113,7 @@ export async function importThroughSidecar(modulePath: string): Promise<Extensio
 		if (!descriptor) {
 			// A reload gets a fresh instance of the extension.
 			connection = connectionTo(found.executable);
-			const again = await connection.importPath(modulePath, context);
+			const again = await connection.importPath(modulePath, cwd, context);
 			descriptor = again.extension;
 			if (!descriptor) throw new Error(`Extension does not export a valid factory function: ${modulePath}`);
 		}
@@ -674,6 +678,7 @@ class SidecarConnection {
 	private lastCtx: ExtensionContext | undefined;
 	// Snapshot deltas: the host merges, so a field is sent only when it changed.
 	private readonly sentFields = new Map<string, string>();
+	private sentTheme: ExtensionContext["ui"]["theme"] | undefined;
 	private sentSessionId = "";
 	private sentEntryCount = 0;
 	private sentLeafId: string | null | undefined = undefined;
@@ -744,9 +749,9 @@ class SidecarConnection {
 	}
 
 	/** The host starts with its first import. */
-	async importPath(modulePath: string, context: string[] | undefined): Promise<ImportOutcome> {
+	async importPath(modulePath: string, cwd: string, context: string[] | undefined): Promise<ImportOutcome> {
 		if (this.child === undefined) this.start();
-		const params: ImportParams = { protocol: EXT_HOST_PROTOCOL, cwd: process.cwd(), path: modulePath, flags: {} };
+		const params: ImportParams = { protocol: EXT_HOST_PROTOCOL, cwd, path: modulePath, flags: {} };
 		if (context !== undefined) params.context = context;
 		const result = await this.request("import", params, undefined, undefined);
 		if (!isRecord(result)) throw new Error("Malformed import result from the extension host");
@@ -772,7 +777,7 @@ class SidecarConnection {
 	 * Register what a plugin's manifest says it registers. Its first call starts the host, if no other extension has,
 	 * and imports it there. The descriptor it returns then replaces the manifest's.
 	 */
-	bindLater(plugin: PluginEntry, modulePath: string, pi: ExtensionAPI): void {
+	bindLater(plugin: PluginEntry, modulePath: string, cwd: string, pi: ExtensionAPI): void {
 		const recorded = plugin.descriptor;
 		const binding = new ExtensionBinding(this, UNSTARTED, modulePath, pi, plugin.context);
 		// Ids of a host's handlers are positive, so the recorded ones cannot be taken for them.
@@ -804,7 +809,7 @@ class SidecarConnection {
 		);
 		for (const channel of plugin.channels) binding.subscribe(channel);
 		binding.begin = async () => {
-			const outcome = await this.importPath(modulePath, plugin.context);
+			const outcome = await this.importPath(modulePath, cwd, plugin.context);
 			const actual = outcome.extension;
 			if (!actual) throw new Error(`Extension does not export a valid factory function: ${modulePath}`);
 			this.bindings.set(actual.ext, binding);
@@ -1145,6 +1150,7 @@ class SidecarConnection {
 		if (full.flags !== undefined && this.fieldChanged(`flags:${String(binding.ext)}`, full.flags))
 			delta.flags = full.flags;
 		if (!wanted || wanted.has("models")) this.modelCatalog(ctx, delta);
+		if (!wanted || wanted.has("theme")) this.themeSnapshot(ctx, delta);
 		if (!wanted || wanted.has("session")) {
 			const session = this.sessionSnapshot(ctx);
 			if (session) delta.session = session;
@@ -1172,6 +1178,28 @@ class SidecarConnection {
 		for (const model of all) models.push(model);
 		delta.models = models;
 		delta.availableModels = availableKeys;
+	}
+
+	private themeSnapshot(ctx: ExtensionContext | undefined, delta: CtxSnapshot): void {
+		const theme = ctx ? attempt(() => ctx.ui.theme) : undefined;
+		if (!theme || theme === this.sentTheme) return;
+		this.sentTheme = theme;
+		const snapshot: ThemeSnapshot = {};
+		if (theme.name !== undefined) snapshot.name = theme.name;
+		if (this.args.length === 0) {
+			const styles: Record<string, string> = {
+				bold: theme.bold("\0"),
+				italic: theme.italic("\0"),
+				underline: theme.underline("\0"),
+				inverse: theme.inverse("\0"),
+				strikethrough: theme.strikethrough("\0"),
+			};
+			for (const [token, { slot }] of Object.entries(THEME_TOKENS)) {
+				styles[token] = slot === "background" ? theme.bg(token as ThemeBg, "\0") : theme.fg(token as ThemeColor, "\0");
+			}
+			snapshot.styles = styles;
+		}
+		delta.theme = snapshot;
 	}
 
 	private sessionSnapshot(ctx: ExtensionContext | undefined): SessionSnapshot | undefined {
@@ -1434,7 +1462,7 @@ class ExtensionBinding {
 					ext: this.ext,
 					handler: slot.id,
 					event: eventName,
-					payload: eventPayload(event),
+					payload: eventToWire(eventName, eventPayload(event)),
 					ctx: this.connection.snapshot(ctx, this),
 				};
 				if (signal) params.signal = { aborted: signal.aborted };
@@ -1448,7 +1476,7 @@ class ExtensionBinding {
 		if (!isRecord(result)) return undefined;
 		if (result.event !== undefined) {
 			const failures: string[] = [];
-			applyEventPatch(event, result.event, failures);
+			applyEventPatch(event, eventFromWire(eventName, result.event), failures);
 			// In-process these writes cannot fail, so a failure is a difference from Pi: always report it (once per
 			// event and member), not only under PI_SCRIPTC_SIDECAR_DEBUG.
 			for (const failure of failures) {

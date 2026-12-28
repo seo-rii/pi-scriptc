@@ -14,11 +14,13 @@ import type {
 	ExtensionContext,
 	ExtensionFactory,
 	ExtensionHandler,
+	ProjectTrustContext,
 	ProviderConfig,
 	RegisteredCommand,
 	ToolDefinition,
 } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { typedEvent } from "pi-src/coding-agent/src/core/extensions/plugin-events.ts";
+import { eventFromWire, eventToWire } from "pi-src/coding-agent/src/pi-scriptc/ext-wire.ts";
 import {
 	type ImportParams,
 	isRecord,
@@ -47,7 +49,7 @@ import {
 } from "../ext-host/core.ts";
 import { mergeEventChange } from "./events.ts";
 import { nativeSession, sessionChanged } from "./session.ts";
-import { plainTheme } from "./theme.ts";
+import { sentTheme } from "./theme.ts";
 
 export interface CompiledPlugin {
 	/** The file name of the plugin's entry in the artifact directory. An import of that file runs this factory. */
@@ -71,6 +73,24 @@ interface NativeFlag {
 }
 
 type HandlerFn = (event: unknown, ctx: ExtensionContext) => unknown;
+type TrustHandlerFn = (event: unknown, ctx: ProjectTrustContext) => unknown;
+
+/** The one event whose handlers get another context. A compiled context does not convert to it: it has accessors. */
+function trustHandler(handler: TrustHandlerFn): HandlerFn {
+	return (event, ctx) =>
+		handler(event, {
+			get cwd() {
+				return ctx.cwd;
+			},
+			get mode() {
+				return ctx.mode;
+			},
+			get hasUI() {
+				return ctx.hasUI;
+			},
+			ui: { select: ctx.ui.select, confirm: ctx.ui.confirm, input: ctx.ui.input, notify: ctx.ui.notify },
+		});
+}
 
 async function runHandler(
 	event: string,
@@ -81,11 +101,12 @@ async function runHandler(
 ): Promise<HandlerOutcome> {
 	// A compiled handler reads its event as a record of the declared type, and converting JSON to one copies it. So the
 	// conversion happens here, once, and the handler's changes are read from the copy it got.
-	if (signal && isRecord(payload)) payload.signal = signal;
-	const typed = typedEvent(event, payload);
-	const before = jsonText(typed);
+	const received = eventFromWire(event, payload);
+	if (signal && isRecord(received)) received.signal = signal;
+	const typed = typedEvent(event, received);
+	const before = jsonText(eventToWire(event, typed));
 	const value = await handler(typed, ctx);
-	const after = jsonText(typed);
+	const after = jsonText(eventToWire(event, typed));
 	if (after === before || after === "") return { value };
 	return { value, event: mergeEventChange(toJson(payload), JSON.parse(before), JSON.parse(after)) };
 }
@@ -244,7 +265,11 @@ class NativeExtension {
 		const bus = makeExtensionBus(ext);
 		const file = this.params.path;
 		return {
-			on: (event: string, handler: ExtensionHandler<never, unknown>) => this.subscribe(event, handler as unknown as HandlerFn),
+			on: (event: string, handler: ExtensionHandler<never, unknown>) =>
+				this.subscribe(
+					event,
+					event === "project_trust" ? trustHandler(handler as unknown as TrustHandlerFn) : (handler as unknown as HandlerFn),
+				),
 			registerTool: (tool) => this.addTool(tool as unknown as ToolDefinition),
 			registerCommand: (name, options) => {
 				const command: NativeCommand = { name, handler: options.handler };
@@ -348,7 +373,7 @@ export function runPlugins(plugins: CompiledPlugin[]): void {
 			if (!plugin) throw new Error(`This plugin executable has no plugin named ${entry}`);
 			return { extension: await new NativeExtension(plugin, params, ext).load() };
 		},
-		theme: () => plainTheme,
+		theme: sentTheme,
 		sessionManager: nativeSession,
 		sessionChanged,
 	});

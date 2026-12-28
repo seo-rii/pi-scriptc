@@ -183,7 +183,7 @@ test("a call carries only the context fields the plugin's source reads", async (
 		assert.deepEqual(sent.get("protected-paths.js"), ["flags"]);
 		assert.deepEqual(sent.get("hello.js"), ["flags"]);
 		// Plugins of one process share the fields it has already received, so a later call carries only what changed.
-		assert.deepEqual(sent.get("probe.js"), ["activeTools", "cwd", "flags", "isIdle", "mode", "model", "session", "sessionName", "systemPrompt", "thinkingLevel"]);
+		assert.deepEqual(sent.get("probe.js"), ["activeTools", "cwd", "flags", "isIdle", "mode", "model", "session", "sessionName", "systemPrompt", "theme", "thinkingLevel"]);
 		assert.deepEqual(sent.get("todo.js"), ["flags"], "mode and session went to probe.ts before");
 	});
 });

@@ -44,7 +44,9 @@ const testModel = {
 	maxTokens: 100,
 };
 
-export async function makeWorld(h, extensions, runtime, cwd) {
+/** `uiOverrides` replaces members of the UI, given a function that records an action. */
+export async function makeWorld(h, extensions, runtime, cwd, uiOverrides) {
+	h.initTheme();
 	const records = [];
 	const sessionManager = h.SessionManager.inMemory(cwd);
 	const modelRuntime = await h.ModelRuntime.create({
@@ -129,13 +131,14 @@ export async function makeWorld(h, extensions, runtime, cwd) {
 		addAutocompleteProvider: () => {},
 		setEditorComponent: () => {},
 		getEditorComponent: () => undefined,
-		theme: undefined,
+		theme: h.theme,
 		getAllThemes: () => [],
 		getTheme: () => undefined,
 		setTheme: () => ({ success: false }),
 		getToolsExpanded: () => false,
 		setToolsExpanded: () => {},
 	};
+	if (uiOverrides) Object.assign(ui, uiOverrides((...action) => records.push(action)));
 	runner.setUIContext(ui, "rpc");
 	const errors = [];
 	runner.onError((error) => errors.push([error.event, error.error]));
@@ -282,6 +285,32 @@ export async function scenario(world, eventBus) {
 	step("input continue", await runner.emitInput("plain", undefined, "interactive"));
 	const contextResult = await runner.emitContext([{ role: "user", content: "q", timestamp: 3 }]);
 	step("context in-place push", contextResult);
+	step(
+		"session_before_compact (reads the Sets of the preparation)",
+		await runner.emit({
+			type: "session_before_compact",
+			preparation: {
+				firstKeptEntryId: "e1",
+				messagesToSummarize: [],
+				turnPrefixMessages: [],
+				isSplitTurn: false,
+				tokensBefore: 10,
+				fileOps: { read: new Set(["read.txt"]), written: new Set(), edited: new Set() },
+				settings: { enabled: true, reserveTokens: 1, keepRecentTokens: 1 },
+			},
+			branchEntries: [],
+			reason: "manual",
+			willRetry: false,
+			signal: new AbortController().signal,
+		}),
+	);
+	const ctx = runner.createContext();
+	const trust = { type: "project_trust", cwd: ctx.cwd };
+	const decide = runner.extensions.flatMap((extension) => extension.handlers.get("project_trust") ?? [])[0];
+	step(
+		"project_trust (has a context of its own)",
+		await decide(trust, { cwd: ctx.cwd, mode: ctx.mode, hasUI: ctx.hasUI, ui: ctx.ui }),
+	);
 	step("before_provider_headers in-place", await runner.emitBeforeProviderHeaders({ a: "b" }));
 
 	runner.setFlagValue("probe-flag", true);
@@ -319,9 +348,9 @@ export async function scenario(world, eventBus) {
 }
 
 /** Loads `extensionPaths` with Pi's loader from `bundle` and builds a world on it. */
-export async function loadWorld(bundle, extensionPaths, cwd) {
+export async function loadWorld(bundle, extensionPaths, cwd, uiOverrides) {
 	const eventBus = bundle.createEventBus();
 	const loaded = await bundle.loadExtensions(extensionPaths, cwd, eventBus);
-	const world = await makeWorld(bundle, loaded.extensions, loaded.runtime, cwd);
+	const world = await makeWorld(bundle, loaded.extensions, loaded.runtime, cwd, uiOverrides);
 	return { world, eventBus, loaded };
 }

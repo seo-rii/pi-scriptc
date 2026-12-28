@@ -25,10 +25,11 @@ import {
 	isRecord,
 	type McpServerDescriptor,
 	type ProviderRegistrationDescriptor,
+	type ThemeSnapshot,
 	type SourceInfoJson,
 	type ToolDescriptor,
 } from "pi-src/coding-agent/src/pi-scriptc/ext-host-protocol.ts";
-import { stringOr } from "pi-src/coding-agent/src/pi-scriptc/ext-wire.ts";
+import { eventFromWire, eventToWire, stringOr } from "pi-src/coding-agent/src/pi-scriptc/ext-wire.ts";
 import {
 	callAction,
 	fireAction,
@@ -55,6 +56,7 @@ import {
 // ============================================================================
 
 let manager: SessionManager | undefined;
+let shownTheme: ThemeSnapshot | undefined;
 
 function mirrorManager(): SessionManager {
 	if (manager) return manager;
@@ -230,11 +232,18 @@ type AnyHandler = (...args: unknown[]) => Promise<unknown>;
 
 const handlerIds = new WeakMap<AnyHandler, number>();
 
-async function runJsonHandler(fn: AnyHandler, event: unknown, signal: AbortSignal | undefined, ctx: unknown): Promise<HandlerOutcome> {
+async function runJsonHandler(
+	name: string,
+	fn: AnyHandler,
+	payload: unknown,
+	signal: AbortSignal | undefined,
+	ctx: unknown,
+): Promise<HandlerOutcome> {
+	const event = eventFromWire(name, payload);
 	if (signal && isRecord(event)) event.signal = signal;
-	const before = jsonText(event);
+	const before = jsonText(eventToWire(name, event));
 	const value = await fn(event, ctx);
-	const after = jsonText(event);
+	const after = jsonText(eventToWire(name, event));
 	return after !== before && after !== "" ? { value, event: JSON.parse(after) } : { value };
 }
 
@@ -247,7 +256,7 @@ function hostHandlers(extension: Extension): HostHandler[] {
 				id = newHandlerId();
 				handlerIds.set(fn, id);
 			}
-			handlers.push({ id, event, run: (payload, signal, ctx) => runJsonHandler(fn, payload, signal, ctx) });
+			handlers.push({ id, event, run: (payload, signal, ctx) => runJsonHandler(event, fn, payload, signal, ctx) });
 		}
 	}
 	return handlers;
@@ -352,10 +361,14 @@ async function load(params: ImportParams, ext: number): Promise<LoadOutcome> {
 
 startHost({
 	load,
-	theme: () => {
-		const { theme } = require("pi-src/coding-agent/src/modes/interactive/theme/theme.ts") as
+	theme: (snapshot) => {
+		const themes = require("pi-src/coding-agent/src/modes/interactive/theme/theme.ts") as
 			typeof import("pi-src/coding-agent/src/modes/interactive/theme/theme.ts");
-		return theme;
+		if (!themes.theme || snapshot !== shownTheme) {
+			shownTheme = snapshot;
+			themes.initTheme(snapshot?.name);
+		}
+		return themes.theme;
 	},
 	sessionManager: sessionView as unknown as ReadonlySessionManager,
 	sessionChanged: () => {

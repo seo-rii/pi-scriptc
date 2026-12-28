@@ -168,6 +168,17 @@ export interface CtxSnapshot {
 	availableModels?: string[];
 	flags?: Record<string, boolean | string>;
 	session?: SessionSnapshot;
+	/** ctx.ui.theme, sent when it changes (see SidecarConnection.themeSnapshot). */
+	theme?: ThemeSnapshot;
+}
+
+export interface ThemeSnapshot {
+	name?: string;
+	/**
+	 * What the theme makes of `\0` for each of its tokens and for bold, italic, underline, inverse and strikethrough.
+	 * Only for a native host: the Node host loads the theme by name.
+	 */
+	styles?: Record<string, string>;
 }
 
 // ============================================================================

@@ -28,6 +28,35 @@ export function normalizeHandlerValue(event: string, value: unknown): unknown {
 	return withoutNullMembers(value);
 }
 
+/** The members of a compaction's `preparation.fileOps`, which are Sets in Pi and arrays on the wire. */
+function mapFileOps(event: string, value: unknown, map: (member: unknown) => unknown): unknown {
+	if (event !== "session_before_compact" || !isRecord(value)) return value;
+	const preparation = value.preparation;
+	if (!isRecord(preparation) || !isRecord(preparation.fileOps)) return value;
+	const fileOps: Record<string, unknown> = {};
+	for (const key of Object.keys(preparation.fileOps)) fileOps[key] = map(preparation.fileOps[key]);
+	const mapped: Record<string, unknown> = {};
+	for (const key of Object.keys(preparation)) mapped[key] = key === "fileOps" ? fileOps : preparation[key];
+	const out: Record<string, unknown> = {};
+	for (const key of Object.keys(value)) out[key] = key === "preparation" ? mapped : value[key];
+	return out;
+}
+
+/** An event as it is sent. Everything but the Sets of a compaction already has a JSON form. */
+export function eventToWire(event: string, value: unknown): unknown {
+	return mapFileOps(event, value, (member) => (member instanceof Set ? Array.from(member) : member));
+}
+
+/** The event `eventToWire` was given. */
+export function eventFromWire(event: string, value: unknown): unknown {
+	return mapFileOps(event, value, (member) => {
+		if (!Array.isArray(member)) return member;
+		const paths = new Set<string>();
+		for (const path of member) if (typeof path === "string") paths.add(path);
+		return paths;
+	});
+}
+
 /** A copy of a record without its null or undefined members. */
 export function withoutNullMembers(value: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};

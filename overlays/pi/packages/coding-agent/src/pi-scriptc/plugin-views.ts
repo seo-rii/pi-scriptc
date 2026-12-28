@@ -15,7 +15,7 @@ import type { SessionEntry, SessionHeader, SessionTreeNode } from "../core/sessi
 
 export type { ThemeBg, ThemeColor };
 
-/** Pi's Theme without its color tables. The host has no terminal, so every style leaves the text unchanged. */
+/** Pi's Theme without its color tables: a host has only the escape sequences of its tokens. */
 export interface Theme {
 	readonly name?: string;
 	fg(color: ThemeColor, text: string): string;

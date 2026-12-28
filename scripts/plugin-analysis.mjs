@@ -27,6 +27,12 @@ const members = {
 		compact: [], tools: [], executeTool: [], waitForIdle: [], newSession: [], fork: [], navigateTree: [], switchSession: [],
 		reload: [], sendMessage: [], sendUserMessage: [],
 	},
+	ui: {
+		theme: ["theme"], select: [], confirm: [], input: [], editor: [], notify: [], custom: [], onTerminalInput: [], setStatus: [],
+		setWorkingMessage: [], setWorkingVisible: [], setWorkingIndicator: [], setHiddenThinkingLabel: [], setWidget: [], setFooter: [],
+		setHeader: [], setTitle: [], pasteToEditor: [], setEditorText: [], getEditorText: [], addAutocompleteProvider: [],
+		setEditorComponent: [], getEditorComponent: [], getAllThemes: [], getTheme: [], setTheme: [], getToolsExpanded: [], setToolsExpanded: [],
+	},
 	session: {
 		getCwd: ["session", "cwd"], getSessionDir: ["session"], getSessionId: ["session"], getSessionFile: ["session"],
 		getLeafId: ["session"], getLeafEntry: ["session"], getEntry: ["session"], getLabel: ["session"], getBranch: ["session"],
@@ -50,7 +56,7 @@ const members = {
 };
 const kinds = new Map([
 	["ExtensionContext", "context"], ["ExtensionToolContext", "context"], ["ExtensionCommandContext", "context"],
-	["ReplacedSessionContext", "context"], ["ReadonlySessionManager", "session"], ["ModelRegistry", "models"], ["ExtensionAPI", "api"],
+	["ReplacedSessionContext", "context"], ["ProjectTrustContext", "context"], ["ReadonlySessionManager", "session"], ["ModelRegistry", "models"], ["ExtensionAPI", "api"], ["ExtensionUIContext", "ui"],
 ]);
 
 // Calls that compute a value from their arguments and nothing else.
@@ -272,7 +278,7 @@ class Analysis {
 
 	// ---- context ----------------------------------------------------------------------------------------------------
 
-	/** "context", "session", "models" or "api" for the objects whose members read snapshot fields. */
+	/** "context", "ui", "session", "models" or "api" for the objects whose members read snapshot fields. */
 	hostType(type) {
 		if (!type) return undefined;
 		if (this.hostTypes.has(type.id)) return this.hostTypes.get(type.id);
