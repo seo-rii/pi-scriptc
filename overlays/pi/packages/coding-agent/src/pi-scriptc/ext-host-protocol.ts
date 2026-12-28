@@ -183,6 +183,11 @@ export interface ImportParams {
 	path: string;
 	/** Initial flag values. */
 	flags: Record<string, boolean | string>;
+	/**
+	 * The CtxSnapshot fields the extension reads, from its manifest. Its calls carry no others, so the host refuses to
+	 * read them. Absent: all.
+	 */
+	context?: string[];
 }
 
 /**
