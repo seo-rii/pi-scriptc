@@ -172,6 +172,22 @@ This review covered reachable code. Extensions that introduce the same pattern a
 the issue again. In small reproductions the warning points to the exact line, so a temporary `zz-*.ts`
 entry point can check a suspected site in a few seconds.
 
+### 1.7 A callback stored through a wider function type converts its arguments on every call
+
+Pi's session assigns closures to the agent's hooks, for example
+`this.agent.beforeToolCall = (context) => this._beforeToolCall(context)`. The closure returns a promise, while the field
+also allows a plain value. In the full program, scriptc 0.5.2 stores such a closure behind an adapter that takes dynamic
+values. **Each call then converts all arguments, here the whole transcript, to dynamic values and back.** Results are correct,
+but with a small plugin a tool call took 0.7 ms at the start of a session and 4.1 ms after 150 requests.
+
+- `perf` attributed 23% of the time in the second half of such a session to the adapters of `beforeToolCall` and
+  `afterToolCall`.
+- Patches 0042 and 0078 pass every such closure through `asLoopHook<T>(hook: T): T` with the field's type as `T`. The
+  compiled code then calls it directly. After patch 0078 a tool call took 0.9 ms after 150 requests, and the whole
+  request fell from 20.6 to 13.7 ms.
+- A small program with the same agent loop and 3,000 messages calls the hooks directly with and without the helper
+  (0.01 ms per call). As in section 1.3, the outcome depends on the whole program, so check new hooks with a profile.
+
 ## 2. Observable runtime differences
 
 | ID | Observation | Impact | Handling |

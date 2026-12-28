@@ -153,11 +153,13 @@ messages. The OpenAI-compatible serializer reuses that merged history and the po
 for the request. Models that support mid-conversation system messages retain the timing of those changes.
 Valid strings pass through unchanged. A regular expression removes unpaired UTF-16 surrogates only when present.
 
-- When the CLI receives `--no-extensions` and no explicit static or dynamic extensions, it can use read-only
-  history. The worker checks which extensions are actually loaded on every request. Extension handlers and
-  ordinary SDK calls still get copies.
-- The agent loop registers `prepareRequest` and `finishTurn` with the function types it expects. This saves
-  scriptc 0.5.2 from converting the whole conversation to dynamic values on every call to adapt the async
+- The CLI sends the history to the model without copying it when nothing can change it: no loaded extension
+  handles `context`, `context_with_system` or `before_provider_request`, and no extension registered a provider
+  with its own `streamSimple`. The worker checks this on every request. Such handlers and ordinary SDK calls still
+  get copies.
+- The session installs its agent-loop hooks (`prepareRequest`, `finishTurn`, `beforeToolCall`, `afterToolCall`,
+  `prepareNextTurnWithContext` and `transformContext`) with the function types the loop expects. This saves
+  scriptc 0.5.2 from converting the whole conversation to dynamic values on every call to adapt the
   implementations' return types.
 - The compaction check can skip rebuilding history when the last successful response came from the same
   model, contains usage data and falls within the compaction threshold and context limit, provided the

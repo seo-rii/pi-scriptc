@@ -463,7 +463,7 @@ export async function main(
 			tools: built.options.tools,
 			excludeTools: built.options.excludeTools,
 			noTools: built.options.noTools,
-			readOnlyWorkerContext: !terminal && parsed.noExtensions === true && !resolvedExtensionPaths?.length && staticFactories.length === 0,
+			readOnlyWorkerContext: true,
 		});
 		if (created.session.model && (parsed.thinking !== undefined || built.cliThinkingFromModel)) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
