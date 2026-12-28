@@ -1,6 +1,6 @@
 // Resolve explicit bundle inputs without importing any extension code.
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 function readManifest(file) {
 	try {
@@ -117,4 +117,41 @@ export function resolveExtensions(specs, { cwd, root }) {
 		}
 	}
 	return result;
+}
+
+export function within(dir, path) {
+	const rel = relative(dir, path);
+	return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
+}
+
+// Use the checkout's tsconfig and installed Pi modules even for a loose external .ts file.
+// Preserve the enclosing package so relative imports between its subdirectories keep working.
+export function importPath(root, work, file, links) {
+	let target = file;
+	if (!within(root, file)) {
+		let base = dirname(file);
+		for (let dir = base; dir !== dirname(dir); dir = dirname(dir)) {
+			if (existsSync(join(dir, "package.json"))) {
+				base = dir;
+				break;
+			}
+		}
+		// Entries from one package must import shared modules through the same path.
+		if (!links.has(base)) {
+			const link = join(work, "plugin-" + links.size);
+			symlinkSync(base, link, process.platform === "win32" ? "junction" : "dir");
+			links.set(base, link);
+		}
+		target = join(links.get(base), relative(base, file));
+	}
+	const specifier = relative(work, target).split(sep).join("/");
+	return specifier.startsWith("../") ? specifier : "./" + specifier;
+}
+
+/** The packages Pi provides to an extension, which its own package need not install, with where the checkout has them. */
+export function piModulePaths(root) {
+	const source = readFileSync(join(root, ".stage/pi/packages/coding-agent/src/core/extensions/virtual-modules.ts"), "utf8");
+	const names = [...source.matchAll(/^\s*"?([@\w/-]+)"?: bundled/gm)].map((match) => match[1]);
+	if (!names.includes("typebox")) throw new Error("Pi's list of provided modules has changed: update piModulePaths");
+	return names.map((name) => [name, name.replace(/^@sinclair\//, "")]).map(([name, installed]) => [name, `./node_modules/${installed}`]);
 }
