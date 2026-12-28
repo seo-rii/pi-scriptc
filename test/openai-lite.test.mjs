@@ -68,3 +68,44 @@ test("single-line chunks preserve pending data and completed event boundaries", 
 		{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 },
 	]);
 });
+
+async function sentBody(params, Client = OpenAI) {
+	let body;
+	const client = new Client({
+		apiKey: "fixture",
+		fetch: async (_url, init) => {
+			body = init.body;
+			return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+		},
+	});
+	const { data } = await client.chat.completions.create(params).withResponse();
+	for await (const _ of data);
+	return JSON.parse(body);
+}
+
+test("chat request bodies carry the same data as the SDK's", async () => {
+	const messages = [
+		{ role: "system", content: "quotes \" \\ \n \u2028 é 😀" },
+		{ role: "user", name: undefined, content: [{ type: "text", text: "a", cache_control: { type: "ephemeral" } }] },
+		{ role: "assistant", content: null, reasoning_content: "why", reasoning_details: [{ type: "x", n: [1, null] }],
+			tool_calls: [{ id: "c", type: "function", function: { name: "f", arguments: "{}" } }] },
+		{ role: "tool", tool_call_id: "c", content: "ok" },
+		{ role: "system", tools: [{ type: "function", function: { name: "g" } }] },
+	];
+	const requests = [
+		{ model: "m", messages, stream: true, max_tokens: undefined, tools: [], thinking: { type: "enabled" }, priority: 0 },
+		{ model: "m", messages: [], stream: true },
+		{ messages },
+		// Whatever a payload hook returns is sent as it is.
+		{ model: "m", stream: true },
+		{ model: "m", messages: null, stream: true },
+		{ model: "m", messages: "text", stream: true },
+		{},
+	];
+	for (const params of requests) {
+		const body = await sentBody(params);
+		assert.deepEqual(body, JSON.parse(JSON.stringify(params)));
+		// The SDK reads `stream` to pick the response type, so only streaming requests can be compared with it.
+		if (params.stream) assert.deepEqual(body, await sentBody(params, ReferenceOpenAI));
+	}
+});

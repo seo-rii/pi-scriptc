@@ -220,6 +220,7 @@ different form of the same API can change the diagnostic or compile successfully
 | `in Object.prototype` | Build error | Schema compiler | Patch 0003 uses a list of names. |
 | Aliasing a wide record through assignment | SC2021 | Cost calculation tiers | Patch 0005 copies the required values. |
 | Union conversions | SC2003 | Cache control and ls stat | Check for null and use a wrapper. |
+| `JSON.stringify` of a declared type, when a part of it has the shape of a type that other values are narrowed to | SC3001 (`jsonStringify:func`), only in the full worker | Messages of a Chat Completions request | The generated serializer also covers the wider source types, here tool definitions with an optional function. `openai-lite` passes the value as `unknown`. |
 | Conditional spread of a partial classifier record | SC2002 | Pi 1.12 `nonChatModelFromJson` | Patch 0072 builds the classifier first and adds `compat` only if the provider or model supplies it. Model fields take precedence. |
 | Collecting the chat, image and classifier override maps in one array | SC2003 | Pi 1.12 `applyModelsJson` | Patch 0072 tests each map for keys separately, preserving the check for an empty provider. |
 | `readline.createInterface` on child stdout | Requires an island | grep and find | Patch 0011 and `line-reader.ts`. |

@@ -165,6 +165,12 @@ Valid strings pass through unchanged. A regular expression removes unpaired UTF-
   model, contains usage data and falls within the compaction threshold and context limit, provided the
   session has no edits or earlier compactions. Errors, length limits, missing usage, edits and previous
   compactions still trigger the full check.
+- `openai-lite` serializes the message list of a Chat Completions request separately from the other members.
+  The request type has an index signature for provider-specific fields, and scriptc 0.5.2 copies such a record,
+  with everything in it, into a dynamic object before it serializes the values. The request text is the same.
+  For 900 messages (77 KB), serialization takes 0.27 ms instead of 0.98 ms. In a 500-turn RPC session with the
+  standard Linux x64 worker (6 sessions per build), median latency fell from 5.77 to 4.79 ms, and from 9.91 to
+  7.02 ms for turns 401–500.
 
 The [history regression tests](../test/rpc-history.test.mjs) cover tool overrides, extension edits to messages,
 usage and compaction boundaries, and Unicode preservation. The [long-session benchmarks](benchmark.md#comparing-the-baseline-standard-and-pgo-builds)
