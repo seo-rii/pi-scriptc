@@ -72,6 +72,8 @@ test("the source decides when a plugin starts and which context fields its calls
 		history: [extension(tool("history", `const { sessionManager } = ctx; void sessionManager.getBranch().length; ${answer}`), typebox), true, ["session"]],
 		catalog: [extension(tool("catalog", `void ctx.modelRegistry.getAll().length; ${answer}`), typebox), true, ["models"]],
 		lookup: [extension(tool("lookup", `void ctx.modelRegistry.find("openai", params.value); ${answer}`), typebox), true, ["model", "models", "scopedModels"]],
+		colors: [extension('	pi.on("agent_end", (_event, { ui }) => { ui.setStatus("x", ui.theme.fg("accent", "done")); });'), true, ["theme"]],
+		trust: [extension('	pi.on("project_trust", (_event, ctx) => { if (ctx.hasUI) ctx.ui.notify(ctx.cwd); return { trusted: "undecided" }; });'), true, ["cwd", "hasUI"]],
 		methods: [extension('	pi.on("agent_end", () => { if (pi.getActiveTools().length > 0) pi.setSessionName(String(pi.getThinkingLevel())); });'), true, ["activeTools", "thinkingLevel"]],
 		helper: [extension('	pi.on("agent_end", (_event, ctx) => show(ctx));', 'import type { ExtensionContext } from "@earendil-works/pi-coding-agent";\nfunction show(ctx: ExtensionContext) { if (ctx.isIdle()) ctx.ui.notify("idle"); }\n'), true, ["isIdle"]],
 		escapes: [extension('	pi.on("agent_end", (_event, ctx) => { kept.push(ctx); });', "const kept: unknown[] = [];\n"), true, undefined],
@@ -137,6 +139,19 @@ test("an existing directory is replaced only when it holds an unchanged plugin, 
 	await run(["build", "--node", "-o", "foreign", good], { error: /foreign/ });
 	assert.deepEqual(fs.readdirSync(join(work, "foreign")), ["file"]);
 	assert.deepEqual(fs.readdirSync(work).filter((name) => name.startsWith(".pi-plugin-")), []);
+});
+
+test("--asset copies what an extension reads from its own directory", async () => {
+	fs.mkdirSync(join(work, "assets", "data"), { recursive: true });
+	fs.writeFileSync(join(work, "assets", "data", "words.txt"), "words");
+	const [reader] = write("assets", {
+		"reader.ts": extension(tool("reader", 'void readFileSync(new URL("./data/words.txt", import.meta.url)); ' + answer), `import { readFileSync } from "node:fs";\n${typebox}`),
+	});
+	assert.match(await run(["build", "--node", "-o", "assets-out", reader]), /need --asset/);
+	assert.doesNotMatch(await run(["build", "--node", "-o", "assets-out", reader, "--asset", "assets/data"]), /need --asset/);
+	assert.equal(fs.readFileSync(join(work, "assets-out", "data", "words.txt"), "utf8"), "words");
+	await run(["build", "--node", "-o", "assets-out", reader, "--asset", "own"], { error: /not in the directory of an extension: own/ });
+	await run(["build", "--node", "-o", "assets-out", reader, "--asset", "none"], { error: /does not exist: none/ });
 });
 
 test("arguments are checked first, and npm run resolves paths from the caller's directory", async () => {

@@ -70,7 +70,6 @@ export {
 	type BashToolDetails,
 	type BashToolInput,
 	type BashToolOptions,
-	createBashTool,
 	createEditTool,
 	createFindTool,
 	createGrepTool,
@@ -121,3 +120,4 @@ export { CustomEditor } from "pi-src/coding-agent/src/modes/interactive/componen
 export { DynamicBorder } from "pi-src/coding-agent/src/modes/interactive/components/dynamic-border.ts";
 export { getMarkdownTheme, getSelectListTheme, getSettingsListTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
 export type { JsonAgentSessionEvent } from "pi-src/coding-agent/src/modes/index.ts";
+export { createBashTool } from "./bash-tool.ts";

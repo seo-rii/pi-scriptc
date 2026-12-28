@@ -23,6 +23,7 @@ const help = [
 	"what the compiler refuses.",
 	"  -e, --extension SPEC  Add a file, Pi extension directory or stock name (repeatable)",
 	"  -o, --out DIR         Plugin directory (default: out/plugins/<first name> in the checkout)",
+	"      --asset PATH      Copy a file or directory that an extension reads from its own directory (repeatable)",
 	"      --eager           Start the plugin's process when pi-native starts, not with the first call",
 	"      --lazy            Start it with the first call even if the source does not show that this is safe",
 	"      --full-context    Send the whole extension context, not just the fields the source reads",
@@ -89,6 +90,17 @@ function writeEntry(entry, extensions) {
 		"]);",
 		"",
 	].join("\n"));
+}
+
+/** Where each asset goes: the place it has relative to its extension, beside that extension's JavaScript. */
+function placeAssets(paths, extensions, cwd) {
+	return paths.map((given) => {
+		const path = resolve(cwd, given);
+		if (!fs.existsSync(path)) throw new Error(`Asset does not exist: ${given}`);
+		const homes = extensions.map((extension) => dirname(extension.path)).filter((dir) => dir !== path && within(dir, path));
+		if (homes.length === 0) throw new Error(`Asset is not in the directory of an extension: ${given}`);
+		return { path, to: relative(homes.sort((a, b) => b.length - a.length)[0], path) };
+	});
 }
 
 /** Compile to `output`. With `checkOnly`, stop before machine code, which cannot fail for the plugin's sake. */
@@ -214,6 +226,7 @@ async function build(argv, checkOnly) {
 		options: {
 			extension: { type: "string", short: "e", multiple: true },
 			out: { type: "string", short: "o" },
+			asset: { type: "string", multiple: true },
 			eager: { type: "boolean" },
 			lazy: { type: "boolean" },
 			"full-context": { type: "boolean" },
@@ -236,6 +249,7 @@ async function build(argv, checkOnly) {
 	const extensions = resolveExtensions(specs, { cwd, root }).map((extension) => ({ ...extension, file: `${extension.name}.js` }));
 	const out = values.out === undefined ? join(root, "out/plugins", extensions[0].name) : resolve(cwd, values.out);
 	const initial = checkOnly ? null : outputState(owned, out, cwd);
+	const assets = placeAssets(values.asset ?? [], extensions, cwd);
 	const { analyzePlugins } = await import("./plugin-analysis.mjs");
 
 	fs.mkdirSync(join(root, "out"), { recursive: true });
@@ -255,6 +269,7 @@ async function build(argv, checkOnly) {
 			const base = writeSources(dir, extension, found.sources);
 			extension.copy = [`p${i}`, ...relative(base, extension.path).split(sep)].join("/");
 			places.push([dir + sep, base + sep]);
+			extension.readsFiles = [...found.sources.values()].some(({ text, edited }) => edited && text.includes("__piModule."));
 		});
 		const entry = join(work, "entry.ts");
 		writeEntry(entry, extensions);
@@ -263,6 +278,7 @@ async function build(argv, checkOnly) {
 		for (const extension of extensions) {
 			console.log(`  ${extension.name} <- ${extension.path}`);
 			for (const line of describeStart(extension)) console.log(`    ${line}`);
+			if (extension.readsFiles && assets.length === 0) console.log("    uses import.meta: files that it reads from its own directory need --asset");
 		}
 		if (checkOnly) {
 			if (!values.node) compile(entry, join(work, "plugin.ir"), join(root, "out", `${basename(work)}.check.txt`), true, places);
@@ -278,6 +294,11 @@ async function build(argv, checkOnly) {
 		fs.writeFileSync(join(dist, "package.json"), `${JSON.stringify({
 			name: basename(out), private: true, type: "module", pi: { extensions: extensions.map(({ file }) => `./${file}`) },
 		}, null, 2)}\n`);
+		for (const { path, to } of assets) {
+			const target = join(dist, to);
+			if (fs.existsSync(target)) throw new Error(`Asset would replace ${to} of the plugin`);
+			fs.cpSync(path, target, { recursive: true, dereference: true });
+		}
 		let host;
 		if (values.node) {
 			const script = process.env.PI_SCRIPTC_EXT_HOST || join(root, "out/native/pi-ext-host.mjs");

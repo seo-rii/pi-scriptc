@@ -1,0 +1,21 @@
+{
+	"custom-compaction": {
+		"hosts": [
+			"native",
+			"node"
+		],
+		"reason": "It asks for a Google model. The worker's built-in catalog has those of Anthropic and OpenAI."
+	},
+	"overlay-qa-tests": {
+		"hosts": [
+			"native"
+		],
+		"reason": "ctx.ui.custom<string> resolves to undefined outside the terminal process. Compiled code checks that against the type and throws, where JavaScript goes on with undefined."
+	},
+	"with-deps": {
+		"hosts": [
+			"native"
+		],
+		"reason": "The npm package ms declares a number and returns undefined for an invalid duration. Compiled code reports that instead of the extension's own message."
+	}
+}
