@@ -285,7 +285,8 @@ try {
 	for (const scenario of scenarios) report.scenarios.push(await measure({ work, stock, node }, scenario));
 	report.end = new Date().toISOString();
 	assert.deepEqual(artifacts(stock), report.artifacts, "Inputs changed during benchmark");
-	fs.writeFileSync(output, JSON.stringify(report) + "\n", { flag: "wx" });
+	const round = (key, value) => (typeof value === "number" ? Math.round(value * 1000) / 1000 : value);
+	fs.writeFileSync(output, JSON.stringify(report, round) + "\n", { flag: "wx" });
 } finally {
 	fs.rmSync(work, { recursive: true, force: true });
 }

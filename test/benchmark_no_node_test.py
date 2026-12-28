@@ -187,7 +187,15 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertEqual(rss["median"], sum(rss["samples"]) / 2)
                 self.assertEqual(rss["p95"], max(rss["samples"]))
                 self.assertNotIn("node", row)
-            for invalid in (["--runs", "0"], ["--warmup", "-1"], ["--catalog-size", "0"],
+            plugin = os.getenv("PI_SCRIPTC_TEST_WORD_COUNT")
+            if plugin:
+                run = subprocess.run([SCRIPT, "--plugin", plugin, "--runs", "2", "--warmup", "0"],
+                                     capture_output=True, env=env, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                rows = json.loads(report.with_name("plugin.json").read_bytes())["scenarios"]
+                self.assertEqual([s["name"] for s in rows], [*CASES, "basic-native-plugin"])
+                self.assertEqual(report.read_bytes(), original)
+            for invalid in (["--runs", "0"], ["--scenario", "basic-native-plugin"], ["--plugin", "/nonexistent"], ["--warmup", "-1"], ["--catalog-size", "0"],
                             ["--rpc-turns", "1"], ["--rpc-turns", "2", "--scenario", "print"],
                             ["--scenario", "dynamic-edge-cases"]):
                 run = subprocess.run([SCRIPT, *invalid], capture_output=True, env=env, timeout=10)

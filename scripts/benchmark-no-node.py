@@ -199,7 +199,10 @@ async def launch(work, args, rpc, worker):
     check(info["runtime"] == "native" and info["nodeVersion"] is None and info["nodeIslands"] == [],
           "unexpected worker runtime")
     ext = info["extensions"]
-    check(ext["dynamic"] == [] and ext["dynamicHost"] is None, "dynamic extension requested")
+    if "-e" in args:
+        check(ext["dynamic"] == ["/plugin"], "expected the native plugin")
+    else:
+        check(ext["dynamic"] == [] and ext["dynamicHost"] is None, "dynamic extension requested")
     check(ext["static"] == (["word-count"] if "--static-extensions" in args else []), "wrong static extensions")
     build = {key: info["build"][key] for key in ("stageDigest", "scriptcVersion", "upstreamSha")}
     return stdout, wall_ms, rpc_ms, peak, dict(build, piVersion=info["piVersion"])
@@ -224,7 +227,7 @@ def validate(name, case, outputs, requests, work):
     tools = [e for e in records if e["type"] == "tool_execution_end"]
     expected = [tool["name"] for turn in case["turns"] for tool in turn.get("toolCalls", [])]
     check([(e["toolName"], e["isError"]) for e in tools] == [(t, False) for t in expected], "tool failure")
-    if name == "basic-static-tool":
+    if name in ("basic-static-tool", "basic-native-plugin"):
         check("prefer it to estimating" in json.dumps(requests[0]), "word-count hook missing")
         check([e["result"]["content"][0]["text"] for e in tools]
               == ["4 words, 2 lines, 18 characters", "hello from the fixture\n"], "wrong tool results")
@@ -377,6 +380,11 @@ async def bench(server, args, cases):
                   memory=dict(source="linux-procfs", intervalMs=RSS_INTERVAL_MS, scope="worker-process-tree"),
                   isolation=dict(nodeOnPath=False, extensionHost=False, autoExtensions=False, network="loopback"),
                   fixturesSha256=digest(INPUTS), catalogSize=args.catalog_size)
+    if args.plugin:
+        plugin = Path("/plugin")
+        manifest = json.loads((plugin / "pi-plugin.json").read_text())
+        report["plugin"] = dict(bytes=sum(p.stat().st_size for p in plugin.rglob("*") if p.is_file()),
+                                sha256=digest(plugin / manifest["executable"]), names=[Path(p["entry"]).stem for p in manifest["plugins"]])
     if args.rpc_turns is not None:
         report.update(rpcTurns=args.rpc_turns, rpcPaddingChars=RPC_PADDING_CHARS)
     labels = ["before", "regular", "pgo"] if args.compare_builds else ["native"]
@@ -411,8 +419,15 @@ async def bench(server, args, cases):
     return report
 
 
+def with_plugin(cases):
+    """The static tool's workload, with the same extension as a separately compiled plugin."""
+    static = cases["basic-static-tool"]
+    at = static["args"].index("--static-extensions")
+    return {**cases, "basic-native-plugin": dict(static, args=static["args"][:at] + ["-e", "/plugin"] + static["args"][at + 2:])}
+
+
 def main():
-    cases = json.loads(INPUTS.read_text())
+    cases = with_plugin(json.loads(INPUTS.read_text()))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=20)
     parser.add_argument("--warmup", type=int, default=2)
@@ -421,10 +436,18 @@ def main():
     parser.add_argument("--rpc-turns", type=int, help="Run rpc-warm with N prompts per session, including the first.")
     parser.add_argument("--compare-builds", action="store_true",
                         help="Pass --compare-builds BEFORE REGULAR PGO first to the shell script (three output dirs).")
+    parser.add_argument("--plugin", action="store_true",
+                        help="Pass --plugin DIR first to the shell script, a word-count plugin. Runs basic-native-plugin.")
     args = parser.parse_args()
+    if not args.plugin:
+        del cases["basic-native-plugin"]
+        if "basic-native-plugin" in (args.scenario or []):
+            parser.error("basic-native-plugin needs --plugin")
+    elif args.compare_builds:
+        parser.error("--plugin does not compare builds")
     if args.runs < 1 or args.warmup < 0:
         parser.error("--runs must be positive and --warmup nonnegative")
-    output = REPORT.with_name("comparison.json") if args.compare_builds else REPORT
+    output = REPORT.with_name("comparison.json" if args.compare_builds else "plugin.json" if args.plugin else REPORT.name)
     if args.catalog_size < 1:
         parser.error("--catalog-size must be positive")
     if args.catalog_size != 1:

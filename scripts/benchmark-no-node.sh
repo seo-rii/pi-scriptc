@@ -32,6 +32,15 @@ if [[ ${1:-} == --compare-builds ]]; then
 	set -- --compare-builds "$@"
 else
 	mount_worker "$out" native
+	if [[ ${1:-} == --plugin ]]; then
+		if [[ ! -f "${2:-}/pi-plugin.json" ]]; then
+			echo "Expected --plugin DIR with a directory from plugin build, followed by optional benchmark flags." >&2
+			exit 2
+		fi
+		assets+=(--ro-bind "$2" /plugin)
+		shift 2
+		set -- --plugin "$@"
+	fi
 fi
 report="$out/benchmark-no-node"
 mkdir -p "$report"
