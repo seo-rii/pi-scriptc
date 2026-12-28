@@ -1,6 +1,7 @@
 # Pi worker latency and memory use
 
-For the Pi 1.12.0 comparison, see [training PGO with an extension](#training-pgo-with-an-extension).
+For Pi 1.12.0, see [separately compiled plugins](#separately-compiled-plugins) and
+[training PGO with an extension](#training-pgo-with-an-extension).
 The following baseline results are from 2026-12-21.
 
 For a single request, median elapsed time fell from **149.83 to 83.28 ms**, and median peak
@@ -90,6 +91,142 @@ standard native build and Node passed all 11 checks, with matching requests, eve
 conversation histories. The [regression test](../test/native-compaction.test.mjs) checks that
 after an HTTP 400 context overflow the worker saves the summary, retries the expected number
 of times and keeps the summary for the next prompt.
+
+## Separately compiled plugins
+
+On 2026-12-28 we compared every way to run a Pi extension on Linux x64, with Pi 1.12.0, scriptc 0.5.2, Node 24.24.0
+and **standard builds without PGO**. The machine was a virtual one with four CPUs (Intel Xeon, 2.3 GHz) and 16 GB,
+otherwise idle. Do not compare these numbers with the sections below, which used another machine.
+
+| Setup | Worker | Plugin |
+| --- | --- | --- |
+| `stock` | Pi's own CLI on Node | source, in the same process |
+| `before` | build of `629ec26`, before this work | source, in the Node host |
+| `dynamic` | current build | source, in the Node host |
+| `js-plugin` | current build | `plugin build --node`: JavaScript in the Node host, lazy start and selected context |
+| `static` | current build | compiled into the worker (`bundle`) |
+| `native-full` | current build | `plugin build --eager --full-context`: no lazy start, no selection |
+| `native` | current build | `plugin build`, all plugins in one executable |
+| `native-each` | current build | `plugin build`, one executable per plugin |
+| `none` | current build | no plugin. The model still asks for the tool and gets an error |
+
+### One tool call
+
+A fresh process loads `word-count`, runs its hook, calls its tool and prints the answer as JSON. Node's and Jiti's
+caches are warm. "First tool" is the time from the start event to the end event of the call.
+
+| Setup | Median ms | p95 ms | First tool ms | Peak PSS MiB | Peak RSS MiB | Host RSS MiB | Bytes to host |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `stock` | 319.7 | 329.9 | 2.00 | 117.5 | 120.7 | | |
+| `before` | 106.8 | 110.9 | 1.66 | 195.4 | 200.3 | 72.1 | 17,788 |
+| `dynamic` | 106.2 | 111.4 | 1.57 | 195.7 | 200.7 | 72.2 | 17,814 |
+| `js-plugin` | 155.1 | 161.0 | 1.23 | 214.9 | 219.8 | 91.5 | 2,306 |
+| `static` | 22.9 | 23.8 | 0.37 | 126.3 | 128.2 | | |
+| `native-full` | 28.2 | 29.1 | 1.11 | 133.9 | 137.2 | 8.8 | 20,850 |
+| **`native`** | **27.2** | **28.0** | **0.70** | **133.3** | **136.7** | **8.3** | **2,359** |
+| `none` | 22.6 | 23.7 | | 126.3 | 128.1 | | |
+
+- **A native plugin takes 79.1 ms less than the Node host** (95% interval 76.5 to 81.1) and 62.1 MiB less memory.
+  Compared with the same plugin inside the worker it costs 4.1 ms (3.4 to 4.4) and 6.9 MiB.
+- Selecting the context cuts the traffic by 89%. Together with the lazy start it saves 1.0 ms (0.4 to 1.5) here. It
+  matters more in long sessions and with many models, below.
+- A standard build of the worker alone needs 126 MiB, more than stock Pi with the plugin. PGO builds need far less, see
+  [below](#training-pgo-with-an-extension). We did not measure native plugins with a PGO worker.
+
+### Other workloads
+
+Median ms of the whole run. For the RPC rows, of each request after the first.
+
+| Workload | `stock` | `before` | `dynamic` | `js-plugin` | `static` | `native-full` | `native` | `none` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Registered, never called (`hello`) | 273.8 | 212.6 | 210.1 | 19.6 | | 22.0 | **19.5** | 19.1 |
+| Hook only | 275.9 | 98.8 | 101.5 | 147.1 | 20.3 | 24.2 | **23.0** | 19.4 |
+| Two plugins, one blocks a write | 318.3 | 112.0 | 111.0 | 159.4 | 25.6 | 31.7 | **30.5** | |
+| Empty Node and Jiti caches | 530.1 | 318.4 | 317.4 | 290.2 | 23.4 | 28.3 | **26.7** | 22.2 |
+| Empty page cache as well | 587.7 | 402.5 | 415.1 | 418.7 | 65.8 | 81.1 | **79.2** | 68.6 |
+| RPC, 20 requests | 5.9 | 7.0 | 6.0 | 5.2 | 4.5 | 5.8 | **5.0** | 4.1 |
+| RPC, 150 requests | 8.3 | 17.2 | 10.8 | 9.6 | 8.9 | 10.8 | **9.7** | 8.6 |
+| RPC, 500 models | 10.1 | 10.1 | 9.0 | 7.3 | 6.8 | 8.9 | **7.3** | 6.6 |
+| Terminal, regular | 536.2 | 405.0 | 409.4 | 348.6 | 217.0 | 219.7 | **217.9** | 216.5 |
+| Terminal, fullscreen | 539.3 | 315.3 | 420.1 | 348.5 | 220.3 | 222.7 | **219.5** | 219.0 |
+
+- **A plugin that is only registered starts no process.** Time and memory do not differ measurably from a run without
+  plugins. The Node host cost 98.8 MiB of RSS in this case.
+- `js-plugin` has the same advantage while it is unused. Once it is called, Node starts during the request, so the run
+  takes longer than with `dynamic`, which starts Node together with the worker.
+- In the 150-request session, requests 131 to 150 took 29.6 ms with `before`, 15.4 with `dynamic` and 13.6 with
+  `native`. Two changes to the worker account for most of this and also help the other setups: it no longer
+  [copies the history for every request](architecture.md#repeated-work-in-long-conversations), nor converts it for
+  every tool call. Stock Pi took 11.4 ms and is **still faster per request in long sessions**, 8.3 against 9.7 ms over
+  the whole session. Its peak PSS there was 275.9 MiB, against 145.8 MiB for `native`.
+- The bytes sent to the plugin in that session fell from 757,789 to 302,087, and with 500 models from 298,430 to 40,770.
+- Terminal runs include fixed waits. Pi waits up to 100 ms for the answer to a color query, which the test terminal
+  never sends, and with the Node host the totals come in steps of about 100 ms. The difference between `before` and
+  `dynamic` is such a step, not a slowdown: in a separate check with a terminal that answers, the current build took the
+  shorter time in half of the runs and `before` in none.
+
+### Several plugins
+
+| Plugins | `stock` | `dynamic` | `static` | `native` | `native-each` | `none` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2: median ms | 308.0 | 103.3 | 21.8 | 24.9 | 27.1 | 21.1 |
+| 4: median ms | 311.9 | 109.4 | 22.3 | 26.9 | 33.0 | 21.1 |
+| 8: median ms | 321.7 | 233.9 | | 30.2 | 42.5 | 21.9 |
+| 2: peak PSS MiB | 115.8 | 192.5 | 124.4 | 131.1 | 137.2 | 124.4 |
+| 4: peak PSS MiB | 116.0 | 193.2 | 124.4 | 131.2 | 149.2 | 124.4 |
+| 8: peak PSS MiB | 115.6 | 219.0 | | 134.1 | 169.9 | 124.3 |
+
+Compared with one shared process, each additional plugin process costs about 6 MiB and 2 ms when an event reaches all of
+them. In the last row `native-each` ran seven processes, because nothing called the eighth plugin.
+
+### Build time and size
+
+| | Seconds | MiB |
+| --- | ---: | ---: |
+| Worker, full build (`before`, current) | 455, 594 | 128.5, 128.9 |
+| One plugin without locale data | 31–37 | 6.2–7.6 |
+| Eight plugins in one executable | 38–42 | 28.4 |
+| One plugin with `--node` | 0.9–1.0 | 0.002 |
+
+These builds ran one at a time on the idle machine, the plugins three times. The two worker builds differ in time by
+more than their code explains, since scriptc picks its number of threads from the free memory. The build times in the
+report come from a busier machine. An extension that formats for a locale adds scriptc's 19.6 MB ICU file, which is most
+of the 28.4 MiB.
+
+### Without Node
+
+In the [sandbox without Node](#benchmarking-without-node), all 40 runs with the separate plugin passed the checks.
+
+| Workload | Median / p95 ms | Median / p95 peak RSS MiB |
+| --- | ---: | ---: |
+| `print` | 12.69 / 13.57 | 126.31 / 126.40 |
+| `basic-static-tool` | 18.24 / 18.73 | 126.79 / 126.83 |
+| `basic-native-plugin` | 20.85 / 23.23 | 135.03 / 135.30 |
+
+### How it was measured
+
+- Each cell comes from 20 timed runs and 12 separate memory runs after two warmups. The empty page cache and the
+  150-request session have 10 and 6. Every round runs all setups, and the order changes between rounds.
+- Intervals are 95% bootstrap intervals of the median difference within rounds. We call a difference measurable only if
+  its interval excludes 0.
+- A run counts only if model requests, tool results and events match those of stock Pi. A setup without Node gets
+  neither a Node executable nor the host script, and every memory run checks which processes existed.
+- Bytes were counted in a third pass by a program between the worker and the host.
+- Memory uses the [same sampler](#how-memory-is-measured) as the other sections.
+- The [report](benchmarks/2026-12-28-linux-x64-native-plugins.json) and the
+  [sandbox samples](benchmarks/2026-12-28-linux-x64-no-node-plugin.json) contain all samples, the run order and the hashes
+  of the executables. The same worker executable produced both. Earlier, a [relay experiment](benchmarks/2026-12-27-linux-x64-plugin-probes.json)
+  had estimated the effect of the context selection from recorded messages.
+
+```bash
+git worktree add ../before 629ec26                     # build this one for --before, with its own dependencies
+node scripts/build-worker.mjs
+node bench/native-plugins/compare.mjs --prepare --after out --plugins out/bench-plugins
+node bench/native-plugins/compare.mjs --before ../before/out --after out --plugins out/bench-plugins --output report.json
+node bench/native-plugins/report.mjs report.json       # tables with intervals
+```
+
+`--scenario NAME` limits the run, and `--help` lists the names. The empty page cache needs root.
 
 ## Plugin execution modes
 
@@ -627,8 +764,16 @@ fails, the benchmark stops. Timings exclude setup.
 The sandbox and the Node bundle comparison use the [same inputs](../test/fixtures/worker-scenarios.json).
 The sandbox harness uses the Python standard library to replay OpenAI-compatible streaming
 responses. Depending on the workload, it verifies request counts, answers, tool results, files,
-sessions and RPC order. It skips dynamic extensions because they require Node. A successful run
-writes `out/benchmark-no-node/report.json`. The options `--runs`, `--warmup`, `--scenario` and
+sessions and RPC order. It skips dynamic extensions because they require Node. To include a separately
+compiled plugin, build word-count and pass its directory first. This adds the workload `basic-native-plugin`
+and writes `plugin.json` instead of `report.json`:
+
+```bash
+npm run plugin -- build word-count -o out/plugins/word-count
+scripts/benchmark-no-node.sh --plugin "$PWD/out/plugins/word-count" --runs 40 --warmup 2
+```
+
+A successful run writes `out/benchmark-no-node/report.json`. The options `--runs`, `--warmup`, `--scenario` and
 the environment variable `PI_SCRIPTC_OUT` work as in the Node comparison below.
 
 ### Comparing the baseline, standard and PGO builds
