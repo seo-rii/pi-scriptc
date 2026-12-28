@@ -81,6 +81,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test test/ext-host.test.mjs
 
+      # Compiles about ten small extensions, then compares each with the same extension inside Pi's process.
+      - name: Separately compiled plugins (build, protocol and behavior)
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        run: node --test test/plugin-build.test.mjs test/native-plugin.test.mjs
+
       # esbuild only: the import graph and service startup, without a built worker.
       - name: Headless startup and models.json (no terminal modules or schema for print, JSON and RPC)
         if: ${{ !cancelled() }}
@@ -157,6 +162,10 @@ jobs:
           PI_SCRIPTC_REQUIRE_NATIVE: "1"
         run: node --test --test-concurrency=1 test/project-trust.test.mjs test/cli-host.test.mjs
 
+      - name: Separately compiled plugins in the worker (install, remove, no Node)
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        run: node --test test/native-plugin-cli.test.mjs
+
       - name: Conformance (Node vs native)
         if: ${{ !cancelled() && runner.os != 'Windows' }}
         env:
@@ -230,7 +239,9 @@ jobs:
         env:
           PI_SCRIPTC_OUT: out
           PI_SCRIPTC_REQUIRE_NATIVE: "1"
-        run: node --test --test-concurrency=1 test/variants.test.mjs test/native-fences.test.mjs test/conformance.test.mjs
+        run: |
+          node --test --test-concurrency=1 test/variants.test.mjs test/native-fences.test.mjs test/conformance.test.mjs \
+            test/native-plugin-cli.test.mjs
 
   # The native Windows worker, built the way that works: cross-compiled on Linux against the win32 runtime pack with
   # the Intl overlay from seo-rii/scriptc-intl-windows installed (SC3002 otherwise), then run on Windows by the next

@@ -134,15 +134,17 @@ paragraphs.push(
 	`    ${run} -p --model openai/gpt-4o "Summarize this project"\n    ${run} -p --model anthropic/claude-sonnet-4-6 "Summarize this project"`,
 );
 if (variant.nodeHosts) {
-	paragraphs.push(wrap(`The --node-tui option, auth, --list-models, saved OAuth accounts in headless modes, dynamic
-		extensions and image transforms require Node 22.19 or later. Node is not included. Set PI_SCRIPTC_NODE to choose a
-		Node executable. To skip dynamically loaded extensions, pass --no-extensions.`));
+	paragraphs.push(wrap(`The --node-tui option, auth, --list-models, saved OAuth accounts in headless modes, image transforms and
+		extensions loaded from source require Node 22.19 or later. Node is not included. Set PI_SCRIPTC_NODE to choose a
+		Node executable. To skip extensions from your settings and projects, pass --no-extensions.`));
 } else {
-	paragraphs.push(wrap(`This build does not use Node. It works with API keys and the extensions compiled into it. Extensions from
-		files or packages, OAuth accounts, --list-models and image conversion need the ${nameOf(variant.terminal ? "full" : "headless")}
-		archive. If your settings or project name extensions, pass --no-extensions.`));
+	paragraphs.push(wrap(`This build does not use Node. It works with API keys, the extensions compiled into it and native plugins.
+		Extensions loaded from source, OAuth accounts, --list-models and image conversion need the
+		${nameOf(variant.terminal ? "full" : "headless")} archive. If your settings or project name such extensions, pass --no-extensions.`));
 }
 paragraphs.push(
+	wrap(`A native plugin is a directory that "plugin build" made from an extension in a pi-scriptc checkout, for this platform
+		and Pi version. Add one with: ${run} install DIRECTORY`),
 	wrap(`The shell tool uses Bash. For the grep and find tools, install ripgrep (rg) and fd. Pi can modify files and run
 		commands in the current project. Only load extensions you trust.`),
 	wrap(`The --version option prints the bundled Pi version. BUILD-INFO.json identifies the pi-scriptc release, the variant,
