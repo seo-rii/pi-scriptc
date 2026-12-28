@@ -95,7 +95,7 @@ of times and keeps the summary for the next prompt.
 ## Separately compiled plugins
 
 On 2026-12-28 we compared every way to run a Pi extension on Linux x64, with Pi 1.12.0, scriptc 0.5.2, Node 24.24.0
-and **standard builds without PGO**. The machine was a virtual one with four CPUs (Intel Xeon, 2.3 GHz) and 16 GB,
+and **standard builds without PGO**, unless stated otherwise. The machine was a virtual one with four CPUs (Intel Xeon, 2.3 GHz) and 16 GB,
 otherwise idle. Do not compare these numbers with the sections below, which used another machine.
 
 | Setup | Worker | Plugin |
@@ -130,8 +130,8 @@ caches are warm. "First tool" is the time from the start event to the end event 
   Compared with the same plugin inside the worker it costs 4.1 ms (3.4 to 4.4) and 6.9 MiB.
 - Selecting the context cuts the traffic by 89%. Together with the lazy start it saves 1.0 ms (0.4 to 1.5) here. It
   matters more in long sessions and with many models, below.
-- A standard build of the worker alone needs 126 MiB, more than stock Pi with the plugin. PGO builds need far less, see
-  [below](#training-pgo-with-an-extension). We did not measure native plugins with a PGO worker.
+- A standard build of the worker alone needs 126 MiB, more than stock Pi with the plugin. A PGO build needs a third of
+  that, see [below](#with-a-pgo-worker).
 
 ### Other workloads
 
@@ -165,6 +165,30 @@ Median ms of the whole run. For the RPC rows, of each request after the first.
   `dynamic` is such a step, not a slowdown: in a separate check with a terminal that answers, the current build took the
   shorter time in half of the runs and `before` in none.
 
+### With a PGO worker
+
+The Linux releases use PGO. This run used one PGO build of the current source for every native setup, and the same plugins.
+
+| Workload | | `stock` | `dynamic` | `js-plugin` | `static` | `native` | `none` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Registered, never called | median ms | 275.7 | 212.3 | 19.4 | | **19.5** | 18.7 |
+| | peak PSS MiB | 116.3 | 137.3 | 43.0 | | **43.0** | 40.4 |
+| One tool call | median ms | 318.1 | 104.4 | 152.1 | 21.9 | **25.1** | 21.0 |
+| | peak PSS MiB | 118.4 | 113.1 | 134.9 | 43.7 | **53.3** | 42.5 |
+| RPC, 20 requests | median ms | 6.2 | 5.7 | 5.0 | 4.3 | **4.8** | 4.0 |
+| | peak PSS MiB | 140.3 | 117.4 | 137.4 | 46.1 | **55.4** | 44.8 |
+| RPC, 150 requests | median ms | 8.7 | 10.4 | 9.3 | 8.5 | **9.2** | 8.4 |
+| | peak PSS MiB | 281.1 | 135.0 | 150.8 | 53.8 | **68.6** | 54.2 |
+| Eight plugins | median ms | 320.1 | 230.4 | | | **31.4** | 23.6 |
+| | peak PSS MiB | 118.5 | 143.0 | | | **58.3** | 42.5 |
+
+- **With a native plugin, a tool call needs less than half the memory of the Node host or stock Pi**, 59.7 MiB less
+  (59.6 to 59.9) than with the Node host.
+- A native plugin costs 9.7 MiB more than the same plugin inside the worker. The training runs a plugin only
+  in the Node host, so the code that starts native plugins has no profile yet. That may be part of the difference.
+- The report also has a setup `before`, which is the same PGO build again. It agrees with `dynamic` within 2 ms and
+  0.3 MiB.
+
 ### Several plugins
 
 | Plugins | `stock` | `dynamic` | `static` | `native` | `native-each` | `none` |
@@ -184,6 +208,7 @@ them. In the last row `native-each` ran seven processes, because nothing called 
 | | Seconds | MiB |
 | --- | ---: | ---: |
 | Worker, full build (`before`, current) | 455, 594 | 128.5, 128.9 |
+| Worker, full build with `--pgo` | 1,603 | 112.5 |
 | One plugin without locale data | 31–37 | 6.2–7.6 |
 | Eight plugins in one executable | 38–42 | 28.4 |
 | One plugin with `--node` | 0.9–1.0 | 0.002 |
@@ -215,7 +240,8 @@ In the [sandbox without Node](#benchmarking-without-node), all 40 runs with the 
 - Memory uses the [same sampler](#how-memory-is-measured) as the other sections.
 - The [report](benchmarks/2026-12-28-linux-x64-native-plugins.json) and the
   [sandbox samples](benchmarks/2026-12-28-linux-x64-no-node-plugin.json) contain all samples, the run order and the hashes
-  of the executables. The same worker executable produced both. Earlier, a [relay experiment](benchmarks/2026-12-27-linux-x64-plugin-probes.json)
+  of the executables. The same worker executable produced both. The PGO run has [its own](benchmarks/2026-12-28-linux-x64-native-plugins-pgo.json).
+  Earlier, a [relay experiment](benchmarks/2026-12-27-linux-x64-plugin-probes.json)
   had estimated the effect of the context selection from recorded messages.
 
 ```bash
