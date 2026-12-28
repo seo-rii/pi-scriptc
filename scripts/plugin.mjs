@@ -111,7 +111,13 @@ function compile(entry, output, log, checkOnly, places) {
 		...(checkOnly ? ["--emit=ir"] : ["--strip", "--no-keep-llvm"]),
 	], {
 		cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
-		env: { ...process.env, PATH: join(root, "toolchain/node_modules/.bin") + delimiter + (process.env.PATH ?? "") },
+		env: {
+			// The type checker stays behind for ten minutes with up to 1.6 GiB, for the next build in the same directory.
+			// Every plugin build has a directory of its own.
+			SCRIPTC_CHECKER_SERVER: "0",
+			...process.env,
+			PATH: join(root, "toolchain/node_modules/.bin") + delimiter + (process.env.PATH ?? ""),
+		},
 	});
 	let text = `${stdout ?? ""}${stderr ?? ""}`;
 	for (const [copy, original] of places) text = text.replaceAll(copy, original);

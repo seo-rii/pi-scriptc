@@ -29,7 +29,10 @@ const help = [
 ].join("\n");
 
 function run(script, args = []) {
-	const result = spawnSync(process.execPath, [join(root, "scripts", script), ...args], { cwd: root, stdio: "inherit" });
+	const result = spawnSync(process.execPath, [join(root, "scripts", script), ...args], {
+		// As in plugin.mjs: this build's directory is gone afterwards, so no other build can use its type checker.
+		cwd: root, stdio: "inherit", env: { SCRIPTC_CHECKER_SERVER: "0", ...process.env },
+	});
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(script + " failed, see diagnostics above");
 }
