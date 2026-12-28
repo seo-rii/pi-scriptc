@@ -480,24 +480,28 @@ introduces a new error, the step fails to flag that change.
 
 ## 8. Compiling extensions separately
 
-### 8.1 When is the set of modules known?
+[native-plugins.md](native-plugins.md) describes the result: a separate executable per plugin directory. This section has
+the evidence for that choice and for what scriptc would need to offer more. It was checked against scriptc 0.5.2, which
+this repository pins, the published 0.6.0, and the source of 0.6.1 and of the canary at `38f957a` (2026-12-28).
 
-The compiler can [bound an import to a finite set](https://github.com/vercel-labs/scriptc/blob/v0.5.2/docs/content/limitations/language-features/dynamic-imports.mdx).
-On Linux x64 with scriptc 0.5.2 we selected one of two literal paths at runtime. Both choices worked
-after we removed the source files. Passing a path directly from `process.argv` produced `SC1090`.
-A generated list of imports can defer evaluation of known extensions. Adding a new candidate requires
-another build. [PR #2629](https://github.com/vercel-labs/scriptc/pull/2629) discusses a runtime
-filesystem loader backed by Node for `require`.
+### 8.1 Which parts exist upstream?
 
-Upstream work on [compilation units](https://github.com/vercel-labs/scriptc/pull/4251),
-[merging shard output](https://github.com/vercel-labs/scriptc/pull/4954) and
-[reusing lowered IR](https://github.com/vercel-labs/scriptc/pull/5426) addresses build cost.
-The compiler plans one program and can reuse work across compatible builds. The plan still has to
-include the selected modules. Setting `SCRIPTC_UNITS=split` in a 0.5.2 development build failed with
-`SC3002`. The [canary mode selector](https://github.com/vercel-labs/scriptc/blob/a18aec47c2c8c1c1db3b913c45c68b9448058b53/packages/compiler/src/units/mode.ts#L53-L65)
-also rejects that explicit mode. This is separate from automatic reuse of compiler IR.
+**No version loads a separately compiled TypeScript module at run time.** `import()` needs a finite set of modules that
+the build knows. A path from `process.argv` gives `SC1090` in 0.5.2 and in 0.6.0
+([computed-import.ts](../test/scriptc-repros/computed-import.ts)). Choosing between two literal paths works, also after
+the source files are gone, but a new candidate requires another build.
 
-### 8.2 Can the host stay compiled?
+| Upstream work | Kind | Use for plugins |
+| --- | --- | --- |
+| [Compilation units](https://github.com/vercel-labs/scriptc/pull/4251), [merged shard output](https://github.com/vercel-labs/scriptc/pull/4954), [reused lowered IR](https://github.com/vercel-labs/scriptc/pull/5426) | build time | Faster rebuilds of one program whose modules are all known. No unit can be loaded or exchanged later. |
+| [Host-driven event loop](https://github.com/vercel-labs/scriptc/pull/5133) for libraries | run time, canary only | A library may export async functions and call async host operations. It refuses child processes, sockets and streams with `SC4005`, so `pi.exec` and most tools do not compile. |
+| [Runtime `require` backed by Node](https://github.com/vercel-labs/scriptc/pull/2629), [module RFC](https://github.com/vercel-labs/scriptc/pull/5044) | proposals, open | Would need Node or a stable module format. |
+| [Node-API addons](https://github.com/vercel-labs/scriptc/pull/5315) with `process.dlopen` | run time, 0.6.1 | Loads C addons into a compiled program. It does not make scriptc output such an addon. |
+
+So the plugin builder uses only released features: one more executable, pipes and JSON. It duplicates none of the above
+and can switch to a library when the restrictions of the host-driven loop fall away.
+
+### 8.2 Can the worker stay compiled?
 
 Two small Linux experiments used a synchronous function taking a UTF-8 string and returning a number.
 The two implementations counted words and lines. These were ABI tests with toy hosts.
@@ -514,49 +518,37 @@ The two implementations counted words and lines. These were ABI tests with toy h
   provides compatibility information only. Use trusted inputs.
 
 With [`abi.localize_runtime`](https://github.com/vercel-labs/scriptc/blob/v0.5.2/packages/compiler/src/library/library-profile.ts#L99-L126),
-each library owns its allocator and runtime state. A single process can still contain multiple runtimes.
-Pass values through a defined byte or record format, with explicit ownership and lifetimes. A shared
+each library owns its allocator and runtime state. A single process can still contain multiple runtimes. A shared
 library by itself provides no guarantee of a lower memory footprint.
 
-### 8.3 What would a general interface need?
-
-Compiling the original [word-count extension](../extensions/static/word-count.ts) into a library
-failed with `SC4005` at its async `execute` method. The pinned compiler enforces an
+Compiling the original [word-count extension](../extensions/static/word-count.ts) into a library failed with `SC4005` at
+its async `execute` method. The pinned compiler enforces an
 [async-free library graph](https://github.com/vercel-labs/scriptc/blob/v0.5.2/packages/compiler/src/library/ir-policy.ts#L5-L14).
-Our [benchmark host](../bench/plugin-pgo/native-host.ts) therefore compiles both measured
-extension factories into one **separate executable** that speaks the existing extension protocol.
-It covers only the hooks and tool in those fixtures. Pi still owns the session and model loop.
+Every Pi tool has an async `execute`.
 
-Upstream merged [an opt-in host-driven event loop](https://github.com/vercel-labs/scriptc/pull/5133)
-into canary on 2026-12-22. Its
-[host-loop contract](https://github.com/vercel-labs/scriptc/blob/a18aec47c2c8c1c1db3b913c45c68b9448058b53/docs/content/docs/host-loop.mdx)
-supports a cooperative pump, `Promise<void>` exports and host operations with resolve, reject and
-cancel paths. Direct networking and subprocesses remain restricted. We have not tested this newer
-contract with Pi.
+### 8.3 What belongs to scriptc, and what to Pi?
 
-For a general loader, scriptc could own target and ABI checks, module identity, typed entry points,
-buffer lifetimes, operation IDs, cancellation and shutdown. A Pi adapter could then send the event
-and just the context fields each handler reads, requesting other data via declared host operations.
-Keep event ordering, permissions, model selection and session state in Pi. A tool that returns a
-value asynchronously would need a completion callback keyed by its call ID. Before changing the
-default, compare those calls with the existing protocol, including large sessions, cancellation
-and handlers that read context immediately. Preserve the existing path for extensions whose context
-requirements are unknown.
+A loader for compiled plugins has a part that any scriptc program could use. **scriptc** could own target and ABI checks,
+module identity, typed entry points, ownership and lifetimes of buffers, operation ids, cancellation and shutdown.
+**Pi** keeps the meaning: event order, permissions, session state, which context fields a call needs, and what a tool
+result is. This repository now has the Pi part in a form that does not depend on the transport:
+[core.ts](../src/ext-host/core.ts) serves the same requests in the Node host and in a native plugin. A library with a
+host-driven loop could be a third entry point, with the messages passed as buffers instead of lines on a pipe.
 
-### 8.4 How much context do these plugins use?
+### 8.4 What would let more extensions compile?
 
-The current [connection](../overlays/pi/packages/coding-agent/src/pi-scriptc/ext-sidecar.ts)
-already sends changed fields, session deltas and a model catalog when the model list changes.
-The first snapshot still carries the full catalog. In an offline Pi 1.12.0 experiment a relay
-kept event payloads and tool inputs intact and retained only `hasUI` in the context passed to the host.
-The two plugins used in the benchmark can read everything else they need from the event and arguments.
-We checked both hosts with a single tool, a blocked write and six RPC prompts. The normalized results
-matched in [all 24 runs](benchmarks/2026-12-27-linux-x64-plugin-probes.json) across two catalog
-sizes, two hosts, three workloads and two relay modes.
+These came up while compiling Pi's 78 examples. Each has a reproduction that behaves the same in 0.5.2 and 0.6.0.
 
-For one `word_count` call with one configured model, the relay received **17,285 bytes** from Pi and
-forwarded **2,127 bytes** to the host. With 500 models the figures were **167,160** and **2,127**.
-These counts include the worker-to-host messages from import through shutdown, with UTF-8 framing.
-The relay ran after serialization. To save work in Pi, negotiate the required fields before
-constructing the snapshot. Use the union of all active subscriptions and send initial values when
-the set grows. Any RSS or timing benefit still requires an implementation and measurement.
+| Gap | Seen in | Handled by |
+| --- | --- | --- |
+| Cast from a recursive JSON union to a record, `SC2003` ([repro](../test/scriptc-repros/json-union-cast.ts)) | extensions that read `details` or session entries | the builder inserts a conversion to `unknown` |
+| `import.meta.url` is the source path on the build machine ([repro](../test/scriptc-repros/import-meta-moved.ts)) | extensions that read their own files | the builder replaces it. `--asset` copies the files |
+| `execFile` without a callback, `SC1090` ([repro](../test/scriptc-repros/execfile-no-callback.ts)) | `notify` | — |
+| `data.toString().split()` on an `any` listener parameter, `SC1090` ([repro](../test/scriptc-repros/pop-any-lines.ts)) | `subagent` | — |
+| `module.createRequire`, `SC2020` ([repro](../test/scriptc-repros/create-require.ts)) | `doom-overlay` | — |
+| Conversion to a union without a common discriminant takes the first member that fits (section 1.3c) | `ToolCallEvent`, `ToolResultEvent` | [plugin-types.mjs](../scripts/plugin-types.mjs) generates a `switch` over the tool name |
+| A barrel import compiles and initializes every module behind it | every extension | the builder imports each function from the module that declares it |
+
+Also useful would be a way to end the type checker that a build leaves running. It holds 0.5 to 1.6 GiB for ten minutes,
+for the next build in the same directory. The plugin and bundle builders turn it off with `SCRIPTC_CHECKER_SERVER=0`,
+because each of their builds has a directory of its own.

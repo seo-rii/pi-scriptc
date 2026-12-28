@@ -2,15 +2,16 @@
 
 Pi calls its plugins *extensions*. Each extension is a module whose default export is a factory
 `(pi: ExtensionAPI) => void` that registers tools, event handlers and commands. You can compile extensions
-into the native worker or load them at runtime. Reports distinguish the two modes.
+into the native worker, compile them [separately](native-plugins.md) or load them from source at runtime.
 
 | Level | What runs | Engine | Where the factory runs |
 | --- | --- | --- | --- |
 | E0 | no extensions or discovery | none | — |
 | E1/E2 static | extensions selected with `bundle` or listed in `extensions/static.json`, compiled into the executable | none (native code) | native process |
 | E3 dynamic (hybrid) | any extension path given at run time (`-e path.ts`, settings, packages) | Node, in a separate *extension host* process | `pi-ext-host` (Node) |
+| Native plugin | a directory from `plugin build`, given at run time in the same ways | none (native code) | the plugin's own process, which speaks the same protocol |
 
-Pi's loader creates `Extension` objects for the same `ExtensionRunner` in both modes. Static extensions use
+Pi's loader creates `Extension` objects for the same `ExtensionRunner` in all modes. Static extensions use
 `loadExtensionFromFactory`. For dynamic extensions the native process runs `loadExtensions` or
 `loadExtensionsCached` in factory mode and delegates the module import to the Node host. Pi controls handler
 order, `tool_call` blocking, `tool_result` patching, tool wrapping, flags, the provider queue and `/reload`.
@@ -115,7 +116,8 @@ Code:
 - `patches/pi/0013-coding-agent-loader-importer-type.patch`: types `loader.ts` against a minimal importer
   (`createJiti(id, options).import(path, { default: true })`) instead of `typeof import("jiti").createJiti`. Real
   jiti's `createJiti` satisfies the type unchanged, so the Node build behaves exactly as before.
-- `src/ext-host/host.ts`: the Node side, bundled by `node scripts/build-ext-host.mjs` to `dist/pi-ext-host.mjs`.
+- `src/ext-host/core.ts`: the host side of the protocol, shared with [native plugins](native-plugins.md#how-it-works).
+- `src/ext-host/host.ts`: the Node host, bundled by `node scripts/build-ext-host.mjs` to `dist/pi-ext-host.mjs`.
 
 Test: `node --test test/ext-host.test.mjs` (needs a staged tree: `node scripts/stage.mjs`).
 
@@ -232,7 +234,7 @@ The host exits 0 on `shutdown` or on stdin EOF (native process gone), aborting t
 exits even if extensions keep timers or watchers alive.
 
 ```text
-native -> host   {"id":"n1","method":"import","params":{"protocol":"pi-ext-host/1","cwd":"/w","path":"/w/ext.ts","flags":{}}}
+native -> host   {"id":"n1","method":"import","params":{"protocol":"pi-ext-host/1","cwd":"/w","path":"/w/ext.ts","flags":{},"context"?:["cwd","session"]}}
 host -> native   {"notify":"bus_subscribe","ext":0,"channel":"x"}             (0..n, pi.events.on during the factory)
 host -> native   {"notify":"bus_emit","ext":0,"channel":"x","data":...}       (0..n, pi.events.emit)
 host -> native   {"id":"n1","result":{"kind":"ok","ext":0,"extension":ExtensionDescriptor}}
@@ -318,6 +320,14 @@ its leaf to `leafId`, so `ctx.sessionManager.getEntries()`, `getBranch()`, `getL
 from the ctx the runner passes to the handler, so per-call overrides (such as `getSystemPrompt()` in
 `before_agent_start`) are what the host sees.
 
+`theme` is the name of the worker's theme. A native plugin, which has no theme files, also gets what the theme makes of
+each color and style. An extension from `plugin build` declares the fields it reads in `context` of the import. Its
+snapshots then carry no others, the client does not compute them, and the host refuses to read them. See
+[native-plugins.md](native-plugins.md#what-a-call-carries).
+
+The file lists of `session_before_compact` are Sets. They cross as arrays (`eventToWire` in `ext-wire.ts`) and are Sets
+again in the handler.
+
 **Signals.** A handler's `ctx.signal` (the agent's signal) and an AbortSignal inside the event (`event.signal` in
 `session_before_compact`, `session_before_tree`) become host-side AbortControllers; a tool's `signal` likewise.
 When a native signal aborts the client sends `cancel` for that call id, which aborts all of the call's host-side
@@ -360,14 +370,15 @@ when the factory binds, or once when called): TUI components and renderers
 (`ctx.ui.custom` resolves `undefined`, `setWidget`/`setFooter`/`setHeader` with factories, `setEditorComponent`,
 `addAutocompleteProvider`, `onTerminalInput`, `registerMessageRenderer`, `registerEntryRenderer`,
 `registerToolRenderer`, tool `renderCall`/`renderResult`, `registerMarkdownTransformer`), `ctx.ui.getEditorText()`
-(returns `""`), theme changes (`ctx.ui.theme` is Pi's global theme proxy, as in print mode), keyboard shortcuts,
+(returns `""`), `ctx.ui.setTheme`, keyboard shortcuts,
 synchronous tool hooks (`prepareArguments`, `prepareLoadout`, `reachesTools`), `registerProvider` with a native
 `Provider` object or a custom `streamSimple`, `registerVirtualModel`, `registerPendingNamespace`, `ctx.tools` in tools
 (empty), `user_bash` results with custom `operations`, and object identity across the boundary (every value is a
 JSON copy, so `===` and `WeakMap` keys do not survive a crossing). A `ctx.reload()` issued by a dynamic
 extension's command reloads extensions natively; the host keeps running, the reloaded factories re-import into new
 host-side instances, and the command that issued it completes on its old instance. The host's cwd is the native
-process's `process.cwd()`; the loader's cwd reaches extensions through `ctx.cwd` in the snapshot.
+process's `process.cwd()`; the loader's cwd reaches extensions through `ctx.cwd` in the snapshot, and `pi.exec` runs
+there by default (patch 0077).
 
 ### Static extensions: what differs natively
 

@@ -207,7 +207,8 @@ the compiler and runtime behavior behind the patches.
 
 `src/worker/main.ts` implements the interactive, print, JSON and RPC paths of Pi's `main()`. It calls Pi's own session
 services, model resolver, resource loader, extension runner and output modes. If the first argument is
-`bundle`, `src/worker/bundle.ts` runs the build script before Pi parses the arguments. The worker also
+`bundle` or `plugin`, `src/worker/build-tools.ts` runs the build script before Pi parses the arguments.
+`src/worker/packages.ts` handles `install`, `remove` and `list` with Pi's package manager. The worker also
 accepts three extra flags.
 
 - `--static-extensions all|none|a,b` selects static extensions. Regular builds default to `none` and custom
@@ -326,7 +327,7 @@ Pull requests that change the release scripts run the same builds and tests with
 
 ## Extensions
 
-The [extension guide](plugins.md) covers both loading paths for the headless worker.
+The [extension guide](plugins.md) covers the first two loading paths, [native-plugins.md](native-plugins.md) the third.
 
 - **Static extensions (E1/E2).** A regular build generates `extensions/registry.ts` from `extensions/static.json`.
   With [`bundle`](plugins.md#build-a-worker-with-your-extensions), `scripts/bundle.mjs` resolves the requested
@@ -337,3 +338,6 @@ The [extension guide](plugins.md) covers both loading paths for the headless wor
   loader delegates module imports to a Node sidecar (`pi-ext-host.mjs`) running jiti. The sidecar registers
   the extension's handlers, tools and commands through the native `pi.*` API. Pi's runner controls ordering,
   blocking, result changes and `/reload`.
+- **Native plugins.** `plugin build` compiles extensions into a directory with an executable that speaks the sidecar's
+  protocol. The loader finds it in the same ways as a dynamic extension. `native-plugin.ts` reads the manifest beside
+  it, and the same `ext-sidecar.ts` registers what the manifest lists and starts the executable with the first call.

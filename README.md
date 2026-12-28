@@ -51,9 +51,10 @@ Releases after v0.2.0 come in four variants for each platform. If you are not su
 | `-no-node` | Yes | No |
 | `-headless-no-node` | No | No |
 
-The features that use Node are extensions loaded from files or packages, `--node-tui`, `auth`, OAuth accounts,
-`--list-models` and image conversion. All variants run print, JSON and RPC modes, sessions, HTML export and
-compiled extensions natively. A command that needs a missing part ends with a message that says so.
+The features that use Node are extensions loaded from source, `--node-tui`, `auth`, OAuth accounts,
+`--list-models` and image conversion. All variants run print, JSON and RPC modes, sessions, HTML export,
+compiled extensions and [native plugins](#native-plugins) natively. A command that needs a missing part ends with a
+message that says so.
 
 ### First steps
 
@@ -174,10 +175,27 @@ out/native/pi-native bundle ./my-extension.ts -e team=./plugins/team --out out/t
 - `npm run bundle -- ~/.pi/agent/extensions --dry-run` previews the names and paths in your personal extension
   directory. Remove `--dry-run` once you trust the extensions and have checked that they can compile natively.
 - Add `--node-only` for a quick preview using `pi-worker.mjs`.
-- `bundle -e` includes an extension at build time. Passing `-e` at runtime loads it dynamically via Node.
+- `bundle -e` includes an extension at build time. Passing the source to `-e` at runtime loads it dynamically via Node.
 
 To enable just the compiled extensions and disable automatic discovery, pass
 `--no-extensions --static-extensions all`. See [Inputs, outputs and limitations](docs/plugins.md#build-a-worker-with-your-extensions).
+
+## Native plugins
+
+You can also compile extensions on their own and add them to a `pi-native` that is already installed. The worker is not
+rebuilt. Neither the plugin nor the worker needs Node to run.
+
+```bash
+npm run plugin -- build ./my-tools/index.ts -o ./dist/my-tools
+pi-native -e ./dist/my-tools            # for one run
+pi-native install ./dist/my-tools       # from now on. `list` and `remove` work as in Pi
+```
+
+A small plugin compiles in about 40 seconds and runs in a process of its own, which starts with the first call that
+needs it. Building takes the checkout. Running takes only the output directory, which you can copy to another machine
+with the same platform and Pi version. 69 of Pi's 78 example extensions compile without changes. The rest, and
+extensions in plain JavaScript, still run in the Node host. See [Separately compiled plugins](docs/native-plugins.md) for
+the supported API and the limits.
 
 ## Usage
 
@@ -298,6 +316,14 @@ After staging Pi, check the bundle inputs and the Node preview locally.
 
 ```bash
 node --test test/bundle-inputs.test.mjs test/bundle.test.mjs
+```
+
+The plugin tests compile a few extensions, which takes about two minutes. The last one runs them in the workers
+that are built.
+
+```bash
+node --test test/plugin-build.test.mjs test/native-plugin.test.mjs
+node --test test/native-plugin-cli.test.mjs
 ```
 
 After building both workers, run the startup, model, adapter and conformance tests.
