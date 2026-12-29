@@ -117,6 +117,8 @@ for (const [runtime, command] of workers) {
 				const args = "--model fixture/fixture-model --no-session --no-mcp --static-extensions none --tui-mode regular";
 				const display = await runTerminal(`${worker} ${args}`, steps, {
 					cwd: home, env: { ...env, WORKER: binaries[runtime], NODE: process.execPath },
+					// Replacing a session can start two Node hosts and load two versions of the extension.
+					timeoutMs: allowNode ? 60_000 : undefined,
 				});
 				return { display, requests: await server.requests() };
 			},
