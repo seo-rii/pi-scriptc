@@ -226,7 +226,8 @@ for (const [runtime, command] of workers) {
 		["reload", "reload", "Reloaded keybindings"],
 		["newSession", "new", "replacement-ready"],
 		["fork", "fork", "Forked to new session"],
-		["switchSession", "resume", "replacement-ready"],
+		// Pi can overwrite the session_start notification before the terminal draws it.
+		["switchSession", "resume", "Resumed session"],
 	]) {
 		test(`${runtime}: an extension command can await ctx.${action}() in the retiring host`, {
 			skip: !terminal || !hasPty || !nodeHosts,
