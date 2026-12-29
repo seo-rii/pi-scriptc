@@ -13,6 +13,7 @@ import { summarize } from "../runner.mjs";
 import { buildStockPi } from "../../scripts/build-stock-pi.mjs";
 import { findVariant } from "../../scripts/variants.mjs";
 import { firstDifference, root, runScenario, sha256File } from "../../test/conformance/harness.mjs";
+import { openCheckpoint, roundNumbers } from "./checkpoint.mjs";
 import {
 	afterToolMemory, caseNames, check, comparison, defaultCaseNames, expectedHosts, makeScenario, setupMode, setupNames, sources,
 } from "./scenarios.mjs";
@@ -21,13 +22,14 @@ const { values } = parseArgs({ options: {
 	before: { type: "string" }, after: { type: "string" }, plugins: { type: "string" }, output: { type: "string" },
 	runs: { type: "string", default: "20" }, memory: { type: "string", default: "12" }, warmup: { type: "string", default: "2" },
 	scenario: { type: "string", multiple: true }, setup: { type: "string", multiple: true },
-	prepare: { type: "boolean", default: false }, help: { type: "boolean" },
+	prepare: { type: "boolean", default: false }, checkpoint: { type: "boolean" }, help: { type: "boolean" },
 } });
 if (values.help) {
 	console.log("node bench/native-plugins/compare.mjs [--before DIR] [--after DIR] --plugins DIR --output JSON");
 	console.log("  [--runs 20] [--memory 12] [--warmup 2] [--scenario NAME ...] [--setup NAME ...]");
 	console.log("  Only selected workers are required. Plugins are checked against stock Pi even when it is not timed.");
 	console.log("  rpc-500 is opt-in. Long RPC sessions and cold-disk use half the time and memory runs, rounded up.");
+	console.log("  --checkpoint   save complete rounds in OUTPUT.partial and resume them on the next identical invocation");
 	console.log("  --prepare   only build the plugins that are missing in --plugins, one at a time, and record the build times there");
 	console.log("Scenarios: " + caseNames.join(", "));
 	console.log("Setups: " + setupNames.join(", "));
@@ -129,7 +131,8 @@ function artifacts(stock) {
 		node: file(process.execPath),
 		plugins: Object.fromEntries(Object.keys(builds).map((id) => [id, { ...directory(join(pluginsDir, id)), build: readJson(join(pluginsDir, id + ".build.json")) }])),
 		sources: Object.fromEntries([
-			"bench/native-plugins/compare.mjs", "bench/native-plugins/scenarios.mjs", "bench/plugin-pgo/memory.py", "bench/plugins.mjs",
+			"bench/native-plugins/compare.mjs", "bench/native-plugins/scenarios.mjs", "bench/native-plugins/checkpoint.mjs",
+			"bench/plugin-pgo/memory.py", "bench/plugins.mjs",
 			"bench/runner.mjs", "scripts/build-stock-pi.mjs", "scripts/variants.mjs", "test/conformance/harness.mjs", "test/fixtures/openai-server.mjs",
 			...new Set(scenarios.flatMap(({ plugins }) => plugins.map((name) => relative(root, sources[name])))),
 		].map((path) => [path, sha256File(join(root, path))])),
@@ -251,8 +254,17 @@ function toolTimes({ records, chunks, stdout }) {
 // ---- measurement ---------------------------------------------------------------------------------------------------
 
 async function measure(context, scenario) {
-	const report = { name: scenario.name, plugins: scenario.plugins, start: new Date().toISOString(), startLoad: os.loadavg(), order: {} };
-	const samples = Object.fromEntries(scenario.setups.map((setup) => [setup, { time: [], memory: [] }]));
+	const { progress } = context;
+	const report = progress?.current ?? {
+		name: scenario.name, plugins: scenario.plugins, start: new Date().toISOString(), startLoad: os.loadavg(), order: {},
+		samples: Object.fromEntries(scenario.setups.map((setup) => [setup, { time: [], memory: [] }])),
+	};
+	const { samples, order } = report;
+	if (progress?.current) {
+		(report.resumes ??= []).push({
+			at: new Date().toISOString(), load: os.loadavg(), timedRounds: order.time.length, memoryRounds: order.memory?.length ?? 0,
+		});
+	}
 	const few = scenario.cold || scenario.rpc?.length >= 150;
 	const references = new Map();
 	const needsStock = !scenario.tui && !scenario.setups.includes("stock") && scenario.setups.some((s) => setupMode(s) !== "none");
@@ -261,11 +273,12 @@ async function measure(context, scenario) {
 		...(scenario.tui ? [] : [["traffic", 0, 1]]),
 	];
 	for (const [phase, first, count] of passes) {
-		report.order[phase] = [];
-		for (let i = -first; i < count; i++) {
+		if (phase === "check") order.check = [];
+		order[phase] ??= [];
+		for (const i of roundNumbers(first, count, order[phase].length)) {
 			const sequence = runOrder(scenario.setups, i < 0 ? i + first : i);
 			if (phase === "check" && needsStock) sequence.unshift("stock");
-			if (i >= 0) report.order[phase].push(sequence);
+			if (i >= 0) order[phase].push(sequence);
 			for (const setup of sequence) {
 				try {
 					const result = await launch(context, scenario, setup, phase);
@@ -296,6 +309,8 @@ async function measure(context, scenario) {
 					throw new Error([scenario.name, setup, phase, i, error.message].join(" "), { cause: error });
 				}
 			}
+			if (phase === "check") progress?.check(references);
+			if (i >= 0 && (phase === "time" || phase === "memory")) progress?.save(context.report, report);
 		}
 	}
 	for (const [setup, sample] of Object.entries(samples)) {
@@ -305,7 +320,7 @@ async function measure(context, scenario) {
 		console.log(scenario.name.padEnd(15), setup.padEnd(12), times.medianMs.toFixed(2).padStart(8), times.p95Ms.toFixed(2).padStart(8),
 			rss.medianMs.toFixed(1).padStart(7), pss.medianMs.toFixed(1).padStart(7), String(sample.traffic?.toHost.bytes ?? "").padStart(9));
 	}
-	return { ...report, end: new Date().toISOString(), endLoad: os.loadavg(), samples };
+	return { ...report, end: new Date().toISOString(), endLoad: os.loadavg() };
 }
 
 fs.mkdirSync(dirname(output), { recursive: true });
@@ -315,17 +330,24 @@ try {
 	const node = join(work, "node");
 	fs.copyFileSync(process.execPath, node, fs.constants.COPYFILE_FICLONE);
 	const stock = buildStockPi(fs.mkdtempSync(join(work, "stock-")));
-	const report = {
+	const inputs = {
 		schema: "pi-scriptc/benchmark-native-plugins@1", pi: stock.version, upstream: stock.upstreamSha, artifacts: artifacts(stock),
 		host: { arch: process.arch, cpu: os.cpus()[0].model, cpus: os.cpus().length, memoryMiB: Math.round(os.totalmem() / 2 ** 20), kernel: os.release(), node: process.version },
-		runs, memory, warmup, start: new Date().toISOString(), scenarios: [],
+		runs, memory, warmup,
+	};
+	const progress = values.checkpoint ? openCheckpoint(output, work, inputs, scenarios) : undefined;
+	const report = {
+		...inputs, start: progress?.previous?.start ?? new Date().toISOString(), scenarios: progress?.previous?.scenarios ?? [],
 	};
 	console.log("Scenario / setup / median ms / p95 ms / median peak RSS and PSS, MiB / bytes to the host");
-	for (const scenario of scenarios) report.scenarios.push(await measure({ work, stock, node }, scenario));
+	for (const scenario of scenarios.slice(report.scenarios.length)) {
+		report.scenarios.push(await measure({ work, stock, node, report, progress }, scenario));
+	}
 	report.end = new Date().toISOString();
 	assert.deepEqual(artifacts(stock), report.artifacts, "Inputs changed during benchmark");
 	const round = (key, value) => (typeof value === "number" ? Math.round(value * 1000) / 1000 : value);
-	fs.writeFileSync(output, JSON.stringify(report, round) + "\n", { flag: "wx" });
+	fs.writeFileSync(output, JSON.stringify(report, round) + "\n", { flag: "wx", flush: true });
+	progress?.finish();
 } finally {
 	fs.rmSync(work, { recursive: true, force: true });
 }

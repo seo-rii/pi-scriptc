@@ -269,9 +269,17 @@ node bench/native-plugins/compare.mjs --before out/base --after out/trained --pl
   --scenario tool --scenario rpc-long --scenario rpc-500 \
   --setup stock --setup before --setup dynamic --setup before-static --setup static \
   --setup before-native --setup native --setup before-none --setup none \
-  --runs 20 --memory 12 --warmup 2 --output paired.json
+  --runs 20 --memory 12 --warmup 2 --checkpoint --output paired.json
 node bench/native-plugins/report.mjs paired.json
 ```
+
+For long runs, `--checkpoint` saves each complete timing or memory round to `paired.json.partial`.
+After an interruption, rerun the same command. The benchmark verifies the input hashes, host details,
+settings and setup order. It repeats the interrupted scenario's correctness checks and compares the
+normalized outputs with those from the first launch. It warms up unfinished passes again and repeats
+any incomplete round in full. Each restart appears in the scenario's `resumes` array. The final report
+is written after the input checks pass, then the partial file is removed. Use a new output path to
+start a new experiment.
 
 Each `--setup` selects one configuration. The report compares matching setups within each round.
 The difference columns subtract the setup named in **Compared to** from the current row.

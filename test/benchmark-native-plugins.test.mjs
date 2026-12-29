@@ -1,11 +1,52 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { openCheckpoint, roundNumbers } from "../bench/native-plugins/checkpoint.mjs";
 import { afterToolMemory, check, comparison, defaultCaseNames, expectedHosts, makeScenario, setupMode } from "../bench/native-plugins/scenarios.mjs";
 import { root } from "./conformance/harness.mjs";
+
+test("resuming a pass repeats warmups and keeps the original round numbers", () => {
+	assert.deepEqual([...roundNumbers(2, 4, 0)], [-2, -1, 0, 1, 2, 3]);
+	assert.deepEqual([...roundNumbers(2, 4, 2)], [-2, -1, 2, 3]);
+	assert.deepEqual([...roundNumbers(1, 2, 2)], []);
+	assert.throws(() => [...roundNumbers(1, 2, 3)]);
+});
+
+test("a checkpoint requires identical inputs, run order and checked outputs", (t) => {
+	const work = mkdtempSync(join(tmpdir(), "pi-rounds-"));
+	t.after(() => rmSync(work, { recursive: true, force: true }));
+	const output = join(work, "report.json");
+	const plan = [makeScenario("hook", ["stock", "native"]), makeScenario("rpc-500", ["native", "static"])];
+	const inputs = { runs: 4, artifacts: { worker: "a" } };
+	const report = { ...inputs, start: "then", scenarios: [{ name: "hook" }] };
+	const current = { name: "rpc-500", order: { time: [["native", "static"]] }, samples: { native: { time: [1] } } };
+	const references = new Map([[true, { answer: "checked" }]]);
+	const fresh = openCheckpoint(output, work, inputs, plan);
+	assert.equal(fresh.previous, undefined);
+	fresh.check(references);
+	fresh.save(report, current);
+	current.samples.native.time.push(2); // A partial round in memory is lost on interruption.
+	assert.ok(!existsSync(output));
+	assert.throws(() => openCheckpoint(output, work, { ...inputs, runs: 3 }, plan), /inputs/);
+	assert.throws(() => openCheckpoint(output, work, { ...inputs, artifacts: { worker: "b" } }, plan), /inputs/);
+	assert.throws(() => openCheckpoint(output, work, inputs, [plan[0], makeScenario("rpc-500", ["static", "native"])]), /inputs/);
+	const resumed = openCheckpoint(output, work, inputs, plan);
+	assert.deepEqual(resumed.previous, report);
+	assert.deepEqual(resumed.current.samples.native.time, [1]);
+	assert.throws(() => resumed.check(new Map([[true, { answer: "different" }]])), /outputs/);
+	resumed.check(references);
+	assert.equal(resumed.current, undefined);
+	resumed.check(new Map([[true, { answer: "next scenario" }]]));
+	resumed.save(report, current);
+	const partial = output + ".partial";
+	writeFileSync(partial, readFileSync(partial, "utf8").replace("[1,2]", "[1,3]"));
+	assert.throws(() => openCheckpoint(output, work, inputs, plan), /checksum/);
+	resumed.finish();
+	assert.ok(!existsSync(partial));
+});
 
 test("500 RPC prompts are opt-in and run one tool per prompt, unlike the 500-model workload", () => {
 	assert.ok(!defaultCaseNames.includes("rpc-500"));
