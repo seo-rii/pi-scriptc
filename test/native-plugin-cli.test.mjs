@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { variants } from "../scripts/variants.mjs";
-import { binaries, nativeVariant, outDir, root, startServer } from "./conformance/harness.mjs";
+import { binaries, nativeVariant, outDir, root, runTerminal, startServer } from "./conformance/harness.mjs";
 
 const wine = process.env.PI_SCRIPTC_TEST_WINE;
 const windows = process.platform === "win32" || Boolean(wine);
@@ -50,7 +50,7 @@ before(() => {
 		}
 		// On POSIX, record each start of the plugin's process.
 		fs.renameSync(join(dir, "pi-plugin"), join(dir, "real"));
-		fs.writeFileSync(join(dir, "pi-plugin"), `#!/bin/sh\necho ${name} >> "$STARTS"\nexec "\${0%/*}/real" "$@"\n`, { mode: 0o755 });
+		fs.writeFileSync(join(dir, "pi-plugin"), `#!/bin/sh\necho ${name} >> "$STARTS"\necho $$ >> "$STARTS.pids"\nexec "\${0%/*}/real" "$@"\n`, { mode: 0o755 });
 	}
 });
 after(() => {
@@ -60,9 +60,18 @@ after(() => {
 const call = (name, args) => ({ toolCalls: [{ id: `call-${name}`, name, arguments: args }] });
 const count = call("word_count", { text: "one two" });
 const greet = call("hello", { name: "you" });
+const hasPty = !windows && process.platform === "linux" &&
+	spawnSync("script", ["--version"], { encoding: "utf8" }).stdout?.includes("util-linux");
+
+function capabilities(runtime) {
+	if (runtime === "native") return variants[nativeVariant()];
+	// --node-only has no native build.json, and an old native worker may be a different variant.
+	const help = execFileSync(process.execPath, [binaries.node, "--help"], { encoding: "utf8" });
+	return { nodeHosts: help.includes("--node-tui "), terminal: help.includes("--resume ") };
+}
 
 for (const [runtime, command] of workers) {
-	const { nodeHosts } = variants[nativeVariant()];
+	const { nodeHosts, terminal } = capabilities(runtime);
 
 	/** Runs the worker several times with the same settings. Each run has its own model answers. */
 	async function session(t, allowNode = false) {
@@ -71,7 +80,7 @@ for (const [runtime, command] of workers) {
 		fs.mkdirSync(agent);
 		const starts = join(home, "starts");
 		const node = windows ? (allowNode ? nodeExe : join(home, "missing-node.exe")) : join(home, "node");
-		if (!windows) fs.writeFileSync(node, `#!/bin/sh\necho node >> "$STARTS"\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+		if (!windows) fs.writeFileSync(node, `#!/bin/sh\necho node >> "$STARTS"\necho $$ >> "$STARTS.pids"\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
 		const env = {
 			HOME: home, TMPDIR: home, PATH: join(home, "empty"), LANG: "C.UTF-8", NO_COLOR: "1", STARTS: starts,
 			USERPROFILE: workerPath(home), TEMP: workerPath(home), TMP: workerPath(home), SystemRoot: process.env.SystemRoot,
@@ -92,15 +101,28 @@ for (const [runtime, command] of workers) {
 		if (wine && !fs.existsSync(join(env.WINEPREFIX, "system.reg"))) {
 			execFileSync(command[0], ["cmd", "/d", "/c", "ver"], { cwd: home, env, stdio: "ignore", timeout: 90_000 });
 		}
+		async function fixture(turns) {
+			const server = await startServer(turns, home);
+			t.after(() => server.stop());
+			fs.writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: {
+				baseUrl: server.baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "fixture-model" }],
+			} } }));
+			return server;
+		}
 		return {
-			home, agent, pi,
+			home, agent, pi, starts,
+			async interact(turns, steps) {
+				const server = await fixture(turns);
+				const worker = runtime === "node" ? '"$NODE" "$WORKER"' : '"$WORKER"';
+				const args = "--model fixture/fixture-model --no-session --no-mcp --static-extensions none --tui-mode regular";
+				const display = await runTerminal(`${worker} ${args}`, steps, {
+					cwd: home, env: { ...env, WORKER: binaries[runtime], NODE: process.execPath },
+				});
+				return { display, requests: await server.requests() };
+			},
 			/** Prompts once. Also checks the exact process starts on platforms with shell wrappers. */
 			async ask(turns, expectedStarts, ...args) {
-				const server = await startServer([...turns, { text: ["done"] }], home);
-				t.after(() => server.stop());
-				fs.writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: {
-					baseUrl: server.baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "fixture-model" }],
-				} } }));
+				const server = await fixture([...turns, { text: ["done"] }]);
 				fs.rmSync(starts, { force: true });
 				const { status, stdout, stderr } = pi("--model", "fixture/fixture-model", "--no-session", ...args, "-p", "go");
 				assert.equal(status, 0, stderr);
@@ -166,6 +188,110 @@ for (const [runtime, command] of workers) {
 		fs.rmSync(join(agent, "extensions/counter"), { recursive: true, maxRetries: 5 });
 		assert.deepEqual(await ask([], []), { tools: [], result: undefined, stderr: "" });
 		assert.ok(fs.existsSync(home));
+	});
+
+	for (const [action, replace] of [["/reload", true], ["/reload", false], ["/new", true], ["/new", false]]) {
+		const ready = action === "/reload" ? "Reloaded keybindings" : "New session started";
+		const change = replace ? "replaces a plugin at the same path" : "removes a plugin";
+		test(`${runtime}: ${action} ${change} and stops its old host`, { skip: !terminal || !hasPty }, async (t) => {
+			const { home, agent, starts, interact } = await session(t);
+			const installed = join(agent, "extensions", "current");
+			const install = (name) => fs.cpSync(join(work, name), installed, { recursive: true });
+			install("counter");
+			let oldHostRunning;
+			const { requests } = await interact([count, { text: ["count-done"] }, ...(replace ? [greet] : []), { text: ["all-done"] }], [
+				["clear/exit", "count\r"],
+				["count-done", action + "\r", () => {
+					fs.renameSync(installed, join(home, "old-counter"));
+					if (replace) install("greeter");
+				}],
+				[ready, "finish\r", () => {
+					// Check before the next tool call and before exiting the worker, which also closes every pipe.
+					const pid = fs.readFileSync(starts + ".pids", "utf8").trim().split("\n")[0];
+					oldHostRunning = fs.existsSync(`/proc/${pid}`);
+				}],
+				["all-done", "\x04"],
+			]);
+			assert.equal(oldHostRunning, false);
+			assert.equal(fs.readFileSync(starts, "utf8"), replace ? "counter\ngreeter\n" : "counter\n");
+			assert.equal(requests[1].body.messages.at(-1).content, "2 words, 1 lines, 7 characters");
+			const names = requests[2].body.tools.map((tool) => tool.function.name);
+			assert.ok(!names.includes("word_count"));
+			assert.equal(names.includes("hello"), replace);
+			if (replace) assert.equal(requests[3].body.messages.at(-1).content, "Hello, you!");
+		});
+	}
+
+	for (const [action, reason, ready] of [
+		["reload", "reload", "Reloaded keybindings"],
+		["newSession", "new", "replacement-ready"],
+		["fork", "fork", "Forked to new session"],
+		["switchSession", "resume", "replacement-ready"],
+	]) {
+		test(`${runtime}: an extension command can await ctx.${action}() in the retiring host`, {
+			skip: !terminal || !hasPty || !nodeHosts,
+		}, async (t) => {
+			const { home, agent, starts, interact } = await session(t, true);
+			const dir = join(agent, "extensions");
+			fs.mkdirSync(dir);
+			const path = join(dir, "reload.ts");
+			const target = join(home, "resume.jsonl");
+			if (action === "switchSession") {
+				const header = { type: "session", id: "resume-id", version: 3, cwd: home, timestamp: new Date().toISOString() };
+				fs.writeFileSync(target, JSON.stringify(header) + "\n");
+			}
+			const args = action === "fork" ? 'ctx.sessionManager.getLeafId(), { position: "at" }'
+				: action === "switchSession" ? JSON.stringify(target) : "";
+			fs.writeFileSync(path, `
+				import { appendFileSync } from "node:fs";
+				export default function (pi) {
+					pi.on("session_shutdown", (event) => appendFileSync("events", event.reason + "\\n"));
+					pi.registerCommand("replace", { handler: async (_args, ctx) => {
+						await ctx.${action}(${args});
+						appendFileSync("events", "returned\\n");
+					} });
+				}
+			`);
+			// Fork needs an existing message. Make one before replacing the source on disk.
+			const { display } = await interact([{ text: ["before-command"] }, { text: ["after-command"] }], [
+				["clear/exit", "start\r"],
+				["before-command", "/replace\r", () => fs.writeFileSync(path, `
+					export default function (pi) {
+						pi.on("session_start", (_event, ctx) => ctx.ui.notify("replacement-ready"));
+						pi.registerCommand("updated", { handler: async (_args, ctx) => ctx.ui.notify("new-command") });
+					}
+				`)],
+				[ready, "/updated\r"],
+				["new-command", "finish\r"],
+				["after-command", "\x04", async () => {
+					const [old, current] = fs.readFileSync(starts + ".pids", "utf8").trim().split("\n");
+					assert.ok(current && fs.existsSync(`/proc/${current}`));
+					await t.waitFor(() => assert.ok(!fs.existsSync(`/proc/${old}`)), { timeout: 5000 });
+				}],
+			]);
+			assert.doesNotMatch(display, /Extension host (?:exited|is not running)/);
+			assert.equal(fs.readFileSync(join(home, "events"), "utf8"), `${reason}\nreturned\n`);
+			assert.equal(fs.readFileSync(starts, "utf8"), "node\nnode\n");
+		});
+	}
+
+	test(`${runtime}: a cancelled session switch keeps the original extension host`, {
+		skip: !terminal || !hasPty || !nodeHosts,
+	}, async (t) => {
+		const { agent, starts, interact } = await session(t, true);
+		const dir = join(agent, "extensions");
+		fs.mkdirSync(dir);
+		fs.writeFileSync(join(dir, "stay.ts"), `
+			export default function (pi) {
+				let calls = 0;
+				pi.on("session_before_switch", () => ({ cancel: true }));
+				pi.registerCommand("stay", { handler: async (_args, ctx) => {
+					if ((await ctx.newSession()).cancelled) ctx.ui.notify("stayed-" + ++calls);
+				} });
+			}
+		`);
+		await interact([], [["clear/exit", "/stay\r"], ["stayed-1", "/stay\r"], ["stayed-2", "\x04"]]);
+		assert.equal(fs.readFileSync(starts, "utf8"), "node\n");
 	});
 
 	test(`${runtime}: a plugin built for another platform reports its JavaScript fallback`, {

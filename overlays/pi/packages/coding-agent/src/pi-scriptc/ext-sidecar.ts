@@ -153,10 +153,22 @@ export function setExtensionSidecarStderr(handler: ((line: string) => void) | un
 	stderrHandler = handler;
 }
 
-/** Shut every host down (`shutdown`, then EOF, then SIGKILL). The next import starts a new one. */
-export async function shutdownExtensionSidecar(): Promise<void> {
+function detachHosts(): SidecarConnection[] {
 	const open = Array.from(connections.values());
 	connections.clear();
+	reportedPlugins.clear();
+	return open;
+}
+
+/** After session_shutdown on a reload or session replacement. Packages can disappear or change in place. */
+export async function reloadExtensionSidecars(): Promise<void> {
+	const open = detachHosts();
+	await Promise.all(open.map((connection) => connection.retire()));
+}
+
+/** Shut every host down (`shutdown`, then EOF, then SIGKILL). The next import starts a new one. */
+export async function shutdownExtensionSidecar(): Promise<void> {
+	const open = detachHosts();
 	await Promise.all(open.map((connection) => connection.dispose()));
 }
 
@@ -680,6 +692,9 @@ class SidecarConnection {
 	private stderrBuffer = "";
 	private nextId = 1;
 	private readonly pending = new Map<string, PendingCall>();
+	private reloadCaller: string | undefined;
+	private retired = false;
+	private retireTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly bindings = new Map<number, ExtensionBinding>();
 	private readonly early = new Map<number, EarlyBusTraffic>();
 	private lastCtx: ExtensionContext | undefined;
@@ -757,6 +772,7 @@ class SidecarConnection {
 
 	/** The host starts with its first import. */
 	async importPath(modulePath: string, cwd: string, context: string[] | undefined): Promise<ImportOutcome> {
+		if (this.retired) throw new Error("Extension host was unloaded");
 		if (this.child === undefined) this.start();
 		const params: ImportParams = { protocol: EXT_HOST_PROTOCOL, cwd, path: modulePath, flags: {} };
 		if (context !== undefined) params.context = context;
@@ -978,6 +994,10 @@ class SidecarConnection {
 		this.updateReference();
 		if (message.error !== undefined) call.reject(toError(message.error));
 		else call.resolve(message.result);
+		if (id === this.reloadCaller) {
+			this.reloadCaller = undefined;
+			if (this.retired) void this.dispose();
+		}
 	}
 
 	private earlyTraffic(ext: number): EarlyBusTraffic {
@@ -1052,21 +1072,30 @@ class SidecarConnection {
 		// The host forwards its extension's AbortSignal as `action_cancel` for this id (dialogs, complete).
 		const controller = new AbortController();
 		this.actionControllers.set(id, controller);
+		// A command can replace its own session. Detach its host with the others but let the
+		// command return before closing its pipes. Bound that wait after replying to the action.
+		const replaces = name === "ctx.reload" || name === "ctx.newSession" || name === "ctx.fork" || name === "ctx.switchSession";
+		const reload = replaces && typeof call === "string" && pendingCall !== undefined;
+		if (reload) this.reloadCaller = call;
+		const reply = (message: Record<string, unknown>) => {
+			this.actionControllers.delete(id);
+			this.write(message);
+			if (reload && this.reloadCaller === call) {
+				if (this.retired) this.retireTimer = setTimeout(() => { void this.dispose(); }, 2000);
+				else this.reloadCaller = undefined;
+			}
+		};
 		// Started synchronously, so actions take effect in the order the host issued them.
 		runSidecarAction(name, args, ctx, binding ? binding.pi : undefined, controller.signal).then(
-			(result: unknown) => {
-				this.actionControllers.delete(id);
-				this.write({ id, result: result === undefined ? null : result });
-			},
-			(error: unknown) => {
-				this.actionControllers.delete(id);
-				this.write({ id, error: errorToWire(error) });
-			},
+			(result: unknown) => reply({ id, result: result === undefined ? null : result }),
+			(error: unknown) => reply({ id, error: errorToWire(error) }),
 		);
 	}
 
 	private onExit(code: number | null, description: string): void {
 		if (!this.running && this.exitCode !== null) return;
+		if (this.retireTimer !== undefined) clearTimeout(this.retireTimer);
+		this.reloadCaller = undefined;
 		this.running = false;
 		this.exitCode = code === null ? -1 : code;
 		if (this.stderrBuffer.length > 0) {
@@ -1081,7 +1110,15 @@ class SidecarConnection {
 		if (resolveExit) resolveExit();
 	}
 
+	async retire(): Promise<void> {
+		this.retired = true;
+		if (this.reloadCaller === undefined) await this.dispose();
+	}
+
 	async dispose(): Promise<void> {
+		this.retired = true;
+		this.reloadCaller = undefined;
+		if (this.retireTimer !== undefined) clearTimeout(this.retireTimer);
 		const exited = this.exitPromise;
 		if (!this.running || !exited) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;

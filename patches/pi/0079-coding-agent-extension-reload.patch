@@ -1,0 +1,28 @@
+diff -u a/packages/coding-agent/src/core/resource-loader.ts b/packages/coding-agent/src/core/resource-loader.ts
+--- a/packages/coding-agent/src/core/resource-loader.ts
++++ b/packages/coding-agent/src/core/resource-loader.ts
+@@ -319,4 +319,6 @@
+ 	/** Called when packages are installed or refreshed, e.g. to show `Installing npm:foo...`. */
+ 	onPackageProgress?: ProgressCallback;
++	/** After the old runner shuts down, before any extension is loaded again. */
++	onExtensionReload?: () => Promise<void>;
+ 	additionalExtensionPaths?: string[];
+ 	additionalSkillPaths?: string[];
+@@ -358,4 +360,5 @@
+ 	private settingsManager: SettingsManager;
+ 	private eventBus: EventBus;
++	private readonly onExtensionReload?: () => Promise<void>;
+ 	private packageManager: DefaultPackageManager;
+ 	private additionalExtensionPaths: string[];
+@@ -418,4 +421,5 @@
+ 		this.settingsManager = options.settingsManager ?? SettingsManager.create(this.cwd, this.agentDir);
+ 		this.eventBus = options.eventBus ?? createEventBus();
++		this.onExtensionReload = options.onExtensionReload;
+ 		const factories = options.extensionFactories ?? [];
+ 		this.extensionFactories = factories.filter((input) => !isBuiltinExtension(input));
+@@ -558,4 +562,5 @@
+ 		if (this.loaded) {
+ 			clearExtensionCache();
++			await this.onExtensionReload?.();
+ 		}
+ 

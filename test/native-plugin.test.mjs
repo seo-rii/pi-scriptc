@@ -288,7 +288,7 @@ test("each plugin directory has its own process, and one that dies leaves the ot
 	});
 });
 
-test("a reload gives a lazy plugin a fresh instance and leaves its process running", async () => {
+test("two live users of a cached lazy factory get distinct instances in the same host", async () => {
 	await withHosts(async () => {
 		fac.clearExtensionCache();
 		const load = async () => {

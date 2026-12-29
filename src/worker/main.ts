@@ -29,6 +29,7 @@ import {
 } from "pi-src/coding-agent/src/core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "pi-src/coding-agent/src/core/auth-guidance.ts";
 import { ReadOnlyAuthStorage } from "pi-src/coding-agent/src/core/auth-storage.ts";
+import { clearExtensionCache } from "pi-src/coding-agent/src/core/extensions/loader.ts";
 import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
@@ -40,7 +41,7 @@ import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnost
 import { runPrintMode } from "pi-src/coding-agent/src/modes/print-mode.ts";
 import { runRpcMode } from "pi-src/coding-agent/src/modes/rpc/rpc-mode.ts";
 import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
-import { extensionHostKind, shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
+import { extensionHostKind, reloadExtensionSidecars, shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBuildTool } from "./build-tools.ts";
@@ -393,6 +394,12 @@ export async function main(
 		sessionStartEvent,
 		projectTrustContext,
 	}) => {
+		// A replacement gets a new resource loader, so its first load skips the reload hook.
+		// Pi reaches this point only after the outgoing session has shut down.
+		if (sessionStartEvent) {
+			clearExtensionCache();
+			await reloadExtensionSidecars();
+		}
 		const trustWarnings: AgentSessionRuntimeDiagnostic[] = [];
 		const { projectTrusted, resourceLoaderReloadOptions } = resolveTrust(
 			cwd, projectTrustContext, (message) => trustWarnings.push({ type: "warning", message }),
@@ -408,6 +415,7 @@ export async function main(
 			extensionFlagValues: parsed.unknownFlags,
 			resourceLoaderReloadOptions,
 			resourceLoaderOptions: {
+				onExtensionReload: reloadExtensionSidecars,
 				packageCommandOutput: mode === "interactive" ? "capture" : "inherit",
 				disabledBuiltinExtensions: parsed.noMcp ? ["mcp"] : undefined,
 				additionalExtensionPaths: resolvedExtensionPaths,

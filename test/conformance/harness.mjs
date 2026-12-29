@@ -179,8 +179,9 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, {
 
 /**
  * Run a shell command in a 120x40 pseudo-terminal, using the util-linux `script` command.
- * steps: [[text, keys]]. Each step waits for its text, ignoring output that an earlier step matched, then sends the
- * keys. An empty text waits for any new output, so single keys are drawn one at a time. After the last step the
+ * steps: [[text, keys, beforeSend?]]. Each step waits for its text, ignoring output that an earlier step matched,
+ * waits for the optional callback (e.g. to replace files), then sends the keys.
+ * An empty text waits for any new output, so single keys are drawn one at a time. After the last step the
  * command must exit with 0 and leave the terminal settings as they were, including echo and line editing.
  * The command gets env.PATH. `script` and `stty` come from the caller's own PATH.
  */
@@ -201,16 +202,28 @@ export async function runTerminal(command, steps, { cwd, env, timeoutMs = 25_000
 	let output = "";
 	let start = 0;
 	let step = 0;
-	child.stdout.setEncoding("utf8").on("data", (chunk) => {
+	let stepError;
+	let sending = false;
+	child.stdout.setEncoding("utf8").on("data", async (chunk) => {
 		output += chunk;
 		// Match across writes and cursor movement, but never match a previous turn.
-		if (step < steps.length && stripVTControlCharacters(output.slice(start)).includes(steps[step][0])) {
-			start = output.length;
-			child.stdin.write(steps[step++][1]);
+		if (!sending && step < steps.length && stripVTControlCharacters(output.slice(start)).includes(steps[step][0])) {
+			sending = true;
+			const [, keys, beforeSend] = steps[step++];
+			try {
+				if (beforeSend) await beforeSend();
+				start = output.length;
+				child.stdin.write(keys);
+				sending = false;
+			} catch (error) {
+				stepError = error;
+				child.kill();
+			}
 		}
 	});
 	child.stderr.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
 	const [code] = await once(child, "close");
+	if (stepError) throw stepError;
 	const display = stripVTControlCharacters(output);
 	const diagnostic = `Waiting for ${steps[step]?.[0] ?? "exit"}\n${display.slice(-1500)}`;
 	assert.equal(code, 0, diagnostic);

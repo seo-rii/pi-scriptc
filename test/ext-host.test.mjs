@@ -323,7 +323,7 @@ test("the ASCII host bundle still transforms fresh TypeScript and renders Unicod
 	}
 });
 
-test("a module without a factory is reported like in-process; a reload re-imports in a fresh host instance", { timeout: 60000 }, async () => {
+test("a module without a factory is reported like in-process; a cached factory creates independent instances", { timeout: 60000 }, async () => {
 	const noFactory = join(fixtures, "no-factory.ts");
 	const probe = join(fixtures, "probe.ts");
 	const quiet = () => {};
@@ -335,8 +335,8 @@ test("a module without a factory is reported like in-process; a reload re-import
 		assert.deepEqual(loaded.errors, referenceErrors);
 		assert.match(loaded.errors[0].error, /does not export a valid factory function/);
 
-		// loadExtensionsCached (what /reload uses) keeps the factory and runs it again: the second run re-imports the
-		// path, so it gets its own host-side instance, as a second factory call in-process gets a fresh closure.
+		// Reuse the factory without clearing the cache. The second call re-imports the path and gets its own
+		// host-side instance, as a second factory call in-process gets a fresh closure.
 		const first = await makeWorld(fac, loaded.extensions, loaded.runtime, work);
 		await first.runner.emit({ type: "session_start", reason: "startup" });
 		assert.ok(first.runner.getAllRegisteredTools().some((t) => t.definition.name === "late_tool"));
@@ -346,7 +346,7 @@ test("a module without a factory is reported like in-process; a reload re-import
 		assert.equal(
 			second.runner.getAllRegisteredTools().some((t) => t.definition.name === "late_tool"),
 			false,
-			"the reloaded instance starts from its factory, not from the first instance's state",
+			"the second instance starts with a fresh factory state",
 		);
 		assert.equal((await tool(second, "probe_state").execute("r1", {})).details.flag, false);
 		first.runner.setFlagValue("probe-flag", true);

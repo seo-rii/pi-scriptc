@@ -348,3 +348,8 @@ The [extension guide](plugins.md) covers the first two loading paths, [native-pl
 - **Native plugins.** `plugin build` compiles extensions into a directory with an executable that speaks the sidecar's
   protocol. The loader finds it in the same ways as a dynamic extension. `native-plugin.ts` reads the manifest beside
   it, and the same `ext-sidecar.ts` registers what the manifest lists and starts the executable with the first call.
+
+Patch 0079 separates a session reload from reuse of a cached factory. When Pi clears the resource loader's
+extension cache, the worker replaces the host map, including the Node host. A session replacement creates
+a new loader, so the worker also resets the cache and hosts when creating the replacement runtime. See the
+[reload sequence](plugins.md#how-the-native-process-uses-it) for commands that invoke `ctx.reload()` themselves.

@@ -95,9 +95,11 @@ cp -r ./dist/team ~/.pi/agent/extensions/    # or copy it. Pi finds it at the ne
 `install`, `remove` and `list` run natively, with Pi's package manager. A plugin can also be published as an npm
 package or a git repository. Those sources need npm or git, as in Pi.
 
-Each directory runs in its own process and can be added, replaced or removed on its own. `/reload` picks up a rebuilt
-plugin. `package.json` lists one JavaScript file per extension. The worker runs the executable instead of those files,
-and stock Pi or another platform can run the files.
+Each directory gets its own process. After installing, removing or rebuilding a plugin, run `/reload` in the
+terminal. The worker [stops the old hosts](plugins.md#how-the-native-process-uses-it) after Pi runs the shutdown
+handlers and reads the manifests again. This works even when the rebuilt executable has the same name and path.
+The next call starts a lazy plugin. `package.json` also lists one JavaScript file per extension for stock Pi or
+another platform.
 
 The manifest `pi-plugin.json` records the protocol, the Pi version, the platform and the executable. Pi's extension
 types can change between versions, so a plugin must be rebuilt for each. If the manifest does not fit the worker, or

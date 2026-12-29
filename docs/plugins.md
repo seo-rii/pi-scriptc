@@ -177,10 +177,19 @@ The host's stderr (extension console output, diagnostics) goes to the native std
 redirects it, and `shutdownExtensionSidecar()` stops the host: first a `shutdown` request, then EOF, then SIGKILL. The
 host is unref'd while no request is pending, so it never keeps the native process alive.
 
-**Reload.** `loadExtensionsCached` keeps the native factory and runs it again on `/reload`. Each run after the first
-re-imports the path, so it gets a fresh host-side instance, as a second factory call gets a fresh closure in-process.
-The previous instance stays loaded in the host, like the previous closure stays in memory in-process. Its late
-registrations go to its stale `pi`, which throws, so they are logged and dropped.
+**Reload.** Pi delivers `session_shutdown` with reason `reload` and invalidates the old runner. When the resource
+loader clears its factory cache, patch 0079 lets the worker detach all plugin processes and the shared Node host
+before it discovers extensions again. This also releases processes for removed packages and picks up a rebuilt
+executable at the same path. A lazy plugin starts again only on demand.
+
+Starting, resuming or forking a different session creates a new resource loader. The worker clears the factory
+cache and replaces the hosts there too, after Pi accepts the transition. A cancelled switch keeps the current hosts.
+
+An extension command can itself await `ctx.reload()`, `ctx.newSession()`, `ctx.fork()` or `ctx.switchSession()`.
+Its old host receives the reply and can finish the command before shutdown. The worker allows up to two
+seconds for the command to return after sending the reply. Pi's
+old command context is stale after reload. Calling a cached factory twice without reloading still creates two
+independent instances in the same host.
 
 **Resolution options (patch 0014).** Upstream `loadExtensionModule` computes jiti's resolution options (aliases via
 `require.resolve`, or the `virtual-modules.ts` table) before calling `createJiti`. Patch 0014 moves that code
