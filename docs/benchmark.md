@@ -632,8 +632,9 @@ availability alone cannot explain the timing differences.
 
 ## How memory is measured
 
-For the [Pi 1.12 extension training comparison](#reproducing-the-extension-training-comparison)
-we measure time and memory in separate passes. The Linux x64 [memory probe](../bench/plugin-pgo/memory.py)
+The [Pi 1.12 extension training comparison](#reproducing-the-extension-training-comparison) and the
+[native plugin comparison](#separately-compiled-plugins) measure time and memory in separate passes.
+The Linux x64 [memory probe](../bench/plugin-pgo/memory.py)
 reads `smaps_rollup` for the worker and its host. It checks `kcmp(KCMP_VM)` before and after
 reading each child, counts a shared address space only once and discards observations that cross
 an exec or exit. A newly spawned child can briefly share the parent's entire address space.
@@ -830,17 +831,28 @@ fails, the benchmark stops. Timings exclude setup.
 The sandbox and the Node bundle comparison use the [same inputs](../test/fixtures/worker-scenarios.json).
 The sandbox harness uses the Python standard library to replay OpenAI-compatible streaming
 responses. Depending on the workload, it verifies request counts, answers, tool results, files,
-sessions and RPC order. It skips dynamic extensions because they require Node. To include a separately
-compiled plugin, build word-count and pass its directory first. This adds the workload `basic-native-plugin`
-and writes `plugin.json` instead of `report.json`:
+sessions and RPC order. Source extensions require Node. To include a separately compiled plugin,
+build word-count and pass its directory first. This adds the workload `basic-native-plugin`.
 
 ```bash
 npm run plugin -- build word-count -o out/plugins/word-count
 scripts/benchmark-no-node.sh --plugin "$PWD/out/plugins/word-count" --runs 40 --warmup 2
 ```
 
-A successful run writes `out/benchmark-no-node/report.json`. The options `--runs`, `--warmup`, `--scenario` and
-the environment variable `PI_SCRIPTC_OUT` work as in the Node comparison below.
+The default report is `out/benchmark-no-node/report.json`. With `--plugin` the file is `plugin.json`.
+The options `--runs`, `--warmup`, `--scenario` and the environment variable `PI_SCRIPTC_OUT` work as
+in the Node comparison below.
+
+On Linux x64 with `kcmp` and `smaps_rollup`, `--plugin` uses the [memory probe](#how-memory-is-measured)
+for all selected workloads. Each has `--runs` timed runs after warmup and the same number of separate
+memory runs. The probe checks the plugin executable and takes a snapshot at every model request.
+`peakRssKiB` counts each address space once, `peakRawRssKiB` sums all PIDs and `peakPssKiB` apportions
+shared pages. Each entry in `memorySamples` includes worker and host peaks and the number of observations
+with a shared address space (`duplicateVM`). The peaks may occur at different times.
+
+When the probe is unavailable the harness warns and marks `memory.separatePass` as `false`.
+Those runs and older sandbox results use the 5 ms process-tree sampler. Its raw RSS can count the
+worker twice during a spawn.
 
 ### Comparing the baseline, standard and PGO builds
 

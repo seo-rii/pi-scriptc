@@ -48,6 +48,61 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(times, [26])
         self.assertEqual(peak, 2048)
 
+    def test_plugin_peak_counts_shared_mappings_once_and_keeps_the_raw_peak(self):
+        def step(rss, host, raw, shared):
+            return dict(peakKiB=dict(Rss=rss, HostRss=host, WorkerRss=rss - host, Pss=rss - 8, RawRss=raw),
+                        duplicateVM=shared, observations=10, excluded=1, cpuMs=2.5, hosts=["/plugin/pi-plugin"])
+
+        # The largest uncorrected peak and the largest actual peak can occur in different processes.
+        measured = bench.memory_summary([step(120, 20, 210, 3), step(140, 16, 160, 1)])
+        self.assertEqual(measured["peakKiB"], dict(Rss=140, HostRss=20, WorkerRss=124, Pss=132, RawRss=210))
+        self.assertEqual(measured["duplicateVM"], 4)
+        self.assertEqual(measured["observations"], 20)
+        self.assertEqual(measured["cpuMs"], 5)
+
+    def test_plugin_memory_distinguishes_denied_kcmp_from_no_duplicate(self):
+        probe = dict(shares_vm=lambda *_: True, INTERVAL_MS=3)
+        with patch.object(bench.platform, "machine", return_value="x86_64"), \
+             patch.object(bench.os, "access", return_value=True), \
+             patch.object(bench.runpy, "run_path", return_value=probe):
+            self.assertEqual(bench.plugin_probe_interval(), 3)
+
+            def denied(*_):
+                raise PermissionError("kcmp is blocked")
+
+            probe["shares_vm"] = denied
+            self.assertIsNone(bench.plugin_probe_interval())
+
+    def test_separate_pass_requires_the_expected_host_and_uses_only_uninstrumented_times(self):
+        name = "basic-native-plugin"
+        case = bench.with_plugin(CASES)[name]
+        args = SimpleNamespace(runs=1, warmup=0, compare_builds=False, catalog_size=1)
+        record = dict(peakKiB=dict(Rss=120, Pss=100, RawRss=180), hosts=[],
+                      duplicateVM=1, observations=3, excluded=0, cpuMs=12)
+
+        async def sample(*args, watch_rss=True, memory_steps=None):
+            if memory_steps is None:
+                self.assertFalse(watch_rss)
+                return [11], 0, {}
+            memory_steps.append(record)
+            return [999], 120, {}
+
+        def measure():
+            return asyncio.run(bench.measure_case(SimpleNamespace(), name, case, args, {"native": {}},
+                                                  [["native"]], "/plugin/pi-plugin"))
+
+        with patch.object(bench, "sample", sample), patch("builtins.print"):
+            for hosts in ([], ["/plugin/other"]):
+                record["hosts"] = hosts
+                with self.assertRaisesRegex(ValueError, "unexpected plugin processes"):
+                    measure()
+            record["hosts"] = ["/plugin/pi-plugin"]
+            stats = measure()["native"]
+        self.assertEqual(stats["samplesMs"], [11])
+        self.assertEqual(stats["peakRssKiB"]["samples"], [120])
+        self.assertEqual(stats["peakPssKiB"]["samples"], [100])
+        self.assertEqual(stats["peakRawRssKiB"]["samples"], [180])
+
     def test_timings(self):
         samples = [100, *range(1, 20)]
         stats = bench.summarize(samples)
@@ -192,8 +247,25 @@ class BenchmarkTests(unittest.TestCase):
                 run = subprocess.run([SCRIPT, "--plugin", plugin, "--runs", "2", "--warmup", "0"],
                                      capture_output=True, env=env, timeout=60)
                 self.assertEqual(run.returncode, 0, run.stderr)
-                rows = json.loads(report.with_name("plugin.json").read_bytes())["scenarios"]
+                data = json.loads(report.with_name("plugin.json").read_bytes())
+                rows = data["scenarios"]
                 self.assertEqual([s["name"] for s in rows], [*CASES, "basic-native-plugin"])
+                if data["memory"]["separatePass"]:
+                    self.assertEqual(data["memory"]["deduplication"], "KCMP_VM")
+                    self.assertIn(b"peak PSS", run.stdout)
+                    for row in rows:
+                        stats = row["native"]
+                        self.assertEqual(len(stats["memorySamples"]), 2)
+                        for i, sample in enumerate(stats["memorySamples"]):
+                            peak = sample["peakKiB"]
+                            self.assertEqual(peak["Rss"], stats["peakRssKiB"]["samples"][i])
+                            self.assertGreaterEqual(peak["RawRss"], peak["Rss"])
+                            self.assertGreaterEqual(peak["Rss"], peak["Pss"])
+                            self.assertGreater(peak["Pss"], 0)
+                            self.assertEqual(peak["HostRss"] > 0, row["name"] == "basic-native-plugin")
+                else:
+                    self.assertIsNone(data["memory"]["deduplication"])
+                    self.assertIn(b"raw RSS", run.stderr)
                 self.assertEqual(report.read_bytes(), original)
             for invalid in (["--runs", "0"], ["--scenario", "basic-native-plugin"], ["--plugin", "/nonexistent"], ["--warmup", "-1"], ["--catalog-size", "0"],
                             ["--rpc-turns", "1"], ["--rpc-turns", "2", "--scenario", "print"],

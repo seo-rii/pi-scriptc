@@ -37,7 +37,7 @@ else
 			echo "Expected --plugin DIR with a directory from plugin build, followed by optional benchmark flags." >&2
 			exit 2
 		fi
-		assets+=(--ro-bind "$2" /plugin)
+		assets+=(--ro-bind "$2" /plugin --ro-bind "$root/bench/plugin-pgo/memory.py" /bench/memory.py)
 		shift 2
 		set -- --plugin "$@"
 	fi
