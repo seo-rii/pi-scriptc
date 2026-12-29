@@ -30,6 +30,9 @@ const help = [
 	"      --node            Write no executable: the plugin runs in the Node host, but starts lazily where it can",
 	"  -h, --help            Show this help",
 	"",
+	"For a Linux to Windows cross-build use the worker's SCRIPTC_TARGET=x86_64-windows-gnu toolchain and",
+	"set PI_SCRIPTC_WINE to Wine's executable to run the plugin during registration.",
+	"",
 	"Examples",
 	"  pi-native plugin build ./tools/index.ts -o ./dist/tools && pi-native -e ./dist/tools",
 	"  pi-native plugin build word-count protected-paths -o ~/.pi/agent/extensions/basics",
@@ -144,11 +147,20 @@ async function writeJavaScript(extension, dist) {
 	});
 }
 
-/** Run the plugins once and note what each registers while it loads. */
-async function record(command, args, dir, extensions) {
+/** Run each factory twice so a registration that varies between loads forces an eager start. */
+async function record(command, args, dir, extensions, wine) {
+	// The recorder counts stderr as a factory side effect. Keep Wine's startup diagnostics and any
+	// handles inherited by its boot helpers out of the plugin's pipes, preserving plugin stderr.
+	const env = wine ? { ...process.env, WINEDEBUG: "-all" } : process.env;
+	if (wine) {
+		const boot = spawnSync(wine, ["cmd", "/d", "/c", "ver"], { env, stdio: "ignore", timeout: 90_000 });
+		if (boot.status !== 0) throw new Error(`Could not initialize Wine for plugin registration: ${boot.error?.message ?? boot.signal ?? boot.status}`);
+	}
 	// Not the caller's directory: a registration that depends on it must not be recorded unnoticed.
 	const cwd = fs.mkdtempSync(join(dir, ".record-"));
-	const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+	// With Wine's default Z: drive the two programs see the same files under different absolute paths.
+	const hostPath = (file) => wine ? `Z:${file.replaceAll("/", "\\")}` : file;
+	const child = spawn(wine ?? command, wine ? [command, ...args] : args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
 	const waiting = new Map();
 	const seen = new Map();
 	const of = (ext) => {
@@ -191,7 +203,7 @@ async function record(command, args, dir, extensions) {
 	});
 	const load = async (extension) => {
 		current = { output: "" };
-		const result = await request("import", { protocol: PROTOCOL, cwd, path: join(dir, extension.file), flags: {} });
+		const result = await request("import", { protocol: PROTOCOL, cwd: hostPath(cwd), path: hostPath(join(dir, extension.file)), flags: {} });
 		if (result.kind !== "ok") throw new Error(`${extension.name}: ${result.message ?? "no default-exported factory function"}`);
 		const { ext: index, path: _path, resolvedPath: _resolved, sourceInfo: _source, ...registered } = result.extension;
 		const { channels, effects } = of(index);
@@ -242,8 +254,16 @@ async function build(argv, checkOnly) {
 	});
 	if (values.help) return console.log(help);
 	if (values.lazy && values.eager) throw new Error("Use --lazy or --eager, not both");
-	const specs = tokens.filter((t) => t.kind === "positional" || t.name === "extension").map((t) => t.value);
 	const cwd = (process.env.npm_lifecycle_event === "plugin" && process.env.INIT_CWD) || process.cwd();
+	let wine;
+	if (!checkOnly && !values.node && process.platform !== "win32" && process.env.SCRIPTC_TARGET?.includes("windows")) {
+		if (process.env.SCRIPTC_TARGET !== "x86_64-windows-gnu") throw new Error("Only x86_64-windows-gnu is supported for Windows cross-builds");
+		wine = process.env.PI_SCRIPTC_WINE;
+		if (!wine) throw new Error("Set PI_SCRIPTC_WINE to the Wine executable to record Windows plugin registrations");
+		if (wine.includes("/")) wine = resolve(cwd, wine);
+		if (spawnSync(wine, ["--version"], { stdio: "ignore" }).status !== 0) throw new Error(`Cannot run PI_SCRIPTC_WINE: ${wine}`);
+	}
+	const specs = tokens.filter((t) => t.kind === "positional" || t.name === "extension").map((t) => t.value);
 	if (!fs.existsSync(join(root, "upstream/pi/node_modules/esbuild"))) throw new Error("Install Pi dependencies with npm ci --prefix upstream/pi");
 	if (!values.node && !fs.existsSync(join(root, "toolchain/node_modules/scriptc/bin/scriptc.exe"))) {
 		throw new Error("Install the native toolchain with npm ci --prefix toolchain");
@@ -253,6 +273,10 @@ async function build(argv, checkOnly) {
 		if (status !== 0) throw new Error("stage.mjs failed, see diagnostics above");
 	}
 	const extensions = resolveExtensions(specs, { cwd, root }).map((extension) => ({ ...extension, file: `${extension.name}.js` }));
+	if (wine || process.platform === "win32") {
+		const device = extensions.find(({ name }) => /^(con|nul|prn|aux|com[1-9]|lpt[1-9])$/.test(name));
+		if (device) throw new Error(`Windows reserves ${device.file}. Use name=path with a different extension name.`);
+	}
 	const out = values.out === undefined ? join(root, "out/plugins", extensions[0].name) : resolve(cwd, values.out);
 	const initial = checkOnly ? null : outputState(owned, out, cwd);
 	const assets = placeAssets(values.asset ?? [], extensions, cwd);
@@ -311,12 +335,13 @@ async function build(argv, checkOnly) {
 			if (!fs.existsSync(script)) throw new Error("--node needs the Node host. Build it with node scripts/build-worker.mjs --node-only, or set PI_SCRIPTC_EXT_HOST.");
 			host = [process.execPath, [script]];
 		} else {
-			info.target = `${process.platform}-${process.arch}`;
-			info.executable = process.platform === "win32" ? "pi-plugin.exe" : "pi-plugin";
-			compile(entry, join(dist, info.executable), join(root, "out", `${basename(stage)}.build.txt`), false, places);
-			host = [join(dist, info.executable), []];
+			info.target = wine ? "win32-x64" : `${process.platform}-${process.arch}`;
+			info.executable = wine || process.platform === "win32" ? "pi-plugin.exe" : "pi-plugin";
+			const executable = join(dist, info.executable);
+			compile(entry, executable, join(root, "out", `${basename(stage)}.build.txt`), false, places);
+			host = [executable, []];
 		}
-		const recorded = await record(...host, dist, extensions);
+		const recorded = await record(...host, dist, extensions, wine);
 		info.plugins = extensions.map((extension, i) => {
 			const { registered, channels, effects } = recorded[i];
 			if (extension.lazy && effects.length > 0) {

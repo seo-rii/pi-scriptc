@@ -44,8 +44,41 @@ npm run plugin -- build ./reader/index.ts --asset ./reader/prompts -o ./dist/rea
 - An executable is about 6 MiB. An extension that formats for a locale (`toLocaleString`, `Intl`) also gets scriptc's
   20 MB ICU data file beside it.
 
-The builder runs each factory once, in the finished executable, to record what it registers. A factory that throws
-fails the build. A factory that has an effect of its own, such as a file it writes, has that effect during the build.
+The builder runs each factory twice in the finished executable to check that its registrations are stable.
+A factory that throws fails the build. A factory that writes a file can do so on both runs.
+
+### Windows x64 from Linux
+
+Prepare the [Windows worker toolchain](scriptc-findings.md#72-building-the-native-windows-worker-on-linux)
+and install Wine. Use the same runtime pack, Zig and ICU overlay as the worker. The builder runs the
+compiled Windows executable under Wine to record the registrations. Use a Wine prefix with the default
+`Z:` mapping to the Linux root.
+
+```sh
+export SCRIPTC_TARGET=x86_64-windows-gnu
+export SCRIPTC_RUNTIME_PACK="$pack"
+export SCRIPTC_INTL_WINDOWS="$overlay"
+export PI_SCRIPTC_WINE="$(command -v wine)"
+node scripts/plugin.mjs build word-count protected-paths -o dist/windows/counter
+node scripts/plugin.mjs build .stage/pi/packages/coding-agent/examples/extensions/hello.ts -o dist/windows/greeter
+```
+
+Copy the complete directories to Windows. Each has a `pi-plugin.exe` and a `win32-x64` entry in
+`pi-plugin.json`. Running them with the matching Windows worker requires neither Node nor Wine on Windows.
+
+To test installation, removal, lazy loading and tool calls from Linux, put the cross-built worker in
+`out/native/` and use the prebuilt packages above. The test can also run directly on Windows with
+`PI_SCRIPTC_TEST_PLUGINS` pointing to the directory containing both packages.
+
+```sh
+PI_SCRIPTC_TEST_WINE="$PI_SCRIPTC_WINE" PI_SCRIPTC_TEST_PLUGINS="$PWD/dist/windows" \
+  node --test test/native-plugin-cli.test.mjs
+```
+
+Use an absolute path for `PI_SCRIPTC_TEST_WINE`. To include an ordinary TypeScript extension in the
+Wine test, set `PI_SCRIPTC_TEST_WIN_NODE` to the Linux path of a Windows `node.exe`. With no Windows
+Node supplied, the test checks the diagnostic for the missing host. The native-only cases always
+use an unavailable Node path.
 
 ## Install, add and remove
 

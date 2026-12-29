@@ -167,6 +167,20 @@ test("arguments are checked first, and npm run resolves paths from the caller's 
 	assert.equal(manifest("npm/local-out").plugins[0].entry, "local.js");
 });
 
+test("recording Windows registrations requires Wine only for cross-compiled executables", { skip: process.platform === "win32" }, async () => {
+	const extraEnv = { SCRIPTC_TARGET: "x86_64-windows-gnu", PI_SCRIPTC_WINE: "" };
+	const build = ["build", "word-count", "-o", "cross"];
+	await run(build, { extraEnv, error: /Set PI_SCRIPTC_WINE/ });
+	await run(build, { extraEnv: { ...extraEnv, PI_SCRIPTC_WINE: join(work, "no-wine") }, error: /Cannot run PI_SCRIPTC_WINE/ });
+	await run(["build", "con=word-count", "-o", "cross"], {
+		extraEnv: { ...extraEnv, PI_SCRIPTC_WINE: process.execPath }, error: /Windows reserves con\.js/,
+	});
+	assert.ok(!fs.existsSync(join(work, "cross")));
+	await run([...build, "--node"], { extraEnv });
+	assert.equal(manifest("cross").target, undefined);
+	assert.equal(manifest("cross").executable, undefined);
+});
+
 test("check reports what the compiler refuses at its place in the original file", async (t) => {
 	if (!fs.existsSync(join(root, "toolchain/node_modules/scriptc/bin/scriptc.exe"))) return t.skip("no native toolchain");
 	const [refused] = write("refused", {
