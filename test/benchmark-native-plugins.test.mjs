@@ -21,17 +21,18 @@ test("500 RPC prompts are opt-in and run one tool per prompt, unlike the 500-mod
 	}
 });
 
-test("selected before and after workers share a native plugin and a separate no-plugin control", () => {
-	const labels = ["before-native", "native", "before-none", "none"];
+test("selected workers run the same built-in and separate plugins with matching controls", () => {
+	const labels = ["before-static", "static", "before-native", "native", "before-none", "none"];
 	const scenario = makeScenario("tool", [...labels, "native"]);
 	assert.deepEqual(scenario.setups, labels);
-	assert.deepEqual(labels.map(setupMode), ["native", "native", "none", "none"]);
-	assert.deepEqual(labels.map((label) => expectedHosts(scenario, label)), [1, 1, 0, 0]);
+	assert.deepEqual(labels.map(setupMode), ["static", "static", "native", "native", "none", "none"]);
+	assert.deepEqual(labels.map((label) => expectedHosts(scenario, label)), [0, 0, 1, 1, 0, 0]);
 	assert.equal(expectedHosts(makeScenario("unused"), "before-native"), 0);
 	assert.deepEqual(makeScenario("tool", ["native"]).setups, ["native"]);
 	assert.ok(!makeScenario("tool").setups.includes("before-native"));
 	assert.throws(() => makeScenario("tool", ["before-other"]), /Unknown setup/);
 	assert.throws(() => makeScenario("two-plugins", ["before-none"]), /unavailable/);
+	assert.throws(() => makeScenario("unused", ["before-static"]), /unavailable/);
 	assert.throws(() => makeScenario("many-8", ["static"]), /unavailable/);
 });
 
@@ -97,18 +98,30 @@ test("the report pairs each before setup with its counterpart and accepts single
 		time: [{ rpcMs: [999, ms, ms] }],
 		memory: [{ peakKiB: { Rss: 1024, Pss: 1024, HostRss: 0 }, hosts: 0, cpuMs: 123.4 }],
 	});
-	const samples = { "before-native": sample(9), native: sample(6), "before-none": sample(5), none: sample(4) };
+	const samples = {
+		before: sample(14), dynamic: sample(10), "before-static": sample(7), static: sample(5),
+		"before-native": sample(9), native: sample(6), "before-none": sample(5), none: sample(4),
+	};
 	const long = sample(6);
 	long.time[0].rpcMs = [999, ...Array(129).fill(2), ...Array(20).fill(42)];
 	const checkpoint = { WorkerRss: 2048, HostRss: 1024, Rss: 3072, Pss: 2560 };
 	long.memory[0].afterToolKiB = { 1: checkpoint, 20: checkpoint, 150: checkpoint };
 	writeFileSync(path, JSON.stringify({
 		pi: "fixture", host: {}, artifacts: { workers: { after: { exe: { bytes: 1024 }, pgoNativePlugin: true } }, plugins: {} },
-		scenarios: [{ name: "rpc", samples }, { name: "solo", samples: { static: sample(3) } }, { name: "rpc-long", samples: { native: long } }],
+		scenarios: [
+			{ name: "rpc", samples },
+			{ name: "solo", samples: { static: sample(3) } },
+			{ name: "unpaired", samples: { "before-none": sample(6), "before-native": sample(8), stock: sample(9) } },
+			{ name: "rpc-long", samples: { native: long } },
+		],
 	}));
 	const report = execFileSync(process.execPath, [join(root, "bench/native-plugins/report.mjs"), path], { encoding: "utf8" });
+	assert.match(report, /`before` \| `dynamic` \| 14\.0 \| 14\.0 \| \+4\.0/);
+	assert.match(report, /`before-static` \| `static` \| 7\.0 \| 7\.0 \| \+2\.0/);
 	assert.match(report, /`before-native` \| `native` \| 9\.0 \| 9\.0 \| \+3\.0/);
 	assert.match(report, /`before-none` \| `none` \| 5\.0 \| 5\.0 \| \+1\.0/);
+	assert.match(report, /\| `none` \|  \| 4\.0 \| 4\.0 \|  \|/);
+	assert.match(report, /\| `before-none` \|  \| 6\.0 \| 6\.0 \|  \|/);
 	assert.match(report, /`static` \| 3\.0 \| 3\.0/);
 	assert.match(report, /Session CPU ms/);
 	assert.match(report, /123\.4/);

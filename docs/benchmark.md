@@ -267,16 +267,26 @@ node bench/native-plugins/compare.mjs --prepare --after out/trained --plugins ou
   --scenario tool --setup native
 node bench/native-plugins/compare.mjs --before out/base --after out/trained --plugins out/paired-plugins \
   --scenario tool --scenario rpc-long --scenario rpc-500 \
+  --setup stock --setup before --setup dynamic --setup before-static --setup static \
   --setup before-native --setup native --setup before-none --setup none \
   --runs 20 --memory 12 --warmup 2 --output paired.json
 node bench/native-plugins/report.mjs paired.json
 ```
 
-Each `--setup` selects one configuration. The report pairs `before-native` with `native` and `before-none`
-with `none` within each round. These controls see the same scripted calls and return a checked
-`Tool word_count not found` error. Compare the two controls with each other. The historical `before`
-setup loads TypeScript through the previous worker's Node host. The selected workers must have the same
-variant and PGO setting. For a single worker, pass `--after` and select only setups that use it.
+Each `--setup` selects one configuration. The report compares matching setups within each round.
+The difference columns subtract the setup named in **Compared to** from the current row.
+
+| How the extension runs | `--before` worker | `--after` worker |
+| --- | --- | --- |
+| TypeScript in the Node host | `before` | `dynamic` |
+| Built into the worker | `before-static` | `static` |
+| Separate native executable | `before-native` | `native` |
+| No plugin | `before-none` | `none` |
+
+For the tool and RPC cases the controls receive the same scripted calls and return a checked
+`Tool word_count not found` error. The report compares them only with each other. The selected
+workers must have the same variant and PGO setting. For a single worker, pass `--after` and select
+only setups that use it.
 
 `rpc-long` has 150 prompts. The opt-in `rpc-500` has 500 prompts, 500 tool calls and 1,000 model requests
 in one process. Both use half the requested time and memory runs, rounded up. `rpc-500-models` is a

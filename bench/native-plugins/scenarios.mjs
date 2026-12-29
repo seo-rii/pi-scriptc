@@ -32,10 +32,10 @@ const pluginTools = { "word-count": "word_count", hello: "hello", todo: "todo" }
  *   native       `plugin build`: a native process that starts when it is needed, with the fields its source reads
  *   native-each  as native, with one directory and process per plugin
  *   none         this worker without plugins
- *   before-native, before-none  opt-in counterparts on the before worker, using the very same plugin directory or none
+ *   before-static, before-native, before-none  opt-in counterparts on the before worker
  */
 export const setups = ["stock", "before", "dynamic", "js-plugin", "static", "native-full", "native", "none"];
-export const setupNames = [...setups, "native-each", "before-native", "before-none"];
+export const setupNames = [...setups, "native-each", "before-static", "before-native", "before-none"];
 
 export function setupMode(setup) {
 	return setup.replace(/^before-/, "");

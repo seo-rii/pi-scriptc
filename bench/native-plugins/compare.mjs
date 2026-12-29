@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import os from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { runOrder } from "../plugins.mjs";
 import { summarize } from "../runner.mjs";
@@ -131,6 +131,7 @@ function artifacts(stock) {
 		sources: Object.fromEntries([
 			"bench/native-plugins/compare.mjs", "bench/native-plugins/scenarios.mjs", "bench/plugin-pgo/memory.py", "bench/plugins.mjs",
 			"bench/runner.mjs", "scripts/build-stock-pi.mjs", "scripts/variants.mjs", "test/conformance/harness.mjs", "test/fixtures/openai-server.mjs",
+			...new Set(scenarios.flatMap(({ plugins }) => plugins.map((name) => relative(root, sources[name])))),
 		].map((path) => [path, sha256File(join(root, path))])),
 	};
 }

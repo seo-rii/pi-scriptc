@@ -39,6 +39,16 @@ function show({ median, low, high }, digits = 1) {
 const timeOf = ({ wallMs, rpcMs }) => (rpcMs ? median(rpcMs.slice(1)) : wallMs);
 const MIB = 1024;
 
+const isControl = (setup) => setup === "none" || setup === "before-none";
+
+function referenceFor(setup, samples, target) {
+	// A control can return a missing-tool error. Only compare it with its matching control.
+	if (isControl(setup)) return samples.none ? "none" : setup;
+	if (setup === "before" && samples.dynamic) return "dynamic";
+	if (setup.startsWith("before-") && samples[setup.slice(7)]) return setup.slice(7);
+	return target;
+}
+
 function table(header, rows) {
 	console.log(`| ${header.join(" | ")} |\n| --- |${" ---: |".repeat(header.length - 1)}\n${rows.map((row) => `| ${row.join(" | ")} |`).join("\n")}\n`);
 }
@@ -47,11 +57,10 @@ for (const path of process.argv.slice(2)) {
 	const report = JSON.parse(fs.readFileSync(path, "utf8"));
 	console.log(`${path}: Pi ${report.pi}, ${report.host.cpu}, ${report.host.cpus} CPUs, Node ${report.host.node}\n`);
 	for (const { name, samples } of report.scenarios) {
-		const target = ["native", "native-each", "dynamic", "static", "stock", "none"].find((s) => samples[s]) ?? Object.keys(samples)[0];
-		const separateControl = samples["before-none"] && samples.none && target !== "none";
-		const suffix = separateControl ? "" : ` to \`${target}\``;
+		const target = ["native", "native-each", "dynamic", "static", "stock"].find((s) => samples[s])
+			?? Object.keys(samples).find((s) => !isControl(s)) ?? (samples.none ? "none" : "before-none");
 		const rows = Object.entries(samples).map(([setup, { time, memory, traffic }]) => {
-			const label = separateControl && setup === "before-none" ? "none" : target;
+			const label = referenceFor(setup, samples, target);
 			const reference = samples[label];
 			const times = time.flatMap((run) => run.rpcMs?.slice(1) ?? [run.wallMs]);
 			const rss = memory.map((run) => run.peakKiB.Rss / MIB);
@@ -60,7 +69,7 @@ for (const path of process.argv.slice(2)) {
 			const tools = time.flatMap((run) => run.toolMs?.slice(0, 1) ?? []);
 			const later = time.flatMap((run) => run.toolMs?.slice(1) ?? []);
 			return [
-				`\`${setup}\``, separateControl && !same ? `\`${label}\`` : "", median(times).toFixed(1), p95(times).toFixed(1),
+				`\`${setup}\``, same ? "" : `\`${label}\``, median(times).toFixed(1), p95(times).toFixed(1),
 				same ? "" : show(difference(time.map(timeOf), reference.time.map(timeOf))),
 				time[0].rpcMs ? median(time.map((run) => run.rpcMs[0])).toFixed(1) : "",
 				tools.length ? median(tools).toFixed(2) : "", later.length ? median(later).toFixed(2) : "",
@@ -71,8 +80,8 @@ for (const path of process.argv.slice(2)) {
 			];
 		});
 		console.log(`### ${name} (${samples[target].time.length} timed, ${samples[target].memory.length} memory runs)\n`);
-		const columns = ["Setup", "Compared to", "Median ms", "p95 ms", "Δ ms" + suffix, "First request ms", "First tool ms", "Later tools ms",
-			"Session CPU ms", "Peak RSS MiB", "Peak PSS MiB", "Δ PSS" + suffix, "Host RSS MiB", "Processes", "Bytes to / from host"];
+		const columns = ["Setup", "Compared to", "Median ms", "p95 ms", "Δ ms", "First request ms", "First tool ms", "Later tools ms",
+			"Session CPU ms", "Peak RSS MiB", "Peak PSS MiB", "Δ PSS MiB", "Host RSS MiB", "Processes", "Bytes to / from host"];
 		const used = columns.map((_, i) => i).filter((i) => rows.some((row) => row[i] !== ""));
 		table(used.map((i) => columns[i]), rows.map((row) => used.map((i) => row[i])));
 		const prompts = Object.keys(samples[target].memory[0].afterToolKiB ?? {}).map(Number);
