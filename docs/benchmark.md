@@ -254,6 +254,46 @@ node bench/native-plugins/report.mjs report.json       # tables with intervals
 
 `--scenario NAME` limits the run, and `--help` lists the names. The empty page cache needs root.
 
+### Paired native plugin runs
+
+To measure a change to the worker, pass the **same plugin directory** to both builds. The following example
+changes only [PGO training](architecture.md#profile-guided-optimization). Use a fresh directory with
+`--prepare` after changing a plugin or the compiler. This step reuses existing builds.
+
+```bash
+node scripts/build-worker.mjs --pgo --out out/base
+node scripts/build-worker.mjs --pgo --pgo-native-plugin --out out/trained
+node bench/native-plugins/compare.mjs --prepare --after out/trained --plugins out/paired-plugins \
+  --scenario tool --setup native
+node bench/native-plugins/compare.mjs --before out/base --after out/trained --plugins out/paired-plugins \
+  --scenario tool --scenario rpc-long --scenario rpc-500 \
+  --setup before-native --setup native --setup before-none --setup none \
+  --runs 20 --memory 12 --warmup 2 --output paired.json
+node bench/native-plugins/report.mjs paired.json
+```
+
+Each `--setup` selects one configuration. The report pairs `before-native` with `native` and `before-none`
+with `none` within each round. These controls see the same scripted calls and return a checked
+`Tool word_count not found` error. Compare the two controls with each other. The historical `before`
+setup loads TypeScript through the previous worker's Node host. The selected workers must have the same
+variant and PGO setting. For a single worker, pass `--after` and select only setups that use it.
+
+`rpc-long` has 150 prompts. The opt-in `rpc-500` has 500 prompts, 500 tool calls and 1,000 model requests
+in one process. Both use half the requested time and memory runs, rounded up. `rpc-500-models` is a
+different workload with 20 prompts and a 500-model catalog. A plugin run on a non-terminal workload
+checks its output against stock Pi even when the selected timed setups omit stock Pi.
+
+RPC latency excludes the first prompt, which has its own column. Session CPU time covers the worker
+and its reaped children across the entire session in the separate memory pass. The fixture server and
+driver run outside that measurement. The report includes median peak RSS and PSS across the worker
+and active hosts and shows host RSS separately.
+
+For long sessions the report also separates the worker's RSS from the plugin host's RSS at prompts
+1, 20, 150, 250 and 500, stopping at the end of the session. Each sample is taken during the second
+model request, after the tool has returned. The latency next to it covers the first prompt alone,
+then prompts 2–20 and the last 20 prompts up to each later sample. These snapshots and the session
+peaks answer different questions. The worker and host can reach their peaks at different times.
+
 ## Plugin execution modes
 
 ### Training PGO with an extension

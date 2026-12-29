@@ -1,7 +1,8 @@
 // The workloads of compare.mjs. Each runs the same plugins on the same scripted model answers in every setup.
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { checkPluginResult, pluginFiles, pluginScenario } from "../plugins.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { checkPluginResult, pluginComparison, pluginFiles, pluginScenario } from "../plugins.mjs";
 import { root } from "../../test/conformance/harness.mjs";
 
 const example = (name) => join(root, "upstream/pi/packages/coding-agent/examples/extensions", name + ".ts");
@@ -31,8 +32,14 @@ const pluginTools = { "word-count": "word_count", hello: "hello", todo: "todo" }
  *   native       `plugin build`: a native process that starts when it is needed, with the fields its source reads
  *   native-each  as native, with one directory and process per plugin
  *   none         this worker without plugins
+ *   before-native, before-none  opt-in counterparts on the before worker, using the very same plugin directory or none
  */
 export const setups = ["stock", "before", "dynamic", "js-plugin", "static", "native-full", "native", "none"];
+export const setupNames = [...setups, "native-each", "before-native", "before-none"];
+
+export function setupMode(setup) {
+	return setup.replace(/^before-/, "");
+}
 
 const words = (count) => pluginScenario("rpc", "static").prompts[count % 6];
 
@@ -47,6 +54,8 @@ function wordCount(name, { count, rpc, plugins, models, base = "tool" }) {
 	]);
 	const scenario = { name, base, prompts, turns, plugins };
 	if (rpc) {
+		// The timeout is for the whole session, including the sampler handshake on both requests per prompt.
+		if (count >= 150) scenario.timeoutMs = count * 1200;
 		scenario.rpc = prompts.map(({ id, prompt }) => ({ send: { id, type: "prompt", message: prompt }, until: (r) => r.type === "agent_settled" }));
 	}
 	if (models) {
@@ -75,6 +84,7 @@ const cases = {
 	"cold-disk": () => ({ ...wordCount("cold-disk", { count: 1, plugins: ["word-count"] }), fresh: true, cold: true }),
 	rpc: () => wordCount("rpc", { count: 20, rpc: true, plugins: ["word-count"] }),
 	"rpc-long": () => wordCount("rpc-long", { count: 150, rpc: true, plugins: ["word-count"] }),
+	"rpc-500": () => wordCount("rpc-500", { count: 500, rpc: true, plugins: ["word-count"] }),
 	"rpc-500-models": () => wordCount("rpc-500-models", { count: 20, rpc: true, plugins: ["word-count"], models: 500 }),
 	...Object.fromEntries(["regular", "fullscreen"].map((mode) => ["tui-" + mode, () => ({
 		...wordCount("tui-" + mode, { count: 1, plugins: ["word-count"] }), tui: mode,
@@ -89,9 +99,18 @@ const cases = {
 	}])),
 };
 export const caseNames = Object.keys(cases);
+export const defaultCaseNames = caseNames.filter((name) => name !== "rpc-500");
 
-export function makeScenario(name) {
+export function makeScenario(name, selected) {
+	assert.ok(caseNames.includes(name), "Unknown scenario " + name);
 	const scenario = { setups, settings: { retry: { enabled: false } }, ...cases[name]() };
+	if (selected) {
+		for (const setup of selected) {
+			assert.ok(setupNames.includes(setup), "Unknown setup " + setup);
+			assert.ok(scenario.setups.includes(setupMode(setup)), `Setup ${setup} is unavailable for ${name}`);
+		}
+		scenario.setups = [...new Set(selected)];
+	}
 	scenario.args = [
 		...(scenario.tui ? ["--tui-mode", scenario.tui] : ["--mode", scenario.rpc ? "rpc" : "json"]), ...flags,
 	];
@@ -106,6 +125,7 @@ export function makeScenario(name) {
 
 /** Processes that must serve the plugins at some time of the run. */
 export function expectedHosts(scenario, setup) {
+	setup = setupMode(setup);
 	if (["stock", "static", "none"].includes(setup)) return 0;
 	const lazy = ["js-plugin", "native", "native-each"].includes(setup);
 	// hello and todo only register tools and commands, except that todo restores its list on session_start.
@@ -113,7 +133,29 @@ export function expectedHosts(scenario, setup) {
 	return setup === "native-each" ? started.length : Math.min(1, started.length);
 }
 
+/** Each prompt makes two model requests. The second includes the tool's reply (or the control's error). */
+export function afterToolMemory(scenario, requestsKiB) {
+	const count = scenario.rpc?.length ?? 0;
+	if (count < 150) return undefined;
+	assert.equal(requestsKiB.length, 2 * count, "Expected one checkpoint per model request");
+	const prompts = [1, 20, 150, 250, 500].filter((prompt) => prompt <= count);
+	return Object.fromEntries(prompts.map((prompt) => [prompt, requestsKiB[2 * prompt - 1]]));
+}
+
+/** Avoid normalizing a million repeated messages in a 500-prompt session. Only replace an exact prefix. */
+export function comparison(scenario, result) {
+	if (!scenario.rpc) return pluginComparison(result, scenario);
+	const requests = result.requests.map((request, i) => {
+		const previous = result.requests[i - 1]?.body.messages;
+		const { messages } = request.body;
+		if (!previous || !isDeepStrictEqual(previous, messages.slice(0, previous.length))) return request;
+		return { ...request, body: { ...request.body, messages: { append: messages.slice(previous.length) } } };
+	});
+	return pluginComparison({ ...result, requests }, scenario);
+}
+
 export function check(scenario, setup, result) {
+	setup = setupMode(setup);
 	const plugins = setup === "none" ? [] : scenario.plugins;
 	const tools = [...baseTools, ...plugins.flatMap((plugin) => pluginTools[plugin] ?? [])];
 	const { runs: [run], requests } = result;
@@ -129,7 +171,14 @@ export function check(scenario, setup, result) {
 	}
 	if (setup === "none" && scenario.base !== "hook") {
 		// The model still asks for the plugin's tool, so that every setup makes the same requests.
-		for (const event of run.records.filter((r) => r.type === "tool_execution_end")) assert.equal(event.isError, true);
+		assert.equal(run.rpcMs.length, scenario.rpc?.length ?? 0);
+		const errors = run.records.filter((r) => r.type === "tool_execution_end");
+		assert.deepEqual(errors.map((r) => [r.toolCallId, r.isError]), scenario.prompts.map(({ id }) => [id, true]));
+		for (const [i, { id }] of scenario.prompts.entries()) {
+			assert.deepEqual(requests[2 * i + 1].body.messages.at(-1), {
+				role: "tool", tool_call_id: id, content: "Tool word_count not found",
+			});
+		}
 		return;
 	}
 	const ownTools = (body) => ({ ...body, tools: body.tools.filter((tool) => [...baseTools, "word_count"].includes(tool.function.name)) });

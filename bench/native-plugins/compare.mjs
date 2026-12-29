@@ -8,28 +8,34 @@ import * as fs from "node:fs";
 import os from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
-import { pluginComparison, runOrder } from "../plugins.mjs";
+import { runOrder } from "../plugins.mjs";
 import { summarize } from "../runner.mjs";
 import { buildStockPi } from "../../scripts/build-stock-pi.mjs";
+import { findVariant } from "../../scripts/variants.mjs";
 import { firstDifference, root, runScenario, sha256File } from "../../test/conformance/harness.mjs";
-import { caseNames, check, expectedHosts, makeScenario, sources } from "./scenarios.mjs";
+import {
+	afterToolMemory, caseNames, check, comparison, defaultCaseNames, expectedHosts, makeScenario, setupMode, setupNames, sources,
+} from "./scenarios.mjs";
 
 const { values } = parseArgs({ options: {
 	before: { type: "string" }, after: { type: "string" }, plugins: { type: "string" }, output: { type: "string" },
 	runs: { type: "string", default: "20" }, memory: { type: "string", default: "12" }, warmup: { type: "string", default: "2" },
-	scenario: { type: "string", multiple: true }, prepare: { type: "boolean", default: false }, help: { type: "boolean" },
+	scenario: { type: "string", multiple: true }, setup: { type: "string", multiple: true },
+	prepare: { type: "boolean", default: false }, help: { type: "boolean" },
 } });
 if (values.help) {
-	console.log("node bench/native-plugins/compare.mjs --before DIR --after DIR --plugins DIR --output JSON");
-	console.log("  [--runs 20] [--memory 12] [--warmup 2] [--scenario NAME ...]");
+	console.log("node bench/native-plugins/compare.mjs [--before DIR] [--after DIR] --plugins DIR --output JSON");
+	console.log("  [--runs 20] [--memory 12] [--warmup 2] [--scenario NAME ...] [--setup NAME ...]");
+	console.log("  Only selected workers are required. Plugins are checked against stock Pi even when it is not timed.");
+	console.log("  rpc-500 is opt-in. Long RPC sessions and cold-disk use half the time and memory runs, rounded up.");
 	console.log("  --prepare   only build the plugins that are missing in --plugins, one at a time, and record the build times there");
 	console.log("Scenarios: " + caseNames.join(", "));
+	console.log("Setups: " + setupNames.join(", "));
 	process.exit(0);
 }
 assert.equal(process.platform + "-" + process.arch, "linux-x64");
 const pluginsDir = resolve(values.plugins ?? assert.fail("Missing --plugins"));
-const names = [...new Set(values.scenario ?? caseNames)];
-for (const name of names) assert.ok(caseNames.includes(name), "Unknown scenario " + name);
+const names = [...new Set(values.scenario ?? defaultCaseNames)];
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
 // ---- the plugins under test ----------------------------------------------------------------------------------------
@@ -37,7 +43,8 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 /** Directory name → plugins and options of `plugin build`. */
 function pluginBuilds(scenarios) {
 	const builds = {};
-	for (const { plugins, setups } of scenarios) {
+	for (const { plugins, setups: labels } of scenarios) {
+		const setups = labels.map(setupMode);
 		const id = plugins.join("+");
 		if (setups.includes("native")) builds["native-" + id] = { plugins, options: [] };
 		if (setups.includes("native-full")) builds["native-full-" + id] = { plugins, options: ["--eager", "--full-context"] };
@@ -47,7 +54,7 @@ function pluginBuilds(scenarios) {
 	return builds;
 }
 
-const scenarios = names.map(makeScenario);
+const scenarios = names.map((name) => makeScenario(name, values.setup));
 const builds = pluginBuilds(scenarios);
 if (values.prepare) {
 	assert.ok(values.after, "Missing --after");
@@ -65,20 +72,39 @@ if (values.prepare) {
 	process.exit(0);
 }
 
-for (const flag of ["before", "after", "output"]) assert.ok(values[flag], "Missing --" + flag);
+function workerName(setup) {
+	if (setup === "stock") return undefined;
+	return setup === "before" || setup.startsWith("before-") ? "before" : "after";
+}
+const required = new Set(scenarios.flatMap((scenario) => scenario.setups.map(workerName)).filter(Boolean));
+for (const flag of [...required, "output"]) assert.ok(values[flag], "Missing --" + flag);
 for (const flag of ["runs", "memory", "warmup"]) assert.ok(/^[1-9]\d*$/.test(values[flag]), "Invalid --" + flag);
 const [runs, memory, warmup] = [values.runs, values.memory, values.warmup].map(Number);
 const output = resolve(values.output);
 assert.ok(!fs.existsSync(output), "Use a fresh report path");
 const probe = join(import.meta.dirname, "../plugin-pgo/memory.py");
 
-const workers = Object.fromEntries(["before", "after"].map((name) => {
+const workers = Object.fromEntries([...required].map((name) => {
 	const dir = resolve(values[name], "native");
 	const build = readJson(join(dir, "build.json"));
 	assert.equal(build.target, "x86_64-linux-gnu");
-	return [name, { variant: build.variant, pgo: build.pgo, exe: join(dir, "pi-native"), host: join(dir, "pi-ext-host.mjs") }];
+	const variant = findVariant(build.variant);
+	for (const scenario of scenarios) {
+		for (const setup of scenario.setups.filter((s) => workerName(s) === name)) {
+			assert.ok(!scenario.tui || variant.terminal, `${scenario.name} requires a terminal in --${name}`);
+			assert.ok(variant.nodeHosts || !usesNodeHost(setup), `${setup} requires a Node host in --${name}`);
+		}
+	}
+	const host = variant.nodeHosts ? join(dir, "pi-ext-host.mjs") : undefined;
+	return [name, {
+		variant: build.variant, pgo: build.pgo, pgoNativePlugin: build.pgoNativePlugin === true,
+		exe: join(dir, "pi-native"), host,
+	}];
 }));
-assert.equal(workers.before.pgo, workers.after.pgo, "One build has PGO, the other has not");
+if (workers.before && workers.after) {
+	assert.equal(workers.before.pgo, workers.after.pgo, "One build has PGO, the other has not");
+	assert.equal(workers.before.variant, workers.after.variant, "Use matching worker variants");
+}
 
 function files(dir) {
 	return fs.readdirSync(dir, { recursive: true }).filter((file) => fs.statSync(join(dir, file)).isFile()).sort();
@@ -97,12 +123,14 @@ const file = (path) => ({ bytes: fs.statSync(path).size, sha256: sha256File(path
 function artifacts(stock) {
 	return {
 		stock: directory(dirname(stock.cli)),
-		workers: Object.fromEntries(Object.entries(workers).map(([name, w]) => [name, { variant: w.variant, pgo: w.pgo, exe: file(w.exe), host: file(w.host) }])),
+		workers: Object.fromEntries(Object.entries(workers).map(([name, w]) => [name, {
+			variant: w.variant, pgo: w.pgo, pgoNativePlugin: w.pgoNativePlugin, exe: file(w.exe), host: w.host && file(w.host),
+		}])),
 		node: file(process.execPath),
 		plugins: Object.fromEntries(Object.keys(builds).map((id) => [id, { ...directory(join(pluginsDir, id)), build: readJson(join(pluginsDir, id + ".build.json")) }])),
 		sources: Object.fromEntries([
 			"bench/native-plugins/compare.mjs", "bench/native-plugins/scenarios.mjs", "bench/plugin-pgo/memory.py", "bench/plugins.mjs",
-			"bench/runner.mjs", "scripts/build-stock-pi.mjs", "test/conformance/harness.mjs", "test/fixtures/openai-server.mjs",
+			"bench/runner.mjs", "scripts/build-stock-pi.mjs", "scripts/variants.mjs", "test/conformance/harness.mjs", "test/fixtures/openai-server.mjs",
 		].map((path) => [path, sha256File(join(root, path))])),
 	};
 }
@@ -141,20 +169,24 @@ function tapPlugins(args, dir, log) {
 	});
 }
 
+function usesNodeHost(setup) {
+	return ["before", "dynamic", "js-plugin"].includes(setup);
+}
+
 async function launch(context, scenario, setup, phase) {
 	const { work, stock, node } = context;
-	const worker = setup === "stock" ? undefined : workers[setup === "before" ? "before" : "after"];
+	const worker = workers[workerName(setup)];
 	const home = join(work, "home", phase, scenario.name, setup);
 	if (scenario.fresh || phase === "traffic") fs.rmSync(home, { recursive: true, force: true });
 	fs.mkdirSync(home, { recursive: true });
-	const usesNode = ["before", "dynamic", "js-plugin"].includes(setup);
+	const usesNode = usesNodeHost(setup);
 	const none = join(work, "empty", "none");
 	const env = {
 		PATH: join(work, "empty"), HOME: home, TMPDIR: home, LANG: "C.UTF-8", JITI_FS_CACHE: join(home, "jiti"),
 		// Setups that must work without Node get none, and no extension host either.
 		PI_SCRIPTC_NODE: usesNode ? node : none, PI_SCRIPTC_EXT_HOST: usesNode ? worker.host : none,
 	};
-	let args = [...scenario.args, ...pluginArgs(scenario, setup), ...(scenario.message ? [scenario.message] : [])];
+	let args = [...scenario.args, ...pluginArgs(scenario, setupMode(setup)), ...(scenario.message ? [scenario.message] : [])];
 	const log = join(home, "traffic");
 	if (phase === "traffic") {
 		if (usesNode) {
@@ -220,7 +252,9 @@ function toolTimes({ records, chunks, stdout }) {
 async function measure(context, scenario) {
 	const report = { name: scenario.name, plugins: scenario.plugins, start: new Date().toISOString(), startLoad: os.loadavg(), order: {} };
 	const samples = Object.fromEntries(scenario.setups.map((setup) => [setup, { time: [], memory: [] }]));
-	const few = scenario.cold || scenario.name === "rpc-long";
+	const few = scenario.cold || scenario.rpc?.length >= 150;
+	const references = new Map();
+	const needsStock = !scenario.tui && !scenario.setups.includes("stock") && scenario.setups.some((s) => setupMode(s) !== "none");
 	const passes = [
 		["check", 0, 1], ["time", warmup, few ? Math.ceil(runs / 2) : runs], ["memory", 1, few ? Math.ceil(memory / 2) : memory],
 		...(scenario.tui ? [] : [["traffic", 0, 1]]),
@@ -229,15 +263,16 @@ async function measure(context, scenario) {
 		report.order[phase] = [];
 		for (let i = -first; i < count; i++) {
 			const sequence = runOrder(scenario.setups, i < 0 ? i + first : i);
+			if (phase === "check" && needsStock) sequence.unshift("stock");
 			if (i >= 0) report.order[phase].push(sequence);
-			let reference;
 			for (const setup of sequence) {
 				try {
 					const result = await launch(context, scenario, setup, phase);
-					if (setup !== "none" && !scenario.tui) {
-						const events = pluginComparison(result, scenario);
-						reference ??= events;
-						const difference = firstDifference(reference, events);
+					if (!scenario.tui) {
+						const enabled = setupMode(setup) !== "none";
+						const events = comparison(scenario, result);
+						if (!references.has(enabled)) references.set(enabled, events);
+						const difference = firstDifference(references.get(enabled), events);
 						if (difference) throw new Error("Different output at " + JSON.stringify(difference).slice(0, 400));
 					}
 					const [run] = result.runs;
@@ -249,7 +284,10 @@ async function measure(context, scenario) {
 						samples[setup].time.push(sample);
 					} else if (phase === "memory") {
 						const { peakKiB, requestsKiB, cpuMs, hosts, observations, excluded, duplicateVM } = run.stats;
-						samples[setup].memory.push({ peakKiB, requestsKiB: requestsKiB.at(-1), cpuMs, hosts: hosts.length, observations, excluded, duplicateVM });
+						samples[setup].memory.push({
+							peakKiB, requestsKiB: requestsKiB.at(-1), afterToolKiB: afterToolMemory(scenario, requestsKiB),
+							cpuMs, hosts: hosts.length, observations, excluded, duplicateVM,
+						});
 					} else {
 						samples[setup].traffic = run.traffic;
 					}
