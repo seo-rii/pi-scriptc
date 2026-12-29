@@ -147,6 +147,8 @@ The first compilation instruments the worker. Offline training exercises file to
 over RPC and, when available, both terminal renderers. The full and headless builds also load a fixed
 extension through the dynamic host, run its hook and call its tool. The benchmark uses different
 extensions. The second compilation uses the measured profile to guide inlining and code layout.
+For an experiment with a separately compiled plugin, add `--pgo-native-plugin` to `--pgo`. It runs one
+additional offline session in every variant, including `no-node`. The build discards the training plugin.
 See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
 
 ## Bundle your own extensions

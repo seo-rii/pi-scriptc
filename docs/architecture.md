@@ -197,8 +197,12 @@ pages the system needs to load on startup and during tool calls.
    paths to Node and the host, checks the extension list and verifies the system prompt change, tool
    result and final event. This exercises the native side of extension loading and communication.
    Only the instrumented worker emits a profile. The two no-Node variants omit this step.
+   With `--pgo --pgo-native-plugin`, every variant also runs the same fixture as a separately compiled
+   plugin. The trainer gives it an empty search path and unavailable Node and host paths. It verifies the
+   native route in the run manifest, the tool result and the prompt hook. This adds one profile with weight
+   48, including on a no-Node build. The plugin is a regular uninstrumented build in the temporary directory.
    The benchmark reserves `word-count` and `protected-paths` for evaluation.
-4. Check the number of profiles, merge them and build the final executable with `--profile-use`. The full
+4. Check the number of profiles, merge them and build the final executable with `--profile-use`. By default the full
    build collects five profiles, headless three, no-node four and headless-no-node two. Drawing the
    terminal produces about 45 times the counts of print and RPC. Each terminal profile gets weight 1.
    Print, RPC and the extension session each get weight 48. The default build uses

@@ -6,8 +6,9 @@
 // and the dynamic extension host both runs share, next to the native binary: out/native/pi-ext-host.mjs.
 // out/native/build.json records the variant and the bundled npm packages for scripts/package-release.mjs.
 //
-// Usage: node scripts/build-worker.mjs [--node-only | --native-only] [--variant <name>] [--pgo] [--debug-artifacts] [--out <dir>]
+// Usage: node scripts/build-worker.mjs [--node-only | --native-only] [--variant <name>] [--pgo [--pgo-native-plugin]] [--debug-artifacts] [--out <dir>]
 // --variant leaves out the terminal, everything that uses Node, or both. See scripts/variants.mjs.
+// --pgo-native-plugin adds a session with a separately compiled extension to Linux PGO training.
 // The native build needs toolchain/ (npm ci --prefix toolchain) and takes several minutes.
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -25,6 +26,7 @@ const nodeOnly = args.includes("--node-only");
 const nativeOnly = args.includes("--native-only");
 const debugArtifacts = args.includes("--debug-artifacts");
 const pgo = args.includes("--pgo");
+const pgoNativePlugin = args.includes("--pgo-native-plugin");
 const variantIndex = args.indexOf("--variant");
 const variantName = variantIndex < 0 ? "full" : args[variantIndex + 1];
 const variant = findVariant(variantName);
@@ -53,6 +55,7 @@ function buildWindowsInput(dir) {
 	return file;
 }
 
+if (pgoNativePlugin && !pgo) throw new Error("--pgo-native-plugin requires --pgo");
 if (pgo && (nodeOnly || process.platform !== "linux" || process.env.SCRIPTC_TARGET)) {
 	throw new Error("--pgo needs a native Linux host build. Omit --node-only and unset SCRIPTC_TARGET.");
 }
@@ -209,14 +212,22 @@ if (!nodeOnly) {
 			} catch (error) {
 				throw new Error("--pgo needs Clang 19 or later with its profile runtime (libclang-rt-dev on Debian and Ubuntu).", { cause: error });
 			}
+			if (pgoNativePlugin) {
+				// Only the worker is instrumented. The plugin is an ordinary, unshipped build of the training fixture.
+				execFileSync(process.execPath, [
+					join(root, "scripts/plugin.mjs"), "build", join(root, "test/fixtures/extensions/route-label.ts"),
+					"-o", join(scratch, "route-label"),
+				], { cwd: root, stdio: "inherit" });
+			}
 			console.log("Building the instrumented worker for offline profile collection");
 			scriptc([...build, "--no-keep-llvm", "--profile-generate", pattern, "-o", join(scratch, "native", "pi-native")]);
 			// Terminal drawing generates about 45 times the counts of print and RPC. Keep their existing
-			// relative weights and give the single extension session the weight of one headless session.
+			// relative weights and give each extension session the weight of one headless session.
 			const groups = [{ name: "headless", count: 2, weight: 48 }];
 			if (variant.terminal) groups.push({ name: "terminal", count: 2, weight: 1 });
 			const useHost = variant.nodeHosts && bundleIndex < 0;
 			if (useHost) groups.push({ name: "plugin", count: 1, weight: 48 });
+			if (pgoNativePlugin) groups.push({ name: "native-plugin", count: 1, weight: 48 });
 			execFileSync(process.execPath, [join(root, "scripts", "train-worker.mjs"), ...groups.map((g) => g.name)], {
 				stdio: "inherit",
 				env: {
@@ -249,6 +260,7 @@ if (!nodeOnly) {
 			variant: variantName,
 			target: process.env.SCRIPTC_TARGET ?? `${{ x64: "x86_64", arm64: "aarch64" }[process.arch]}-${isWindows ? "windows" : "linux"}-gnu`,
 			pgo,
+			...(pgoNativePlugin ? { pgoNativePlugin } : {}),
 			packages: [...new Set([...bundledPackages(metafiles), ...copiedPackages])].sort(),
 		}, null, 2)}\n`);
 	}
