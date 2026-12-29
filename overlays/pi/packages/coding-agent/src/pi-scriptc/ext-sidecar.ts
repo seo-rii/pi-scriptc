@@ -165,6 +165,13 @@ export function isExtensionSidecarRunning(): boolean {
 	return false;
 }
 
+/** Startup routes, including lazy registrations whose first call has not started a process yet. */
+export function extensionHostKind(): string | null {
+	if (connections.size === 0) return null;
+	if (!connections.has("")) return "native-plugin";
+	return connections.size === 1 ? "node-sidecar" : "mixed";
+}
+
 // ============================================================================
 // Small helpers
 // ============================================================================

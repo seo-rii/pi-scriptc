@@ -146,8 +146,13 @@ for (const runtime of ["node", "native"]) {
 		const second = await terminal(runtime, env.HOME, args + " --resume -p question-two", [["question-one", "\r"]]);
 		assert.match(second, /Resume Session/);
 		assert.match(second, /answer-two/);
-		const cancel = await terminal(runtime, env.HOME, args + " --resume", [["question-one", "\x1b"]]);
+		const manifest = join(env.HOME, "cancel.json");
+		writeFileSync(manifest, JSON.stringify({ extensions: { dynamicHost: "previous-run" } }));
+		const cancel = await terminal(runtime, env.HOME, args + ' --resume --run-manifest "$HOME/cancel.json"', [["question-one", "\x1b"]]);
 		assert.match(cancel, /No session selected/);
+		const cancelled = JSON.parse(readFileSync(manifest, "utf8"));
+		assert.equal(cancelled.runtime, runtime);
+		assert.equal(cancelled.extensions.dynamicHost, null);
 		const requests = await server.requests();
 		assert.equal(requests.length, 2);
 		for (const { body } of requests) assert.ok(body.tools.some((tool) => tool.function.name === "word_count"));

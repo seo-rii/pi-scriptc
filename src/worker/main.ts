@@ -5,7 +5,7 @@
 // pinned commit). Every step below calls Pi's own code: parseArgs, SessionManager, SettingsManager,
 // createAgentSessionServices / createAgentSessionFromServices, createAgentSessionRuntime, runPrintMode and
 // runRpcMode. Headless extensions come from the static registry (compiled in)
-// and from -e paths, which load through Pi's own loader in the Node sidecar.
+// and from Pi's loader, which routes extensions to native plugins or the Node sidecar.
 // Worker-only flags (consumed before Pi's parser sees the arguments):
 //   --static-extensions <a,b|all|none>  override this build's default extension selection
 //   --run-manifest <file>               write this run's manifest (build profile, pins, argv) as JSON
@@ -40,7 +40,7 @@ import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnost
 import { runPrintMode } from "pi-src/coding-agent/src/modes/print-mode.ts";
 import { runRpcMode } from "pi-src/coding-agent/src/modes/rpc/rpc-mode.ts";
 import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
-import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
+import { extensionHostKind, shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
 import { runBuildTool } from "./build-tools.ts";
@@ -193,6 +193,8 @@ function redactArgs(argv: string[]): string[] {
 }
 
 interface RunManifestInput {
+	file: string;
+	startedAt: string;
 	argv: string[];
 	mode: WorkerMode;
 	cliHost: boolean;
@@ -206,7 +208,7 @@ interface RunManifestInput {
  * arguments, without secrets or session content. Hashes of the executable and fixtures are added by the harness
  * that launches the worker (test/conformance), which can read the files without trusting the process under test.
  */
-function writeRunManifest(file: string, input: RunManifestInput): void {
+function writeRunManifest(input: RunManifestInput): void {
 	const native = process.env.PI_SCRIPTC_NATIVE === "1";
 	const manifest = {
 		schema: "pi-scriptc/run-manifest@1",
@@ -222,16 +224,16 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 		extensions: {
 			static: input.staticExtensions,
 			dynamic: input.dynamicExtensions,
-			dynamicHost: input.dynamicExtensions.length > 0 ? (input.cliHost ? "in-process" : "node-sidecar") : null,
+			dynamicHost: input.cliHost ? (input.dynamicExtensions.length > 0 ? "in-process" : null) : extensionHostKind(),
 		},
 		platform: process.platform,
 		arch: process.arch,
 		osRelease: os.release(),
 		cpus: os.cpus().length,
 		totalMemoryBytes: os.totalmem(),
-		startedAt: new Date().toISOString(),
+		startedAt: input.startedAt,
 	};
-	fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+	fs.writeFileSync(input.file, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 /** An entry without a terminal (cli-headless.ts) passes no `ui`. */
@@ -334,17 +336,20 @@ export async function main(
 		(!terminal && await configureHeadlessProviders(parsed, agentDir));
 	const cwd = process.cwd();
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
-	if (worker.runManifest) {
-		writeRunManifest(worker.runManifest, {
-			argv: cliArgs,
-			mode,
-			cliHost,
-			staticExtensions: staticExtensions.map((extension) => extension.name),
-			dynamicExtensions: resolvedExtensionPaths ?? [],
-			terminalBuild: ui !== undefined,
-		});
+	const manifest: RunManifestInput | undefined = worker.runManifest ? {
+		file: worker.runManifest,
+		startedAt: new Date().toISOString(),
+		argv: cliArgs,
+		mode,
+		cliHost,
+		staticExtensions: staticExtensions.map((extension) => extension.name),
+		dynamicExtensions: resolvedExtensionPaths ?? [],
+		terminalBuild: ui !== undefined,
+	} : undefined;
+	if (cliHost) {
+		if (manifest) writeRunManifest(manifest);
+		runCliHost(agentDirArg.args);
 	}
-	if (cliHost) runCliHost(agentDirArg.args);
 	// A terminal session can switch providers after the first turn. Include
 	// both catalogs even on first launch without credentials. Finding a saved
 	// OAuth account must not redirect a plain terminal launch to Node.
@@ -360,6 +365,7 @@ export async function main(
 	if (ui && parsed.resume && !parsed.noSession && !parsed.session) {
 		const selected = await ui.pickSession(cwd, sessionDir, startupSettingsManager);
 		if (!selected) {
+			if (manifest) writeRunManifest(manifest);
 			console.log("No session selected");
 			return;
 		}
@@ -479,6 +485,8 @@ export async function main(
 		agentDir,
 		sessionManager,
 	});
+	// The selected host is only known after discovery, version checks and fallback.
+	if (manifest) writeRunManifest(manifest);
 	const startupDiagnostics = deduplicateDiagnostics([
 		...startupSettingsDiagnostics,
 		...runtime.takeUnreportedDiagnostics(),

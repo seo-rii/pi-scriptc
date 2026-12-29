@@ -89,8 +89,11 @@ with your configured model, run the following.
 out/bundle/pi-native --no-extensions --static-extensions all -p "Count the words in this sentence."
 ```
 
-Use `--run-manifest run.json` to inspect the active extension names. A runtime `-e` in the native worker
-requires Node and a separately built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit that extension host.
+Use `--run-manifest run.json` to inspect the active extension names. The worker accepts a compatible
+[native plugin](native-plugins.md) through `-e` without Node. A source extension requires Node and a separately
+built host via `PI_SCRIPTC_EXT_HOST`. Bundle outputs omit that host. The manifest's `extensions.dynamic` lists
+explicit paths. Its `dynamicHost` describes the routes selected during discovery, including automatic discoveries,
+fallbacks and lazy registrations. It reads `native-plugin`, `node-sidecar`, `mixed` or `null` when there is no route.
 
 ### Interactive sessions and OAuth
 

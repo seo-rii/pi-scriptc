@@ -302,7 +302,10 @@ out/native/pi-native -p "Count the words in the README" --model local/my-model -
 - `--run-manifest <file>` records the build, runtime and extensions as JSON. When the worker delegates to
   the Pi CLI, `runtime` is `node-cli`. API key arguments appear as `<redacted>` and `auth` commands are
   excluded. **Ordinary prompts passed on the command line are recorded.**
-- Dynamic extensions (`-e`) use `PI_SCRIPTC_EXT_HOST`, which defaults to `pi-ext-host.mjs` beside the
+- In the worker, `extensions.dynamic` lists explicit `-e` paths. `extensions.dynamicHost` records the startup
+  routes after discovery, including installed packages and lazy registrations. The value is `native-plugin`,
+  `node-sidecar`, `mixed` or `null` (no external host). A lazy plugin can be registered without starting a process.
+- Source extensions use `PI_SCRIPTC_EXT_HOST`, which defaults to `pi-ext-host.mjs` beside the
   executable, and `PI_SCRIPTC_NODE`, which defaults to `node`. The worker starts Node once when it loads
   the first dynamic extension, then reuses that process across extensions and RPC requests.
   Registration runs before the first model request because extensions can add tools or change the prompt.

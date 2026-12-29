@@ -123,6 +123,7 @@ for (const [runtime, command] of workers) {
 
 	test(`${runtime}: -e runs plugins without Node, and starts only those that are needed`, async (t) => {
 		const { home, ask } = await session(t);
+		const manifest = join(home, "run.json");
 		const [counter, greeter] = ["counter", "greeter"].map((name) => join(work, name));
 		// CreateProcess cannot run a shell wrapper. Leave the path in place for discovery, but make an early
 		// launch fail. The worker must advertise hello from its manifest even though only counter can start.
@@ -134,7 +135,8 @@ for (const [runtime, command] of workers) {
 		assert.deepEqual(await ask([count], ["counter"], "-e", counter, "-e", idle), {
 			tools: ["hello", "word_count"], result: "2 words, 1 lines, 7 characters", stderr: "",
 		});
-		assert.deepEqual(await ask([], [], "-e", idle), { tools: ["hello"], result: undefined, stderr: "" });
+		assert.deepEqual(await ask([], [], "-e", idle, "--run-manifest", manifest), { tools: ["hello"], result: undefined, stderr: "" });
+		assert.equal(JSON.parse(fs.readFileSync(manifest, "utf8")).extensions.dynamicHost, "native-plugin");
 		assert.deepEqual(await ask([greet], ["greeter"], "-e", greeter), { tools: ["hello"], result: "Hello, you!", stderr: "" });
 	});
 
@@ -146,9 +148,11 @@ for (const [runtime, command] of workers) {
 			assert.equal(status, 0, stderr);
 		}
 		assert.match(pi("list").stdout, /counter[\s\S]*greeter/);
-		assert.deepEqual(await ask([count], ["counter"]), {
+		const manifest = join(home, "run.json");
+		assert.deepEqual(await ask([count], ["counter"], "--run-manifest", manifest), {
 			tools: ["hello", "word_count"], result: "2 words, 1 lines, 7 characters", stderr: "",
 		});
+		assert.equal(JSON.parse(fs.readFileSync(manifest, "utf8")).extensions.dynamicHost, "native-plugin");
 		assert.equal(pi("remove", join(work, "counter")).status, 0);
 		assert.deepEqual(await ask([greet], ["greeter"]), { tools: ["hello"], result: "Hello, you!", stderr: "" });
 		assert.equal(pi("remove", join(work, "greeter")).status, 0);
@@ -164,6 +168,23 @@ for (const [runtime, command] of workers) {
 		assert.ok(fs.existsSync(home));
 	});
 
+	test(`${runtime}: a plugin built for another platform reports its JavaScript fallback`, {
+		skip: !nodeHosts || !nodeExe,
+	}, async (t) => {
+		const { home, ask } = await session(t, true);
+		const foreign = join(home, "foreign");
+		fs.cpSync(join(work, "greeter"), foreign, { recursive: true });
+		const path = join(foreign, "pi-plugin.json");
+		const info = JSON.parse(fs.readFileSync(path, "utf8"));
+		info.target = "other-platform";
+		fs.writeFileSync(path, JSON.stringify(info));
+		const manifest = join(home, "run.json");
+		const { result, stderr } = await ask([greet], ["node"], "-e", foreign, "--run-manifest", manifest);
+		assert.equal(result, "Hello, you!");
+		assert.match(stderr, /it was built for other-platform/);
+		assert.equal(JSON.parse(fs.readFileSync(manifest, "utf8")).extensions.dynamicHost, "node-sidecar");
+	});
+
 	const mixed = !nodeHosts ? "is refused with the way out" : nodeExe ? "runs in the Node host" : "reports a missing Node host";
 	test(`${runtime}: a TypeScript extension beside a plugin ${mixed}`, async (t) => {
 		const { home, ask, pi } = await session(t, Boolean(nodeHosts && nodeExe));
@@ -171,8 +192,10 @@ for (const [runtime, command] of workers) {
 		fs.copyFileSync(join(examples, "hello.ts"), source);
 		const args = ["-e", join(work, "counter"), "-e", source];
 		if (nodeHosts && nodeExe) {
-			const { tools, result } = await ask([count, greet], ["counter", "node"], ...args);
+			const manifest = join(home, "run.json");
+			const { tools, result } = await ask([count, greet], ["counter", "node"], ...args, "--run-manifest", manifest);
 			assert.deepEqual({ tools, result }, { tools: ["hello", "word_count"], result: "Hello, you!" });
+			assert.equal(JSON.parse(fs.readFileSync(manifest, "utf8")).extensions.dynamicHost, "mixed");
 		} else {
 			const { stderr } = pi("--model", "fixture/fixture-model", "--no-session", ...args, "-p", "go");
 			assert.match(stderr, nodeHosts ? /missing-node\.exe|Extension host failed to start/ : /only as native plugins.*plugin -- build/);
