@@ -66,7 +66,7 @@ node scripts/plugin.mjs build .stage/pi/packages/coding-agent/examples/extension
 Copy the complete directories to Windows. Each has a `pi-plugin.exe` and a `win32-x64` entry in
 `pi-plugin.json`. Running them with the matching Windows worker requires neither Node nor Wine on Windows.
 
-To test installation, removal, lazy loading and tool calls from Linux, put the cross-built worker in
+To test installation, removal and tool calls from Linux, put the cross-built worker in
 `out/native/` and use the prebuilt packages above. The test can also run directly on Windows with
 `PI_SCRIPTC_TEST_PLUGINS` pointing to the directory containing both packages.
 
@@ -79,6 +79,14 @@ Use an absolute path for `PI_SCRIPTC_TEST_WINE`. To include an ordinary TypeScri
 Wine test, set `PI_SCRIPTC_TEST_WIN_NODE` to the Linux path of a Windows `node.exe`. With no Windows
 Node supplied, the test checks the diagnostic for the missing host. The native-only cases always
 use an unavailable Node path.
+
+On 2026-12-30 we ran the [CLI tests](../test/native-plugin-cli.test.mjs) with Pi 1.12.0,
+scriptc 0.5.2 and Wine 11.0 on Linux x64. The Windows worker and both plugin executables
+passed all three applicable cases without a Windows Node executable. With Windows Node 24.24.0
+they also passed the mixed TypeScript and wrong-platform fallback cases. Running the test suite
+itself with Windows Node passed four cases each for the native worker and the Node bundle.
+The Linux tests check exact process starts and interactive reloads. The Wine runs do not
+exercise a Windows console or verify process counts.
 
 ## Install, add and remove
 
