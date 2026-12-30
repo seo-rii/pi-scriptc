@@ -317,13 +317,13 @@ class APIPromise<T> {
 }
 
 /**
- * The JSON text of a chat request. The params type has an index signature, and scriptc copies such a record, with
+ * Serialize a native chat request. The params type has an index signature, and scriptc copies such a record, with
  * everything in it, into a dynamic object before it serializes the values. The message list grows with the
  * conversation, so it is serialized on its own and only the other members are copied.
  */
 export function stringifyChatParams(params: RealCreateParamsStreaming): string {
 	const { messages, ...rest } = params;
-	// Under Node a payload hook can return a request without a message list.
+	// A payload hook can replace the request with one without a message list.
 	if (!Array.isArray(messages)) return stringifyDynamic(params);
 	const tail = stringifyDynamic(rest);
 	return `{"messages":${stringifyDynamic(messages)}${tail === "{}" ? "}" : `,${tail.slice(1)}`}`;
@@ -350,7 +350,9 @@ class Completions {
 	}
 
 	private async post(params: RealCreateParamsStreaming, options?: RequestOptions): Promise<StreamWithResponse<ChatCompletionChunk>> {
-		const result = await this.client.postStream("/chat/completions", stringifyChatParams(params), options);
+		// Node payload hooks can define toJSON on the request or depend on the "messages" property key.
+		const body = process.env.PI_SCRIPTC_NATIVE === "1" ? stringifyChatParams(params) : stringifyDynamic(params);
+		const result = await this.client.postStream("/chat/completions", body, options);
 		return { data: result.data.iterate() as AsyncGenerator<ChatCompletionChunk>, response: result.response };
 	}
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import ReferenceOpenAI from "openai";
-import OpenAI, { APIError } from "../overlays/pi/packages/ai/src/pi-scriptc/openai-lite.ts";
+import OpenAI, { APIError, stringifyChatParams } from "../overlays/pi/packages/ai/src/pi-scriptc/openai-lite.ts";
 
 async function decode(chunks, Client = OpenAI) {
 	const client = new Client({
@@ -80,7 +80,7 @@ async function sentBody(params, Client = OpenAI) {
 	});
 	const { data } = await client.chat.completions.create(params).withResponse();
 	for await (const _ of data);
-	return JSON.parse(body);
+	return body;
 }
 
 test("chat request bodies carry the same data as the SDK's", async () => {
@@ -103,9 +103,34 @@ test("chat request bodies carry the same data as the SDK's", async () => {
 		{},
 	];
 	for (const params of requests) {
-		const body = await sentBody(params);
+		const body = JSON.parse(await sentBody(params));
 		assert.deepEqual(body, JSON.parse(JSON.stringify(params)));
+		// Run the native worker's split serializer on the same requests.
+		assert.deepEqual(JSON.parse(stringifyChatParams(params)), body);
 		// The SDK reads `stream` to pick the response type, so only streaming requests can be compared with it.
-		if (params.stream) assert.deepEqual(body, await sentBody(params, ReferenceOpenAI));
+		if (params.stream) assert.deepEqual(body, JSON.parse(await sentBody(params, ReferenceOpenAI)));
+	}
+});
+
+test("Node payload hooks preserve custom toJSON methods on requests and message arrays", async () => {
+	class Request {
+		stream = true;
+		messages = [];
+		toJSON() {
+			return { model: "m", messages: [{ role: "user", content: "replacement" }], stream: true };
+		}
+	}
+	const messages = Object.assign([], {
+		toJSON(key) {
+			return [{ role: "user", content: key }];
+		},
+	});
+	for (const params of [
+		{ ...new Request(), toJSON: Request.prototype.toJSON },
+		new Request(),
+		{ model: "m", messages, stream: true },
+	]) {
+		// Compare the wire text so duplicate "messages" keys cannot disappear during parsing.
+		assert.equal(await sentBody(params), await sentBody(params, ReferenceOpenAI));
 	}
 });
