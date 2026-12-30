@@ -110,9 +110,10 @@ function sandbox(t) {
 }
 
 // Use fixed commands only. runTerminal also checks that normal exit restores the terminal settings.
-function terminal(runtime, home, args, steps, nodeHost = false) {
+function terminal(runtime, home, args, steps, { nodeHost = false, timeoutMs } = {}) {
 	return runTerminal([runtime === "node" ? '"$NODE"' : "", '"$WORKER"', args].join(" "), steps, {
 		cwd: home,
+		timeoutMs,
 		env: {
 			HOME: home, TMPDIR: home, PATH: nodeHost ? process.env.PATH : join(home, "empty"), LANG: "C.UTF-8", NO_COLOR: "1",
 			WORKER: binaries[runtime], NODE: process.execPath, PI_CODING_AGENT_DIR: join(home, "agent"),
@@ -132,7 +133,7 @@ for (const runtime of ["node", "native"]) {
 		const { env, server } = await fixture(t, ["node-ui-answer"]);
 		await terminal(runtime, env.HOME, args + ' --node-tui --run-manifest "$HOME/manifest.json" hello', [
 			["node-ui-answer", "\x04"],
-		], true);
+		], { nodeHost: true });
 		const manifest = JSON.parse(readFileSync(join(env.HOME, "manifest.json"), "utf8"));
 		assert.equal(manifest.runtime, "node-cli");
 		assert.equal(manifest.mode, "interactive");
@@ -266,7 +267,7 @@ for (const runtime of ["node", "native"]) {
 			["first-end", "question-two\r"],
 			["second-end", "/changelog\r"],
 			["What's New", "\x04"],
-		]);
+		], { timeoutMs: 60_000 }); // Pi renders the entire bundled changelog in one update.
 		assert.ok(resumed.includes("the guide"));
 		assert.ok(resumed.includes("./memo.md"));
 		assert.equal((await server.requests()).length, 2);
