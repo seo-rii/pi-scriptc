@@ -268,7 +268,9 @@ async function build(argv, checkOnly) {
 	if (!values.node && !fs.existsSync(join(root, "toolchain/node_modules/scriptc/bin/scriptc.exe"))) {
 		throw new Error("Install the native toolchain with npm ci --prefix toolchain");
 	}
-	if (!fs.existsSync(join(root, "tsconfig.plugins.json")) || !fs.existsSync(join(root, ".stage/pi"))) {
+	// A checkout upgraded from a worker without plugins can have a staged Pi but no generated SDK types.
+	const types = join(root, ".stage/pi/packages/coding-agent/src/core/extensions/plugin-types.ts");
+	if (!fs.existsSync(join(root, "tsconfig.plugins.json")) || !fs.existsSync(types)) {
 		const { status } = spawnSync(process.execPath, [join(root, "scripts/stage.mjs")], { cwd: root, stdio: "inherit" });
 		if (status !== 0) throw new Error("stage.mjs failed, see diagnostics above");
 	}
