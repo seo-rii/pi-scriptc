@@ -29,17 +29,26 @@ export async function generateModelCheck(stage, paths) {
 	// with different constraints and the runtime schema for diagnostics stay intact.
 	const schema = structuredClone(ModelsConfigSchema);
 	const provider = schema.properties.providers.patternProperties[StringKey].properties;
-	const model = provider.models.items.properties;
-	const override = provider.modelOverrides.patternProperties[StringKey].properties;
+	const definitions = provider.models.items.anyOf.map((item) => item.properties);
+	const overrides = ["modelOverrides", "imageModelOverrides", "classifierModelOverrides"].map(
+		(key) => provider[key].patternProperties[StringKey].properties,
+	);
+	const groups = [provider, ...definitions, ...overrides];
 	const context = {};
-	for (const key of Object.keys(model)) {
-		const matches = [provider, model, override].filter(
-			(fields) => Object.hasOwn(fields, key) && isDeepStrictEqual(fields[key], model[key]),
-		);
-		if (matches.length < 2) continue;
-		const name = `Shared_${key}`;
-		context[name] = model[key];
-		for (const fields of matches) fields[key] = Type.Ref(name);
+	for (const key of new Set(groups.flatMap(Object.keys))) {
+		const bySchema = [];
+		for (const fields of groups) {
+			if (!Object.hasOwn(fields, key)) continue;
+			const matches = bySchema.find(([first]) => isDeepStrictEqual(first[key], fields[key]));
+			if (matches) matches.push(fields);
+			else bySchema.push([fields]);
+		}
+		for (const matches of bySchema) {
+			if (matches.length < 2) continue;
+			const name = `Shared_${key}_${Object.keys(context).length}`;
+			context[name] = matches[0][key];
+			for (const fields of matches) fields[key] = Type.Ref(name);
+		}
 	}
 	const validator = Code(context, schema);
 	// TypeBox supplies the key patterns separately. Fail the stage on unknown values

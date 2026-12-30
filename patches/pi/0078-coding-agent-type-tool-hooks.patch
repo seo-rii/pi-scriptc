@@ -1,0 +1,65 @@
+diff -u a/packages/coding-agent/src/core/agent-session.ts b/packages/coding-agent/src/core/agent-session.ts
+--- a/packages/coding-agent/src/core/agent-session.ts
++++ b/packages/coding-agent/src/core/agent-session.ts
+@@ -762,8 +762,8 @@
+ 	 * happens here instead of in wrappers.
+ 	 */
+ 	private _installAgentToolHooks(): void {
+-		this.agent.beforeToolCall = (context) => this._beforeToolCall(context);
+-		this.agent.afterToolCall = (context) => this._afterToolCall(context);
++		this.agent.beforeToolCall = asLoopHook<NonNullable<Agent["beforeToolCall"]>>((context) => this._beforeToolCall(context));
++		this.agent.afterToolCall = asLoopHook<NonNullable<Agent["afterToolCall"]>>((context) => this._afterToolCall(context));
+ 		this.agent.missingToolError = (toolCall) => this._directCallError(toolCall.name);
+ 	}
+ 
+@@ -1046,7 +1046,7 @@
+ 			(this.agent.prepareNextTurn
+ 				? async (_turn: PrepareNextTurnContext, signal?: AbortSignal) => await this.agent.prepareNextTurn?.(signal)
+ 				: undefined);
+-		this.agent.prepareNextTurnWithContext = async (turn, signal) => {
++		this.agent.prepareNextTurnWithContext = asLoopHook<NonNullable<Agent["prepareNextTurnWithContext"]>>(async (turn, signal) => {
+ 			const context = await this._compactBeforeNextAssistantResponse(turn.context);
+ 			const previousSnapshot = await previousPrepareNextTurnWithContext?.({ ...turn, context }, signal);
+ 			const nextContext = previousSnapshot?.context ?? context;
+@@ -1073,7 +1073,7 @@
+ 				model: this.agent.state.model,
+ 				thinkingLevel: this.agent.state.thinkingLevel,
+ 			};
+-		};
++		});
+ 	}
+ 
+ 	// =========================================================================
+@@ -1998,7 +1998,7 @@
+ 	 */
+ 	private _installHiddenDeclarationsProjection(): void {
+ 		const previousTransformContext = this.agent.transformContext;
+-		this.agent.transformContext = async (messages, signal) => {
++		this.agent.transformContext = asLoopHook<NonNullable<Agent["transformContext"]>>(async (messages, signal) => {
+ 			const transformed = previousTransformContext ? await previousTransformContext(messages, signal) : messages;
+ 			const hidden = this._hiddenDeclarations;
+ 			if (hidden.size === 0) return transformed;
+@@ -2013,12 +2013,12 @@
+ 					...(removed.length > 0 ? { toolsRemoved: removed } : {}),
+ 				};
+ 			});
+-		};
++		});
+ 	}
+ 
+ 	private _installAgentForcedPromptProjection(): void {
+ 		const previousTransformContext = this.agent.transformContext;
+-		this.agent.transformContext = async (messages, signal) => {
++		this.agent.transformContext = asLoopHook<NonNullable<Agent["transformContext"]>>(async (messages, signal) => {
+ 			const transformed = previousTransformContext ? await previousTransformContext(messages, signal) : messages;
+ 			const forced = this._runSystemPromptOptions?.forceSystemPrompt;
+ 			if (forced === undefined) return transformed;
+@@ -2030,7 +2030,7 @@
+ 				timestamp: current?.timestamp ?? Date.now(),
+ 			};
+ 			return [head, ...transformed.filter((message) => message.role !== "system")];
+-		};
++		});
+ 	}
+ 
+ 	/**

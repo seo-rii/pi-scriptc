@@ -41,6 +41,7 @@ import type {
 	ToolNamespace,
 } from "../core/extensions/types.ts";
 import type { McpServerConfig } from "../core/mcp-servers.ts";
+import { THEME_TOKENS, type ThemeBg, type ThemeColor } from "../modes/interactive/theme/theme-tokens.ts";
 import {
 	type CommandDescriptor,
 	type CommandParams,
@@ -55,10 +56,12 @@ import {
 	readNumber,
 	readString,
 	type SessionSnapshot,
+	type ThemeSnapshot,
 	type ToolDescriptor,
 	type ToolParams,
 } from "./ext-host-protocol.ts";
-import { normalizeCompletions, normalizeHandlerValue, normalizeToolResult } from "./ext-wire.ts";
+import { findNativePlugin, type PluginEntry } from "./native-plugin.ts";
+import { eventFromWire, eventToWire, normalizeCompletions, normalizeHandlerValue, normalizeToolResult } from "./ext-wire.ts";
 
 // ============================================================================
 // jiti stand-in
@@ -69,46 +72,79 @@ export interface ExtensionModuleImporter {
 	import(id: string, options?: { default?: boolean }): Promise<unknown>;
 }
 
-export function createJiti(_id: string, _options?: Record<string, unknown>): ExtensionModuleImporter {
+export function createJiti(_id: string, options?: Record<string, unknown>): ExtensionModuleImporter {
+	// The directory of the session, where pi.exec runs commands (patch 0077). It need not be the process's.
+	const cwd = options ? readString(options, "extensionCwd") : undefined;
 	return {
-		import: (id: string) => importThroughSidecar(id),
+		import: (id: string) => importThroughSidecar(id, cwd ?? process.cwd()),
 	};
 }
 
-/** Import one extension module through the host; resolves to the factory Pi's loader runs with the real `pi`. */
-export async function importThroughSidecar(modulePath: string): Promise<ExtensionFactory | undefined> {
+/** Import one extension module through a host; resolves to the factory Pi's loader runs with the real `pi`. */
+export async function importThroughSidecar(modulePath: string, cwd: string): Promise<ExtensionFactory | undefined> {
+	const found = findNativePlugin(modulePath);
+	const plugin = found.plugin;
 	// scripts/build-worker.mjs --variant sets this at compile time.
-	if (process.env.PI_SCRIPTC_NODE_HOSTS === "0") {
-		throw new Error("This build cannot load extensions from files. Pass --no-extensions, or use the standard pi-native build.");
+	if (process.env.PI_SCRIPTC_NODE_HOSTS === "0" && found.executable === undefined) {
+		throw new Error(
+			found.problem === undefined
+				? "This build runs extensions from files only as native plugins. Build it with `npm run plugin -- build` in the pi-scriptc checkout, pass --no-extensions, or use the standard pi-native build."
+				: `The native plugin cannot run (${found.problem}). Build it again with \`npm run plugin -- build\` in the pi-scriptc checkout.`,
+		);
 	}
-	const connection = sharedConnection();
-	const first = await connection.importPath(modulePath);
+	if (found.problem !== undefined && !reportedPlugins.has(found.problem)) {
+		reportedPlugins.add(found.problem);
+		emitHostStderr(`[pi-plugin] ${found.problem}. Running its JavaScript in Node. Build it again to run it natively.`);
+	}
+	// Pi's loader caches factories and runs them again on reload: each run binds to the host that is alive then.
+	if (plugin && plugin.start === "lazy") {
+		return async (pi: ExtensionAPI) => {
+			connectionTo(found.executable).bindLater(plugin, modulePath, cwd, pi);
+		};
+	}
+	let connection = connectionTo(found.executable);
+	const context = plugin ? plugin.context : undefined;
+	const first = await connection.importPath(modulePath, cwd, context);
 	if (first.kind === "no-factory") return undefined;
 	let pending: ExtensionDescriptor | undefined = first.extension;
 	const factory: ExtensionFactory = async (pi: ExtensionAPI) => {
 		let descriptor = pending;
 		pending = undefined;
 		if (!descriptor) {
-			// Pi's loader caches factories and runs them again on reload: give each run a fresh host instance.
-			const again = await connection.importPath(modulePath);
+			// A reload gets a fresh instance of the extension.
+			connection = connectionTo(found.executable);
+			const again = await connection.importPath(modulePath, cwd, context);
 			descriptor = again.extension;
 			if (!descriptor) throw new Error(`Extension does not export a valid factory function: ${modulePath}`);
 		}
-		connection.bind(descriptor, pi);
+		connection.bind(descriptor, pi, context);
 	};
 	return factory;
 }
 
-let shared: SidecarConnection | undefined;
+/** One host process per plugin executable, and one Node process for every extension without one. */
+const connections = new Map<string, SidecarConnection>();
+/** Plugin directories whose executable cannot be used, by the message that says so. */
+const reportedPlugins = new Set<string>();
 let stderrHandler: ((line: string) => void) | undefined;
 
-function sharedConnection(): SidecarConnection {
-	if (shared && shared.isRunning()) return shared;
-	const nodePath = process.env.PI_SCRIPTC_NODE || "node";
-	const hostScript = process.env.PI_SCRIPTC_EXT_HOST || path.join(path.dirname(process.execPath), "pi-ext-host.mjs");
-	const connection = new SidecarConnection(nodePath, hostScript);
-	connection.start();
-	shared = connection;
+function emitHostStderr(line: string): void {
+	const handler = stderrHandler;
+	if (handler) handler(line);
+	else process.stderr.write(`${line}\n`);
+}
+
+function connectionTo(executable: string | undefined): SidecarConnection {
+	const key = executable ?? "";
+	const current = connections.get(key);
+	if (current && !current.hasExited()) return current;
+	const connection =
+		executable === undefined
+			? new SidecarConnection(process.env.PI_SCRIPTC_NODE || "node", [
+					process.env.PI_SCRIPTC_EXT_HOST || path.join(path.dirname(process.execPath), "pi-ext-host.mjs"),
+				])
+			: new SidecarConnection(executable, []);
+	connections.set(key, connection);
 	return connection;
 }
 
@@ -117,15 +153,35 @@ export function setExtensionSidecarStderr(handler: ((line: string) => void) | un
 	stderrHandler = handler;
 }
 
-/** Shut the host down (`shutdown`, then EOF, then SIGKILL). The next import starts a new one. */
+function detachHosts(): SidecarConnection[] {
+	const open = Array.from(connections.values());
+	connections.clear();
+	reportedPlugins.clear();
+	return open;
+}
+
+/** After session_shutdown on a reload or session replacement. Packages can disappear or change in place. */
+export async function reloadExtensionSidecars(): Promise<void> {
+	const open = detachHosts();
+	await Promise.all(open.map((connection) => connection.retire()));
+}
+
+/** Shut every host down (`shutdown`, then EOF, then SIGKILL). The next import starts a new one. */
 export async function shutdownExtensionSidecar(): Promise<void> {
-	const connection = shared;
-	shared = undefined;
-	if (connection) await connection.dispose();
+	const open = detachHosts();
+	await Promise.all(open.map((connection) => connection.dispose()));
 }
 
 export function isExtensionSidecarRunning(): boolean {
-	return shared !== undefined && shared.isRunning();
+	for (const connection of connections.values()) if (connection.isRunning()) return true;
+	return false;
+}
+
+/** Startup routes, including lazy registrations whose first call has not started a process yet. */
+export function extensionHostKind(): string | null {
+	if (connections.size === 0) return null;
+	if (!connections.has("")) return "native-plugin";
+	return connections.size === 1 ? "node-sidecar" : "mixed";
 }
 
 // ============================================================================
@@ -261,59 +317,94 @@ function sanitizeToolInfo(tool: unknown): unknown {
 }
 
 
-/** What a handler can read synchronously, from the ctx the runner passed and the extension's own `pi`. */
+/**
+ * What a handler can read synchronously, from the ctx the runner passed and the extension's own `pi`. `wanted` leaves
+ * out the fields the extension is known not to read, before they are collected or serialized.
+ */
 export function buildCtxSnapshot(
 	ctx: ExtensionContext | undefined,
 	pi: ExtensionAPI | undefined,
 	flagNames: readonly string[],
+	wanted?: ReadonlySet<string>,
 ): CtxSnapshot {
 	const snapshot: CtxSnapshot = {};
+	const wants = (field: string): boolean => wanted === undefined || wanted.has(field);
 	if (ctx) {
-		const cwd = attempt(() => ctx.cwd);
-		if (typeof cwd === "string") snapshot.cwd = cwd;
-		const mode = attempt(() => ctx.mode);
-		if (typeof mode === "string") snapshot.mode = mode;
-		const hasUI = attempt(() => ctx.hasUI);
-		if (typeof hasUI === "boolean") snapshot.hasUI = hasUI;
-		snapshot.model = attempt(() => ctx.model) ?? null;
-		const scoped = attempt((): unknown[] => ctx.scopedModels.map((model): unknown => model));
-		if (scoped !== undefined) snapshot.scopedModels = scoped;
-		const thinkingLevel = attempt(() => ctx.thinkingLevel);
-		if (typeof thinkingLevel === "string") snapshot.thinkingLevel = thinkingLevel;
-		const isIdle = attempt(() => ctx.isIdle());
-		if (typeof isIdle === "boolean") snapshot.isIdle = isIdle;
-		const trusted = attempt(() => ctx.isProjectTrusted());
-		if (typeof trusted === "boolean") snapshot.isProjectTrusted = trusted;
-		const pending = attempt(() => ctx.hasPendingMessages());
-		if (typeof pending === "boolean") snapshot.hasPendingMessages = pending;
-		snapshot.contextUsage = attempt(() => ctx.getContextUsage()) ?? null;
-		const systemPrompt = attempt(() => ctx.getSystemPrompt());
-		if (typeof systemPrompt === "string") snapshot.systemPrompt = systemPrompt;
+		if (wants("cwd")) {
+			const cwd = attempt(() => ctx.cwd);
+			if (typeof cwd === "string") snapshot.cwd = cwd;
+		}
+		if (wants("mode")) {
+			const mode = attempt(() => ctx.mode);
+			if (typeof mode === "string") snapshot.mode = mode;
+		}
+		if (wants("hasUI")) {
+			const hasUI = attempt(() => ctx.hasUI);
+			if (typeof hasUI === "boolean") snapshot.hasUI = hasUI;
+		}
+		if (wants("model")) snapshot.model = attempt(() => ctx.model) ?? null;
+		if (wants("scopedModels")) {
+			const scoped = attempt((): unknown[] => ctx.scopedModels.map((model): unknown => model));
+			if (scoped !== undefined) snapshot.scopedModels = scoped;
+		}
+		if (wants("thinkingLevel")) {
+			const thinkingLevel = attempt(() => ctx.thinkingLevel);
+			if (typeof thinkingLevel === "string") snapshot.thinkingLevel = thinkingLevel;
+		}
+		if (wants("isIdle")) {
+			const isIdle = attempt(() => ctx.isIdle());
+			if (typeof isIdle === "boolean") snapshot.isIdle = isIdle;
+		}
+		if (wants("isProjectTrusted")) {
+			const trusted = attempt(() => ctx.isProjectTrusted());
+			if (typeof trusted === "boolean") snapshot.isProjectTrusted = trusted;
+		}
+		if (wants("hasPendingMessages")) {
+			const pending = attempt(() => ctx.hasPendingMessages());
+			if (typeof pending === "boolean") snapshot.hasPendingMessages = pending;
+		}
+		if (wants("contextUsage")) snapshot.contextUsage = attempt(() => ctx.getContextUsage()) ?? null;
+		if (wants("systemPrompt")) {
+			const systemPrompt = attempt(() => ctx.getSystemPrompt());
+			if (typeof systemPrompt === "string") snapshot.systemPrompt = systemPrompt;
+		}
 	}
 	if (pi) {
-		const sessionName = attempt(() => pi.getSessionName());
-		snapshot.sessionName = typeof sessionName === "string" ? sessionName : "";
-		const active = attempt(() => pi.getActiveTools());
-		if (Array.isArray(active)) snapshot.activeTools = stringList(active);
-		const all = attempt(() => pi.getAllTools());
-		if (Array.isArray(all)) {
-			const tools: unknown[] = [];
-			for (const tool of all) tools.push(sanitizeToolInfo(tool));
-			snapshot.allTools = tools;
+		if (wants("sessionName")) {
+			const sessionName = attempt(() => pi.getSessionName());
+			snapshot.sessionName = typeof sessionName === "string" ? sessionName : "";
 		}
-		const commands = attempt(() => pi.getCommands());
-		if (Array.isArray(commands)) snapshot.commands = commands.slice();
-		const settings = attempt(() => pi.getSettings());
-		if (settings !== undefined) snapshot.settings = settings;
-		const thinking = attempt(() => pi.getThinkingLevel());
-		if (snapshot.thinkingLevel === undefined && typeof thinking === "string") snapshot.thinkingLevel = thinking;
+		if (wants("activeTools")) {
+			const active = attempt(() => pi.getActiveTools());
+			if (Array.isArray(active)) snapshot.activeTools = stringList(active);
+		}
+		if (wants("allTools")) {
+			const all = attempt(() => pi.getAllTools());
+			if (Array.isArray(all)) {
+				const tools: unknown[] = [];
+				for (const tool of all) tools.push(sanitizeToolInfo(tool));
+				snapshot.allTools = tools;
+			}
+		}
+		if (wants("commands")) {
+			const commands = attempt(() => pi.getCommands());
+			if (Array.isArray(commands)) snapshot.commands = commands.slice();
+		}
+		if (wants("settings")) {
+			const settings = attempt(() => pi.getSettings());
+			if (settings !== undefined) snapshot.settings = settings;
+		}
+		if (wants("thinkingLevel") && snapshot.thinkingLevel === undefined) {
+			const thinking = attempt(() => pi.getThinkingLevel());
+			if (typeof thinking === "string") snapshot.thinkingLevel = thinking;
+		}
 		const flags: Record<string, boolean | string> = {};
 		for (const name of flagNames) {
 			const value = attempt(() => pi.getFlag(name));
 			if (typeof value === "boolean" || typeof value === "string") flags[name] = value;
 		}
 		snapshot.flags = flags;
-	} else if (ctx) {
+	} else if (ctx && wants("sessionName")) {
 		const name = attempt(() => ctx.sessionManager.getSessionName());
 		snapshot.sessionName = typeof name === "string" ? name : "";
 	}
@@ -571,9 +662,24 @@ interface DynamicEventSubscriber {
 	on(event: string, handler: HandlerFn): () => void;
 }
 
+/** The host index of an extension that has not been imported yet. */
+const UNSTARTED = -1;
+
+/** What an extension registered, without the values that differ between two runs of the same factory. */
+function registrationsText(descriptor: ExtensionDescriptor): string {
+	return JSON.stringify([
+		descriptor.handlers.map((group) => [group.event, group.ids.length]),
+		descriptor.tools,
+		descriptor.commands,
+		descriptor.flags,
+		descriptor.providers,
+		descriptor.mcpServers,
+	]);
+}
+
 class SidecarConnection {
-	private readonly nodePath: string;
-	private readonly hostScript: string;
+	private readonly command: string;
+	private readonly args: string[];
 	private stdin: Writable | undefined;
 	private child: ChildProcessWithoutNullStreams | undefined;
 	private referenced = false;
@@ -586,11 +692,15 @@ class SidecarConnection {
 	private stderrBuffer = "";
 	private nextId = 1;
 	private readonly pending = new Map<string, PendingCall>();
+	private reloadCaller: string | undefined;
+	private retired = false;
+	private retireTimer: ReturnType<typeof setTimeout> | undefined;
 	private readonly bindings = new Map<number, ExtensionBinding>();
 	private readonly early = new Map<number, EarlyBusTraffic>();
 	private lastCtx: ExtensionContext | undefined;
 	// Snapshot deltas: the host merges, so a field is sent only when it changed.
 	private readonly sentFields = new Map<string, string>();
+	private sentTheme: ExtensionContext["ui"]["theme"] | undefined;
 	private sentSessionId = "";
 	private sentEntryCount = 0;
 	private sentLeafId: string | null | undefined = undefined;
@@ -598,20 +708,21 @@ class SidecarConnection {
 	private sentModelCatalog = "";
 	private readonly actionControllers = new Map<string, AbortController>();
 
-	constructor(nodePath: string, hostScript: string) {
-		this.nodePath = nodePath;
-		this.hostScript = hostScript;
+	/** `args` is empty for a plugin executable, and names the host script for Node. */
+	constructor(command: string, args: string[]) {
+		this.command = command;
+		this.args = args;
 	}
 
-	start(): void {
+	private start(): void {
 		// Pi's CLI enables Node's compile cache before loading its runtime. Our host
 		// is a single module, so enable it before Node parses the entry point.
 		// Keep the setting local to the host process tree and honor user overrides.
 		const env: NodeJS.ProcessEnv =
-			process.env.NODE_COMPILE_CACHE === undefined && process.env.NODE_DISABLE_COMPILE_CACHE !== "1"
+			this.args.length > 0 && process.env.NODE_COMPILE_CACHE === undefined && process.env.NODE_DISABLE_COMPILE_CACHE !== "1"
 				? { ...process.env, NODE_COMPILE_CACHE: path.join(tmpdir(), "node-compile-cache") }
 				: process.env;
-		const child = spawn(this.nodePath, [this.hostScript], {
+		const child = spawn(this.command, this.args, {
 			cwd: process.cwd(),
 			env,
 			stdio: ["pipe", "pipe", "pipe"],
@@ -639,7 +750,7 @@ class SidecarConnection {
 			// EPIPE after the host exited; the exit handler reports it.
 		});
 		child.on("error", (error: Error) => {
-			this.onExit(null, `failed to start (${this.nodePath} ${this.hostScript}): ${error.message}`);
+			this.onExit(null, `failed to start (${[this.command, ...this.args].join(" ")}): ${error.message}`);
 		});
 		child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
 			this.onExit(code, signal ? `killed by ${signal}` : `exited with code ${String(code)}`);
@@ -655,8 +766,16 @@ class SidecarConnection {
 		return this.running;
 	}
 
-	async importPath(modulePath: string): Promise<ImportOutcome> {
-		const params: ImportParams = { protocol: EXT_HOST_PROTOCOL, cwd: process.cwd(), path: modulePath, flags: {} };
+	hasExited(): boolean {
+		return this.child !== undefined && !this.running;
+	}
+
+	/** The host starts with its first import. */
+	async importPath(modulePath: string, cwd: string, context: string[] | undefined): Promise<ImportOutcome> {
+		if (this.retired) throw new Error("Extension host was unloaded");
+		if (this.child === undefined) this.start();
+		const params: ImportParams = { protocol: EXT_HOST_PROTOCOL, cwd, path: modulePath, flags: {} };
+		if (context !== undefined) params.context = context;
 		const result = await this.request("import", params, undefined, undefined);
 		if (!isRecord(result)) throw new Error("Malformed import result from the extension host");
 		const kind = readString(result, "kind") ?? "error";
@@ -670,12 +789,61 @@ class SidecarConnection {
 	}
 
 	/** Mirror a host-side extension into the real `pi` Pi's loader passed to the factory. */
-	bind(descriptor: ExtensionDescriptor, pi: ExtensionAPI): void {
-		const binding = new ExtensionBinding(this, descriptor.ext, descriptor.path, pi);
+	bind(descriptor: ExtensionDescriptor, pi: ExtensionAPI, context: string[] | undefined): void {
+		const binding = new ExtensionBinding(this, descriptor.ext, descriptor.path, pi, context);
 		this.bindings.set(descriptor.ext, binding);
 		binding.apply(descriptor, true);
-		const early = this.early.get(descriptor.ext);
-		this.early.delete(descriptor.ext);
+		this.replayEarly(binding);
+	}
+
+	/**
+	 * Register what a plugin's manifest says it registers. Its first call starts the host, if no other extension has,
+	 * and imports it there. The descriptor it returns then replaces the manifest's.
+	 */
+	bindLater(plugin: PluginEntry, modulePath: string, cwd: string, pi: ExtensionAPI): void {
+		const recorded = plugin.descriptor;
+		const binding = new ExtensionBinding(this, UNSTARTED, modulePath, pi, plugin.context);
+		// Ids of a host's handlers are positive, so the recorded ones cannot be taken for them.
+		let placeholder = 0;
+		const handlers: ExtensionDescriptor["handlers"] = [];
+		for (const group of recorded.handlers) {
+			const ids: number[] = [];
+			for (const _id of group.ids) {
+				placeholder -= 1;
+				ids.push(placeholder);
+			}
+			handlers.push({ event: group.event, ids });
+		}
+		binding.apply(
+			{
+				ext: UNSTARTED,
+				path: modulePath,
+				resolvedPath: modulePath,
+				sourceInfo: recorded.sourceInfo,
+				handlers,
+				tools: recorded.tools,
+				commands: recorded.commands,
+				flags: recorded.flags,
+				providers: recorded.providers,
+				mcpServers: recorded.mcpServers,
+				unsupported: recorded.unsupported,
+			},
+			true,
+		);
+		for (const channel of plugin.channels) binding.subscribe(channel);
+		binding.begin = async () => {
+			const outcome = await this.importPath(modulePath, cwd, plugin.context);
+			const actual = outcome.extension;
+			if (!actual) throw new Error(`Extension does not export a valid factory function: ${modulePath}`);
+			this.bindings.set(actual.ext, binding);
+			binding.adopt(actual, registrationsText(recorded) !== registrationsText(actual));
+			this.replayEarly(binding);
+		};
+	}
+
+	private replayEarly(binding: ExtensionBinding): void {
+		const early = this.early.get(binding.ext);
+		this.early.delete(binding.ext);
 		if (early) {
 			for (const channel of early.channels) binding.subscribe(channel);
 			for (const emit of early.emits) binding.emit(emit.channel, emit.data);
@@ -788,9 +956,7 @@ class SidecarConnection {
 	}
 
 	emitStderr(line: string): void {
-		const handler = stderrHandler;
-		if (handler) handler(line);
-		else process.stderr.write(`${line}\n`);
+		emitHostStderr(line);
 	}
 
 	private onLine(line: string): void {
@@ -828,6 +994,10 @@ class SidecarConnection {
 		this.updateReference();
 		if (message.error !== undefined) call.reject(toError(message.error));
 		else call.resolve(message.result);
+		if (id === this.reloadCaller) {
+			this.reloadCaller = undefined;
+			if (this.retired) void this.dispose();
+		}
 	}
 
 	private earlyTraffic(ext: number): EarlyBusTraffic {
@@ -902,21 +1072,30 @@ class SidecarConnection {
 		// The host forwards its extension's AbortSignal as `action_cancel` for this id (dialogs, complete).
 		const controller = new AbortController();
 		this.actionControllers.set(id, controller);
+		// A command can replace its own session. Detach its host with the others but let the
+		// command return before closing its pipes. Bound that wait after replying to the action.
+		const replaces = name === "ctx.reload" || name === "ctx.newSession" || name === "ctx.fork" || name === "ctx.switchSession";
+		const reload = replaces && typeof call === "string" && pendingCall !== undefined;
+		if (reload) this.reloadCaller = call;
+		const reply = (message: Record<string, unknown>) => {
+			this.actionControllers.delete(id);
+			this.write(message);
+			if (reload && this.reloadCaller === call) {
+				if (this.retired) this.retireTimer = setTimeout(() => { void this.dispose(); }, 2000);
+				else this.reloadCaller = undefined;
+			}
+		};
 		// Started synchronously, so actions take effect in the order the host issued them.
 		runSidecarAction(name, args, ctx, binding ? binding.pi : undefined, controller.signal).then(
-			(result: unknown) => {
-				this.actionControllers.delete(id);
-				this.write({ id, result: result === undefined ? null : result });
-			},
-			(error: unknown) => {
-				this.actionControllers.delete(id);
-				this.write({ id, error: errorToWire(error) });
-			},
+			(result: unknown) => reply({ id, result: result === undefined ? null : result }),
+			(error: unknown) => reply({ id, error: errorToWire(error) }),
 		);
 	}
 
 	private onExit(code: number | null, description: string): void {
 		if (!this.running && this.exitCode !== null) return;
+		if (this.retireTimer !== undefined) clearTimeout(this.retireTimer);
+		this.reloadCaller = undefined;
 		this.running = false;
 		this.exitCode = code === null ? -1 : code;
 		if (this.stderrBuffer.length > 0) {
@@ -931,7 +1110,15 @@ class SidecarConnection {
 		if (resolveExit) resolveExit();
 	}
 
+	async retire(): Promise<void> {
+		this.retired = true;
+		if (this.reloadCaller === undefined) await this.dispose();
+	}
+
 	async dispose(): Promise<void> {
+		this.retired = true;
+		this.reloadCaller = undefined;
+		if (this.retireTimer !== undefined) clearTimeout(this.retireTimer);
 		const exited = this.exitPromise;
 		if (!this.running || !exited) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -975,7 +1162,9 @@ class SidecarConnection {
 			this.lastCtx = ctx;
 			binding.lastCtx = ctx;
 		}
-		const full = buildCtxSnapshot(ctx, binding.pi, binding.flagNames());
+		const context = binding.context;
+		const wanted = context ? new Set(context) : undefined;
+		const full = buildCtxSnapshot(ctx, binding.pi, binding.flagNames(), wanted);
 		const delta: CtxSnapshot = {};
 		if (full.cwd !== undefined && this.fieldChanged("cwd", full.cwd)) delta.cwd = full.cwd;
 		if (full.mode !== undefined && this.fieldChanged("mode", full.mode)) delta.mode = full.mode;
@@ -1004,9 +1193,12 @@ class SidecarConnection {
 		// Flag values belong to one extension's runtime in the host.
 		if (full.flags !== undefined && this.fieldChanged(`flags:${String(binding.ext)}`, full.flags))
 			delta.flags = full.flags;
-		this.modelCatalog(ctx, delta);
-		const session = this.sessionSnapshot(ctx);
-		if (session) delta.session = session;
+		if (!wanted || wanted.has("models")) this.modelCatalog(ctx, delta);
+		if (!wanted || wanted.has("theme")) this.themeSnapshot(ctx, delta);
+		if (!wanted || wanted.has("session")) {
+			const session = this.sessionSnapshot(ctx);
+			if (session) delta.session = session;
+		}
 		return delta;
 	}
 
@@ -1030,6 +1222,28 @@ class SidecarConnection {
 		for (const model of all) models.push(model);
 		delta.models = models;
 		delta.availableModels = availableKeys;
+	}
+
+	private themeSnapshot(ctx: ExtensionContext | undefined, delta: CtxSnapshot): void {
+		const theme = ctx ? attempt(() => ctx.ui.theme) : undefined;
+		if (!theme || theme === this.sentTheme) return;
+		this.sentTheme = theme;
+		const snapshot: ThemeSnapshot = {};
+		if (theme.name !== undefined) snapshot.name = theme.name;
+		if (this.args.length === 0) {
+			const styles: Record<string, string> = {
+				bold: theme.bold("\0"),
+				italic: theme.italic("\0"),
+				underline: theme.underline("\0"),
+				inverse: theme.inverse("\0"),
+				strikethrough: theme.strikethrough("\0"),
+			};
+			for (const [token, { slot }] of Object.entries(THEME_TOKENS)) {
+				styles[token] = slot === "background" ? theme.bg(token as ThemeBg, "\0") : theme.fg(token as ThemeColor, "\0");
+			}
+			snapshot.styles = styles;
+		}
+		delta.theme = snapshot;
 	}
 
 	private sessionSnapshot(ctx: ExtensionContext | undefined): SessionSnapshot | undefined {
@@ -1077,13 +1291,26 @@ class SidecarConnection {
 // One host-side extension mirrored into one native `pi`
 // ============================================================================
 
+/** One pi.on() subscription and the host's id for its handler, which a lazy extension learns when it starts. */
+interface HandlerSlot {
+	id: number;
+	event: string;
+	off: () => void;
+}
+
 class ExtensionBinding {
 	readonly connection: SidecarConnection;
-	readonly ext: number;
+	/** Changes once, from UNSTARTED, when a lazy extension is imported. */
+	ext: number;
+	/** The CtxSnapshot fields the extension reads. Undefined: all of them. */
+	readonly context: string[] | undefined;
+	/** Imports a lazy extension. Undefined once that has begun, and for an extension that was imported to load it. */
+	begin: (() => Promise<void>) | undefined;
+	private beginning: Promise<void> | undefined;
 	readonly path: string;
 	readonly pi: ExtensionAPI;
 	lastCtx: ExtensionContext | undefined;
-	private readonly handlerOffs = new Map<number, () => void>();
+	private readonly handlerOffs = new Map<number, HandlerSlot>();
 	private readonly toolTexts = new Map<string, string>();
 	private readonly commandTexts = new Map<string, string>();
 	private readonly reportedPatchFailures = new Set<string>();
@@ -1091,7 +1318,14 @@ class ExtensionBinding {
 	private readonly busChannels = new Set<string>();
 	private readonly reported = new Set<string>();
 
-	constructor(connection: SidecarConnection, ext: number, extensionPath: string, pi: ExtensionAPI) {
+	constructor(
+		connection: SidecarConnection,
+		ext: number,
+		extensionPath: string,
+		pi: ExtensionAPI,
+		context: string[] | undefined,
+	) {
+		this.context = context;
 		this.connection = connection;
 		this.ext = ext;
 		this.path = extensionPath;
@@ -1100,6 +1334,41 @@ class ExtensionBinding {
 
 	flagNames(): readonly string[] {
 		return this.flags;
+	}
+
+	/** Undefined when the extension is loaded, so that a call to it is sent in the same tick. A failed start stays failed. */
+	private starting(): Promise<void> | undefined {
+		const begin = this.begin;
+		if (begin) {
+			this.begin = undefined;
+			this.beginning = begin().then(() => {
+				this.beginning = undefined;
+			});
+		}
+		return this.beginning;
+	}
+
+	/** Take over what a lazy extension registered when it ran, in place of what its manifest recorded. */
+	adopt(actual: ExtensionDescriptor, changed: boolean): void {
+		this.ext = actual.ext;
+		const slots = Array.from(this.handlerOffs.values());
+		this.handlerOffs.clear();
+		for (const group of actual.handlers) {
+			for (const id of group.ids) {
+				const at = slots.findIndex((slot) => slot.event === group.event);
+				if (at < 0) break;
+				const slot = slots[at];
+				slots.splice(at, 1);
+				slot.id = id;
+				this.handlerOffs.set(id, slot);
+			}
+		}
+		for (const slot of slots) slot.off();
+		if (!changed) return;
+		this.connection.emitStderr(
+			`[pi-plugin] ${this.path}: registered something else than when it was built. Build it with --eager.`,
+		);
+		this.apply(actual, false);
 	}
 
 	/**
@@ -1123,14 +1392,16 @@ class ExtensionBinding {
 				for (const handlerId of group.ids) {
 					seen.add(handlerId);
 					if (this.handlerOffs.has(handlerId)) continue;
-					this.handlerOffs.set(handlerId, subscriber.on(group.event, this.handlerProxy(handlerId, group.event)));
+					const slot: HandlerSlot = { id: handlerId, event: group.event, off: () => {} };
+					slot.off = subscriber.on(group.event, this.handlerProxy(slot));
+					this.handlerOffs.set(handlerId, slot);
 				}
 			}
 			for (const handlerId of Array.from(this.handlerOffs.keys())) {
 				if (seen.has(handlerId)) continue;
-				const off = this.handlerOffs.get(handlerId);
+				const slot = this.handlerOffs.get(handlerId);
 				this.handlerOffs.delete(handlerId);
-				if (off) off();
+				if (slot) slot.off();
 			}
 			for (const tool of descriptor.tools) {
 				const text = JSON.stringify(tool);
@@ -1190,9 +1461,10 @@ class ExtensionBinding {
 		if (this.busChannels.has(channel)) return;
 		this.busChannels.add(channel);
 		const connection = this.connection;
-		const ext = this.ext;
 		this.pi.events.on(channel, async (data: unknown) => {
-			const result = await connection.request("bus_deliver", { ext, channel, data }, undefined, undefined);
+			const starting = this.starting();
+			if (starting) await starting;
+			const result = await connection.request("bus_deliver", { ext: this.ext, channel, data }, undefined, undefined);
 			if (!isRecord(result)) return;
 			const errors = readArray(result, "errors");
 			if (errors.length === 0) return;
@@ -1215,18 +1487,15 @@ class ExtensionBinding {
 	// Proxies
 	// ------------------------------------------------------------------------
 
-	private handlerProxy(handlerId: number, event: string): HandlerFn {
-		const proxy: HandlerFn = async (...args: unknown[]) =>
-			this.callHandler(handlerId, event, arg(args, 0), asContext(arg(args, 1)));
+	private handlerProxy(slot: HandlerSlot): HandlerFn {
+		const proxy: HandlerFn = async (...args: unknown[]) => this.callHandler(slot, arg(args, 0), asContext(arg(args, 1)));
 		return proxy;
 	}
 
-	private async callHandler(
-		handlerId: number,
-		eventName: string,
-		event: unknown,
-		ctx: ExtensionContext | undefined,
-	): Promise<unknown> {
+	private async callHandler(slot: HandlerSlot, event: unknown, ctx: ExtensionContext | undefined): Promise<unknown> {
+		const starting = this.starting();
+		if (starting) await starting;
+		const eventName = slot.event;
 		const signal = readSignal(ctx);
 		const eventSignalValue = isRecord(event) ? event.signal : undefined;
 		const eventSignal = eventSignalValue instanceof AbortSignal ? eventSignalValue : undefined;
@@ -1235,9 +1504,9 @@ class ExtensionBinding {
 			() => {
 				const params: HandlerParams = {
 					ext: this.ext,
-					handler: handlerId,
+					handler: slot.id,
 					event: eventName,
-					payload: eventPayload(event),
+					payload: eventToWire(eventName, eventPayload(event)),
 					ctx: this.connection.snapshot(ctx, this),
 				};
 				if (signal) params.signal = { aborted: signal.aborted };
@@ -1251,7 +1520,7 @@ class ExtensionBinding {
 		if (!isRecord(result)) return undefined;
 		if (result.event !== undefined) {
 			const failures: string[] = [];
-			applyEventPatch(event, result.event, failures);
+			applyEventPatch(event, eventFromWire(eventName, result.event), failures);
 			// In-process these writes cannot fail, so a failure is a difference from Pi: always report it (once per
 			// event and member), not only under PI_SCRIPTC_SIDECAR_DEBUG.
 			for (const failure of failures) {
@@ -1314,6 +1583,8 @@ class ExtensionBinding {
 		onUpdate: AgentToolUpdateCallback<unknown> | undefined,
 		ctx: ExtensionToolContext | undefined,
 	): Promise<AgentToolResult<unknown>> {
+		const starting = this.starting();
+		if (starting) await starting;
 		const context = asContext(ctx);
 		const forwardUpdate = onUpdate
 			? (partial: unknown) => {
@@ -1345,6 +1616,8 @@ class ExtensionBinding {
 		const name = descriptor.name;
 		const options: Omit<RegisteredCommand, "name" | "sourceInfo"> = {
 			handler: async (args: string, ctx: ExtensionCommandContext) => {
+				const starting = this.starting();
+				if (starting) await starting;
 				const context = asContext(ctx);
 				await this.connection.requestWithSignals(
 					"command",
@@ -1366,6 +1639,8 @@ class ExtensionBinding {
 		if (descriptor.description !== undefined) options.description = descriptor.description;
 		if (descriptor.hasCompletions) {
 			options.getArgumentCompletions = async (prefix: string) => {
+				const starting = this.starting();
+				if (starting) await starting;
 				const items = await this.connection.request(
 					"completions",
 					{ ext: this.ext, name, prefix },

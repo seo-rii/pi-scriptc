@@ -13,7 +13,7 @@ import { binaries, root } from "./conformance/harness.mjs";
 
 // test/yaml-minimatch-native.test.mjs shows that Pi reaches neither statement.
 const REVIEWED = [
-	"minimatch/dist/esm/index.js:205 SC1090",
+	"minimatch/dist/esm/index.js:223 SC1090",
 	"yaml/dist/doc/Document.js:276 SC1090",
 ];
 

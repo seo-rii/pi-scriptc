@@ -5,7 +5,7 @@
 // pinned commit). Every step below calls Pi's own code: parseArgs, SessionManager, SettingsManager,
 // createAgentSessionServices / createAgentSessionFromServices, createAgentSessionRuntime, runPrintMode and
 // runRpcMode. Headless extensions come from the static registry (compiled in)
-// and from -e paths, which load through Pi's own loader in the Node sidecar.
+// and from Pi's loader, which routes extensions to native plugins or the Node sidecar.
 // Worker-only flags (consumed before Pi's parser sees the arguments):
 //   --static-extensions <a,b|all|none>  override this build's default extension selection
 //   --run-manifest <file>               write this run's manifest (build profile, pins, argv) as JSON
@@ -29,6 +29,7 @@ import {
 } from "pi-src/coding-agent/src/core/agent-session-services.ts";
 import { formatNoModelsAvailableMessage } from "pi-src/coding-agent/src/core/auth-guidance.ts";
 import { ReadOnlyAuthStorage } from "pi-src/coding-agent/src/core/auth-storage.ts";
+import { clearExtensionCache } from "pi-src/coding-agent/src/core/extensions/loader.ts";
 import type { InlineExtension } from "pi-src/coding-agent/src/core/extensions/types.ts";
 import { resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel } from "pi-src/coding-agent/src/core/model-resolver.ts";
 import { restoreStdout, takeOverStdout } from "pi-src/coding-agent/src/core/output-guard.ts";
@@ -40,12 +41,13 @@ import { writeDiagnosticsToStderr } from "pi-src/coding-agent/src/modes/diagnost
 import { runPrintMode } from "pi-src/coding-agent/src/modes/print-mode.ts";
 import { runRpcMode } from "pi-src/coding-agent/src/modes/rpc/rpc-mode.ts";
 import { initTheme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
-import { shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
+import { extensionHostKind, reloadExtensionSidecars, shutdownExtensionSidecar } from "pi-src/coding-agent/src/pi-scriptc/ext-sidecar.ts";
 import { isLocalPath, normalizePath, resolvePath } from "pi-src/coding-agent/src/utils/paths.ts";
 import { BUILD_INFO } from "../generated/build-info.ts";
-import { runBundle } from "./bundle.ts";
+import { runBuildTool } from "./build-tools.ts";
 import { runCliHost } from "./cli-host.ts";
 import { fail, selectStaticExtensions, type StaticExtension, takeWorkerFlags } from "./flags.ts";
+import { runPackageCommand } from "./packages.ts";
 import { createProjectTrustResolver } from "./project-trust.ts";
 import { createSessionManager, exportSession, validateSessionFlags } from "./session-commands.ts";
 import type { TerminalUI } from "./terminal.ts";
@@ -192,6 +194,8 @@ function redactArgs(argv: string[]): string[] {
 }
 
 interface RunManifestInput {
+	file: string;
+	startedAt: string;
 	argv: string[];
 	mode: WorkerMode;
 	cliHost: boolean;
@@ -205,7 +209,7 @@ interface RunManifestInput {
  * arguments, without secrets or session content. Hashes of the executable and fixtures are added by the harness
  * that launches the worker (test/conformance), which can read the files without trusting the process under test.
  */
-function writeRunManifest(file: string, input: RunManifestInput): void {
+function writeRunManifest(input: RunManifestInput): void {
 	const native = process.env.PI_SCRIPTC_NATIVE === "1";
 	const manifest = {
 		schema: "pi-scriptc/run-manifest@1",
@@ -221,16 +225,16 @@ function writeRunManifest(file: string, input: RunManifestInput): void {
 		extensions: {
 			static: input.staticExtensions,
 			dynamic: input.dynamicExtensions,
-			dynamicHost: input.dynamicExtensions.length > 0 ? (input.cliHost ? "in-process" : "node-sidecar") : null,
+			dynamicHost: input.cliHost ? (input.dynamicExtensions.length > 0 ? "in-process" : null) : extensionHostKind(),
 		},
 		platform: process.platform,
 		arch: process.arch,
 		osRelease: os.release(),
 		cpus: os.cpus().length,
 		totalMemoryBytes: os.totalmem(),
-		startedAt: new Date().toISOString(),
+		startedAt: input.startedAt,
 	};
-	fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+	fs.writeFileSync(input.file, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 /** An entry without a terminal (cli-headless.ts) passes no `ui`. */
@@ -240,8 +244,8 @@ export async function main(
 	bundled: boolean,
 	ui?: TerminalUI,
 ): Promise<void> {
-	if (cliArgs[0] === "bundle") {
-		runBundle(cliArgs.slice(1));
+	if (cliArgs[0] === "bundle" || cliArgs[0] === "plugin") {
+		runBuildTool(cliArgs[0], cliArgs.slice(1));
 		return;
 	}
 	const agentDirArg = applyAgentDirArg(cliArgs);
@@ -250,6 +254,7 @@ export async function main(
 	// Auth has a separate parser (--api-key is a switch there). Never interpret
 	// its arguments as messages or put a login invocation in a run manifest.
 	if (worker.piArgs[0] === "auth") runCliHost(worker.piArgs);
+	if (await runPackageCommand(worker.piArgs)) return;
 	const parsed = parseArgs(worker.piArgs);
 	const spec = worker.staticExtensions ?? (bundled && !parsed.noExtensions ? "all" : "none");
 	const staticExtensions = selectStaticExtensions(available, spec);
@@ -292,7 +297,9 @@ export async function main(
 				"  --list-models [search]             Show models in Pi's catalog",
 			] : []),
 			"  --static-extensions all|none|a,b   Select compiled extensions",
+			"  install|remove <source>, list      Manage packages and native plugins (see install --help)",
 			...(HAS_NODE_HOSTS ? [
+				"  plugin build <name|path>...        Compile extensions for this pi-native (see plugin --help)",
 				"  bundle <name|path>... [-o DIR]     Build a worker with these extensions (see bundle --help)",
 			] : []),
 			"Chat Completions, OpenAI Responses and Anthropic Messages run natively with API keys.",
@@ -300,8 +307,8 @@ export async function main(
 				`This build has no terminal UI.${HAS_NODE_HOSTS ? "" : " It does not use Node."}`,
 			]),
 			HAS_NODE_HOSTS
-				? "--node-tui, auth, saved OAuth, --list-models, image conversion and dynamic extensions use Node 22.19+ (PI_SCRIPTC_NODE)."
-				: "OAuth, --list-models, image conversion and dynamic extensions need the standard build.",
+				? "--node-tui, auth, saved OAuth, --list-models, image conversion and extensions that are not compiled use Node 22.19+ (PI_SCRIPTC_NODE)."
+				: "OAuth, --list-models, image conversion and extensions that are not compiled need the standard build.",
 		].join("\n"));
 		process.exit(0);
 	}
@@ -330,17 +337,20 @@ export async function main(
 		(!terminal && await configureHeadlessProviders(parsed, agentDir));
 	const cwd = process.cwd();
 	const resolvedExtensionPaths = resolveCliPaths(cwd, parsed.extensions);
-	if (worker.runManifest) {
-		writeRunManifest(worker.runManifest, {
-			argv: cliArgs,
-			mode,
-			cliHost,
-			staticExtensions: staticExtensions.map((extension) => extension.name),
-			dynamicExtensions: resolvedExtensionPaths ?? [],
-			terminalBuild: ui !== undefined,
-		});
+	const manifest: RunManifestInput | undefined = worker.runManifest ? {
+		file: worker.runManifest,
+		startedAt: new Date().toISOString(),
+		argv: cliArgs,
+		mode,
+		cliHost,
+		staticExtensions: staticExtensions.map((extension) => extension.name),
+		dynamicExtensions: resolvedExtensionPaths ?? [],
+		terminalBuild: ui !== undefined,
+	} : undefined;
+	if (cliHost) {
+		if (manifest) writeRunManifest(manifest);
+		runCliHost(agentDirArg.args);
 	}
-	if (cliHost) runCliHost(agentDirArg.args);
 	// A terminal session can switch providers after the first turn. Include
 	// both catalogs even on first launch without credentials. Finding a saved
 	// OAuth account must not redirect a plain terminal launch to Node.
@@ -356,6 +366,7 @@ export async function main(
 	if (ui && parsed.resume && !parsed.noSession && !parsed.session) {
 		const selected = await ui.pickSession(cwd, sessionDir, startupSettingsManager);
 		if (!selected) {
+			if (manifest) writeRunManifest(manifest);
 			console.log("No session selected");
 			return;
 		}
@@ -383,6 +394,12 @@ export async function main(
 		sessionStartEvent,
 		projectTrustContext,
 	}) => {
+		// A replacement gets a new resource loader, so its first load skips the reload hook.
+		// Pi reaches this point only after the outgoing session has shut down.
+		if (sessionStartEvent) {
+			clearExtensionCache();
+			await reloadExtensionSidecars();
+		}
 		const trustWarnings: AgentSessionRuntimeDiagnostic[] = [];
 		const { projectTrusted, resourceLoaderReloadOptions } = resolveTrust(
 			cwd, projectTrustContext, (message) => trustWarnings.push({ type: "warning", message }),
@@ -398,6 +415,7 @@ export async function main(
 			extensionFlagValues: parsed.unknownFlags,
 			resourceLoaderReloadOptions,
 			resourceLoaderOptions: {
+				onExtensionReload: reloadExtensionSidecars,
 				packageCommandOutput: mode === "interactive" ? "capture" : "inherit",
 				disabledBuiltinExtensions: parsed.noMcp ? ["mcp"] : undefined,
 				additionalExtensionPaths: resolvedExtensionPaths,
@@ -459,7 +477,7 @@ export async function main(
 			tools: built.options.tools,
 			excludeTools: built.options.excludeTools,
 			noTools: built.options.noTools,
-			readOnlyWorkerContext: !terminal && parsed.noExtensions === true && !resolvedExtensionPaths?.length && staticFactories.length === 0,
+			readOnlyWorkerContext: true,
 		});
 		if (created.session.model && (parsed.thinking !== undefined || built.cliThinkingFromModel)) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
@@ -475,6 +493,8 @@ export async function main(
 		agentDir,
 		sessionManager,
 	});
+	// The selected host is only known after discovery, version checks and fallback.
+	if (manifest) writeRunManifest(manifest);
 	const startupDiagnostics = deduplicateDiagnostics([
 		...startupSettingsDiagnostics,
 		...runtime.takeUnreportedDiagnostics(),

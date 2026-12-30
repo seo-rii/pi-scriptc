@@ -1,0 +1,37 @@
+diff -u a/packages/coding-agent/src/core/provider-composer.ts b/packages/coding-agent/src/core/provider-composer.ts
+--- a/packages/coding-agent/src/core/provider-composer.ts
++++ b/packages/coding-agent/src/core/provider-composer.ts
+@@ -369,13 +369,15 @@
+ 		} satisfies ImageModel<ImageApi>;
+ 	}
+ 	const providerCompat = systemOneCompat(providerConfig.compat);
+-	return {
++	// scriptc treats a conditional spread here as a complete classifier record.
++	const classifier: ClassifierModel<ClassifierApi> = {
+ 		...shared,
+ 		type: "classifier",
+ 		api: api as ClassifierApi,
+ 		contextWindow: definition.contextWindow,
+-		...((providerCompat || definition.compat) && { compat: { ...providerCompat, ...definition.compat } }),
+-	} satisfies ClassifierModel<ClassifierApi>;
++	};
++	if (providerCompat || definition.compat) classifier.compat = { ...providerCompat, ...definition.compat };
++	return classifier;
+ }
+ 
+ function sharedDefinitionFields(providerId: string, definition: ModelsJsonModel, baseUrl: string) {
+@@ -481,9 +483,11 @@
+ 	if (config.oauth && !config.baseUrl) {
+ 		throw new Error(`Provider ${providerId}: "baseUrl" is required when "oauth" is set.`);
+ 	}
+-	const hasOverrides = [config.modelOverrides, config.imageModelOverrides, config.classifierModelOverrides].some(
+-		(overrides) => overrides && Object.keys(overrides).length > 0,
+-	);
++	// Keep the three map types separate so scriptc can resolve each value layout.
++	const hasOverrides =
++		(config.modelOverrides && Object.keys(config.modelOverrides).length > 0) ||
++		(config.imageModelOverrides && Object.keys(config.imageModelOverrides).length > 0) ||
++		(config.classifierModelOverrides && Object.keys(config.classifierModelOverrides).length > 0);
+ 	if (
+ 		!config.models?.length &&
+ 		!config.baseUrl &&

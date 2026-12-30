@@ -72,8 +72,11 @@ export default function probe(pi: ExtensionAPI) {
 		promptSnippet: "Report probe state",
 		async execute(toolCallId, _params, _signal, _onUpdate, ctx) {
 			console.log(`probe: probe_state ${toolCallId}`);
+			const pwd = process.platform === "win32" ? await pi.exec("cmd", ["/c", "cd"]) : await pi.exec("pwd", []);
 			const state = {
 				flag: pi.getFlag("probe-flag"),
+				execCwd: pwd.stdout.trim(),
+				styled: ctx.ui.theme.fg("accent", ctx.ui.theme.bold("styled")),
 				cwd: ctx.cwd,
 				hasUI: ctx.hasUI,
 				mode: ctx.mode,
@@ -104,6 +107,16 @@ export default function probe(pi: ExtensionAPI) {
 			return { block: true, reason: "danger is blocked by probe" };
 		}
 		return undefined;
+	});
+
+	pi.on("session_before_compact", async (event) => {
+		const { read, edited } = event.preparation.fileOps;
+		return { cancel: read.has("read.txt") && edited.size === 0 };
+	});
+
+	pi.on("project_trust", async (event, ctx) => {
+		if (ctx.hasUI) ctx.ui.notify(`trust ${event.cwd === ctx.cwd ? "this" : "another"} directory?`, "info");
+		return { trusted: "undecided" };
 	});
 
 	pi.on("tool_result", async (event) => {

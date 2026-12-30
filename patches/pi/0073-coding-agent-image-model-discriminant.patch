@@ -1,0 +1,16 @@
+diff -u a/packages/coding-agent/src/core/provider-composer.ts b/packages/coding-agent/src/core/provider-composer.ts
+--- a/packages/coding-agent/src/core/provider-composer.ts
++++ b/packages/coding-agent/src/core/provider-composer.ts
+@@ -300,8 +300,11 @@
+ 	defaults: AnyModel | undefined,
+ 	extension: ProviderConfigInput | undefined,
+ ): AnyModel {
++	// Re-read the validated entry by its discriminant. A direct scriptc union-to-union
++	// conversion tries to read a classifier contextWindow from image entries.
++	const raw: unknown = definition;
+ 	if (definition.type === "image" || definition.type === "classifier") {
+-		return nonChatModelFromJson(providerId, definition, providerConfig, defaults, extension);
++		return nonChatModelFromJson(providerId, raw as typeof definition, providerConfig, defaults, extension);
+ 	}
+ 	const api = definition.api ?? providerConfig.api ?? defaults?.api;
+ 	if (!api) {

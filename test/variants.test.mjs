@@ -167,7 +167,8 @@ for (const { name, runtime, out, worker } of builds) {
 				[["auth", "check"], /does not include the Node CLI/],
 				[["--list-models"], /does not include the Node CLI/],
 				[["bundle", "word-count"], /does not use Node/],
-				[[...session, "-e", "./dynamic.ts", "-p", "hello"], /dynamic\.ts": .*cannot load extensions from files/],
+				[["plugin", "build", "word-count"], /npm run plugin/],
+				[[...session, "-e", "./dynamic.ts", "-p", "hello"], /dynamic\.ts": .*only as native plugins/],
 			]) {
 				const { status, stdout, stderr } = run(setup, args);
 				assert.equal(status, 1, `${args}: ${stdout}${stderr}`);

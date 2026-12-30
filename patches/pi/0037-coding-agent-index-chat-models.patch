@@ -1,34 +1,76 @@
 diff -u a/packages/coding-agent/src/core/provider-composer.ts b/packages/coding-agent/src/core/provider-composer.ts
 --- a/packages/coding-agent/src/core/provider-composer.ts
 +++ b/packages/coding-agent/src/core/provider-composer.ts
-@@ -363,12 +363,27 @@
+@@ -292,18 +292,17 @@
+ 	};
+ }
+ 
+-/** Builds the model a models entry declares. `models` are the provider's models so far, for defaults. */
++/** Build a models.json entry with its matching defaults from this provider. */
+ function modelFromJson(
+ 	providerId: string,
+ 	definition: ModelsJsonModel,
+ 	providerConfig: ModelsJsonProvider,
+-	models: readonly AnyModel[],
++	defaults: AnyModel | undefined,
+ 	extension: ProviderConfigInput | undefined,
+ ): AnyModel {
+ 	if (definition.type === "image" || definition.type === "classifier") {
+-		return nonChatModelFromJson(providerId, definition, providerConfig, models, extension);
+-	}
+-	const defaults = findModelDefaults(models, "chat", definition.id, definition.api ?? providerConfig.api);
++		return nonChatModelFromJson(providerId, definition, providerConfig, defaults, extension);
++	}
+ 	const api = definition.api ?? providerConfig.api ?? defaults?.api;
+ 	if (!api) {
+ 		throw new Error(
+@@ -344,10 +343,9 @@
+ 	providerId: string,
+ 	definition: Extract<ModelsJsonModel, { type: "image" | "classifier" }>,
+ 	providerConfig: ModelsJsonProvider,
+-	models: readonly AnyModel[],
++	replaced: AnyModel | undefined,
+ 	extension: ProviderConfigInput | undefined,
+ ): AnyModel {
+-	const replaced = models.find((model) => isModelType(model, definition.type) && model.id === definition.id);
+ 	const api = definition.api ?? replaced?.api;
+ 	if (!api) {
+ 		throw new Error(
+@@ -511,12 +509,34 @@
  		}
  		return { ...model, baseUrl };
  	});
 -	for (const definition of config.models ?? []) {
--		const existingIndex = models.findIndex((model) => isModelType(model, "chat") && model.id === definition.id);
--		const defaults = findModelDefaults(models, definition.id, definition.api ?? config.api);
 +	if (!config.models?.length) return models;
-+	// Preserve the first matching chat model and the insertion order of new IDs.
-+	const chatIndex = new Map<string, number>();
++	// A provider may use one ID for several model types. Preserve the first match
++	// of each type and append new entries in declaration order.
++	const indices = new Map<string, number>();
 +	for (let i = 0; i < models.length; i++) {
-+		const model = models[i];
-+		if (isModelType(model, "chat") && !chatIndex.has(model.id)) chatIndex.set(model.id, i);
++		const model = models[i]!;
++		const key = (model.type ?? "chat") + ":" + model.id;
++		if (!indices.has(key)) indices.set(key, i);
 +	}
 +	for (const definition of config.models) {
-+		const api = definition.api ?? config.api;
-+		// Only api and baseUrl can be inherited. Most catalogs already provide both.
-+		const defaults = api && (definition.baseUrl ?? config.baseUrl)
-+			? undefined
-+			: findModelDefaults(models, definition.id, api);
- 		const model = modelFromJson(providerId, definition, config, defaults);
+ 		const type = definition.type ?? "chat";
+-		const existingIndex = models.findIndex((model) => isModelType(model, type) && model.id === definition.id);
+-		const model = modelFromJson(providerId, definition, config, models, extension);
 -		if (existingIndex >= 0) models[existingIndex] = model;
 -		else models.push(model);
-+		const index = chatIndex.get(definition.id);
++		const key = type + ":" + definition.id;
++		const index = indices.get(key);
++		let defaults = index === undefined ? undefined : models[index];
++		// Only chat entries inherit api or baseUrl from a different model.
++		if (!defaults && type === "chat") {
++			const api = definition.api ?? config.api;
++			if (!api || !(definition.baseUrl ?? config.baseUrl)) {
++				defaults = findModelDefaults(models, "chat", definition.id, api);
++			}
++		}
++		const model = modelFromJson(providerId, definition, config, defaults, extension);
 +		if (index !== undefined) {
 +			models[index] = model;
 +		} else {
-+			chatIndex.set(definition.id, models.length);
++			indices.set(key, models.length);
 +			models.push(model);
 +		}
  	}

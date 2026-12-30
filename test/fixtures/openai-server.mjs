@@ -18,6 +18,7 @@ function arg(name, fallback) {
 }
 const port = Number(arg("--port", "0"));
 const scriptPath = arg("--script", undefined);
+const checkpoint = arg("--checkpoint", undefined);
 const turns = scriptPath ? JSON.parse(fs.readFileSync(scriptPath, "utf8")) : [];
 const requests = [];
 let turnIndex = 0;
@@ -75,11 +76,24 @@ const server = http.createServer((req, res) => {
 		try {
 			parsed = JSON.parse(body);
 		} catch {}
-		requests.push({ method: req.method, url: req.url, auth: req.headers.authorization ?? null, body: parsed });
+		requests.push({
+			method: req.method, url: req.url, auth: req.headers.authorization ?? null,
+			modelHeader: req.headers["x-fixture-model"], body: parsed,
+		});
 		if (!req.url?.endsWith("/chat/completions")) {
 			res.writeHead(404, { "content-type": "application/json" });
 			res.end(JSON.stringify({ error: { message: "not found" } }));
 			return;
+		}
+		// In memory-only runs the sampler acknowledges a snapshot while the worker is
+		// waiting for the model. A short tool call could otherwise finish between polls.
+		if (checkpoint) {
+			fs.writeFileSync(checkpoint, "", { flag: "wx" });
+			const deadline = performance.now() + 10_000;
+			while (fs.existsSync(checkpoint)) {
+				if (performance.now() > deadline) throw new Error("Memory sampler did not acknowledge model request");
+				await new Promise((resolve) => setTimeout(resolve, 2));
+			}
 		}
 		const turn = turns[turnIndex++] ?? { text: ["(end of script)"] };
 		if (turn.status && turn.status !== 200) {

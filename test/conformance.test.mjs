@@ -33,6 +33,7 @@ const report = {
 	fixtures: Object.fromEntries(
 		[
 			"test/fixtures/openai-server.mjs",
+			"test/fixtures/extensions/edge.js",
 			"test/fixtures/extensions/probe.ts",
 			"test/fixtures/worker-scenarios.json",
 			"test/conformance/scenarios.mjs",

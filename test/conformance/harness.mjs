@@ -33,10 +33,12 @@ export function sha256File(file) {
 }
 
 /** Start the fixture server on an ephemeral port with the given scripted turns. */
-export async function startServer(turns, work) {
+export async function startServer(turns, work, checkpoint) {
 	const scriptFile = path.join(work, "turns.json");
 	fs.writeFileSync(scriptFile, JSON.stringify(turns));
-	const child = spawn(process.execPath, [path.join(root, "test", "fixtures", "openai-server.mjs"), "--script", scriptFile], {
+	const args = [path.join(root, "test", "fixtures", "openai-server.mjs"), "--script", scriptFile];
+	if (checkpoint) args.push("--checkpoint", checkpoint);
+	const child = spawn(process.execPath, args, {
 		stdio: ["ignore", "pipe", "inherit"],
 	});
 	const port = await new Promise((resolve, reject) => {
@@ -61,7 +63,7 @@ export async function startServer(turns, work) {
 	};
 }
 
-function writeAgentDir(agentDir, baseUrl, settings, modelCompat) {
+function writeAgentDir(agentDir, baseUrl, { settings, modelCompat, providerConfig }) {
 	fs.mkdirSync(agentDir, { recursive: true });
 	if (settings) fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify(settings));
 	fs.writeFileSync(
@@ -80,6 +82,7 @@ function writeAgentDir(agentDir, baseUrl, settings, modelCompat) {
 							...(modelCompat ? { compat: modelCompat } : {}),
 						},
 					],
+					...providerConfig,
 				},
 			},
 		}),
@@ -122,7 +125,9 @@ function listFiles(dir, base = dir) {
  * `until` matches only new records after that send. rpcMs measures each send through its matching record.
  * The stock Pi CLI has its own Node entry point and does not accept the worker's --run-manifest flag.
  */
-export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeEntry = binaries.node, manifest = true, env } = {}) {
+export async function runScenario(runtime, scenario, workRoot, watchRss, {
+	nodeEntry = binaries.node, nativeEntry = binaries.native, nodeExe = process.execPath, prefix = [], checkpoint, manifest = true, env,
+} = {}) {
 	const work = path.join(workRoot, scenario.name, runtime);
 	fs.rmSync(work, { recursive: true, force: true });
 	const cwd = path.join(work, "cwd");
@@ -137,8 +142,8 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 		}
 	};
 	writeFiles(cwd, scenario.files);
-	const server = await startServer(scenario.turns, work);
-	writeAgentDir(agentDir, server.baseUrl, scenario.settings, scenario.modelCompat);
+	const server = await startServer(scenario.turns, work, checkpoint);
+	writeAgentDir(agentDir, server.baseUrl, scenario);
 	writeFiles(agentDir, scenario.agentFiles);
 	const runs = [];
 	let requests = null;
@@ -153,9 +158,13 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 				"fixture-model",
 				...step.args.map((arg) => arg.replaceAll("{sessionDir}", sessionDir).replaceAll("{root}", root)),
 			];
-			const command = runtime === "native" ? binaries.native : process.execPath;
-			const commandArgs = runtime === "native" ? args : [nodeEntry, ...args];
-			runs.push(await runProcess(command, commandArgs, { cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss, env }));
+			// Optional measurement tools wrap only the worker, never the fixture server.
+			const worker = runtime === "native" ? [nativeEntry] : [nodeExe, nodeEntry];
+			const [command, ...commandArgs] = [...prefix, ...worker, ...args];
+			runs.push(await runProcess(command, commandArgs, {
+				cwd, agentDir, step, timeoutMs: scenario.timeoutMs ?? 60_000, watchRss, env,
+				group: prefix.length > 0 && process.platform === "linux",
+			}));
 			runs[runs.length - 1].manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, "utf8")) : null;
 			fs.writeFileSync(path.join(work, `stdout-${index}.jsonl`), runs[runs.length - 1].stdout);
 			fs.writeFileSync(path.join(work, `stderr-${index}.txt`), runs[runs.length - 1].stderr);
@@ -170,8 +179,9 @@ export async function runScenario(runtime, scenario, workRoot, watchRss, { nodeE
 
 /**
  * Run a shell command in a 120x40 pseudo-terminal, using the util-linux `script` command.
- * steps: [[text, keys]]. Each step waits for its text, ignoring output that an earlier step matched, then sends the
- * keys. An empty text waits for any new output, so single keys are drawn one at a time. After the last step the
+ * steps: [[text, keys, beforeSend?]]. Each step waits for its text, ignoring output that an earlier step matched,
+ * waits for the optional callback (e.g. to replace files), then sends the keys.
+ * An empty text waits for any new output, so single keys are drawn one at a time. After the last step the
  * command must exit with 0 and leave the terminal settings as they were, including echo and line editing.
  * The command gets env.PATH. `script` and `stty` come from the caller's own PATH.
  */
@@ -192,16 +202,28 @@ export async function runTerminal(command, steps, { cwd, env, timeoutMs = 25_000
 	let output = "";
 	let start = 0;
 	let step = 0;
-	child.stdout.setEncoding("utf8").on("data", (chunk) => {
+	let stepError;
+	let sending = false;
+	child.stdout.setEncoding("utf8").on("data", async (chunk) => {
 		output += chunk;
 		// Match across writes and cursor movement, but never match a previous turn.
-		if (step < steps.length && stripVTControlCharacters(output.slice(start)).includes(steps[step][0])) {
-			start = output.length;
-			child.stdin.write(steps[step++][1]);
+		if (!sending && step < steps.length && stripVTControlCharacters(output.slice(start)).includes(steps[step][0])) {
+			sending = true;
+			const [, keys, beforeSend] = steps[step++];
+			try {
+				if (beforeSend) await beforeSend();
+				start = output.length;
+				child.stdin.write(keys);
+				sending = false;
+			} catch (error) {
+				stepError = error;
+				child.kill();
+			}
 		}
 	});
 	child.stderr.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
 	const [code] = await once(child, "close");
+	if (stepError) throw stepError;
 	const display = stripVTControlCharacters(output);
 	const diagnostic = `Waiting for ${steps[step]?.[0] ?? "exit"}\n${display.slice(-1500)}`;
 	assert.equal(code, 0, diagnostic);
@@ -210,19 +232,20 @@ export async function runTerminal(command, steps, { cwd, env, timeoutMs = 25_000
 	return display;
 }
 
-async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss, env }) {
+async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watchRss, env, group }) {
 	if (step.terminal) {
 		const line = [command, ...args].map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(" ");
+		const started = performance.now();
 		const stdout = await runTerminal(line, step.terminal, {
 			cwd,
 			env: { ...(env ?? process.env), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", COLORTERM: "truecolor" },
 			timeoutMs,
 		});
-		return { exitCode: 0, signal: null, stdout, stderr: "", records: [] };
+		return { exitCode: 0, signal: null, stdout, stderr: "", records: [], wallMs: performance.now() - started, rpcMs: [] };
 	}
 	const started = performance.now();
 	const child = spawn(command, args, {
-		cwd,
+		cwd, detached: group,
 		env: {
 			...(env ?? {
 				...process.env,
@@ -240,16 +263,26 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watch
 	let stdout = "";
 	let stderr = "";
 	const waiters = [];
+	const chunks = []; // When each part of stdout arrived: [length so far, time since the start].
 	child.stdout.setEncoding("utf8");
 	child.stderr.setEncoding("utf8");
 	child.stdout.on("data", (chunk) => {
 		stdout += chunk;
+		chunks.push([stdout.length, performance.now() - started]);
 		for (const waiter of [...waiters]) waiter();
 	});
 	child.stderr.on("data", (chunk) => {
 		stderr += chunk;
 	});
-	const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+	const timer = setTimeout(() => {
+		// A measurement wrapper and the worker share the output pipes. Kill both on timeout.
+		if (!group || !child.pid) return child.kill("SIGKILL");
+		try {
+			process.kill(-child.pid, "SIGKILL");
+		} catch (error) {
+			if (error.code !== "ESRCH") throw error;
+		}
+	}, timeoutMs);
 	const exited = new Promise((resolve, reject) => {
 		child.once("error", reject);
 		child.once("close", (code, signal) => {
@@ -292,7 +325,7 @@ async function runProcess(command, args, { cwd, agentDir, step, timeoutMs, watch
 	}
 	child.stdin.end();
 	const { code, signal, wallMs } = await exited;
-	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), wallMs, rpcMs, peakRssKiB: peakRss?.() };
+	return { exitCode: code, signal, stdout, stderr, records: parseRecords(stdout), chunks, wallMs, rpcMs, peakRssKiB: peakRss?.() };
 }
 
 // ---- normalization --------------------------------------------------------------------------------------------

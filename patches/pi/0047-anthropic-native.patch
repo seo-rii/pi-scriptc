@@ -33,16 +33,14 @@
  		}
  	}
  	return merged;
-@@ -819,7 +819,7 @@
+@@ -827,5 +827,5 @@
  						options?.signal?.aborted ||
  						disablePreferredStrictTools ||
  						!built.hasPreferredStrictTools ||
 -						!(error instanceof Anthropic.APIError) ||
 +						!(error instanceof APIError) ||
  						error.status !== 400 ||
- 						error.type !== "invalid_request_error" ||
- 						!isStrictToolLimitErrorMessage(error.message)
-@@ -973,7 +973,9 @@
+@@ -982,7 +982,9 @@
  								partial: output,
  							});
  						} else if (block.type === "toolCall" && open.arguments !== undefined) {
@@ -53,7 +51,7 @@
  							stream.push({
  								type: "toolcall_end",
  								contentIndex: index,
-@@ -1694,7 +1696,8 @@
+@@ -1713,7 +1715,8 @@
  				const split = splitErrorToolResultImages(toolMsg);
  				toolResults.push(convertToolResult(toolMsg, split?.content));
  				if (split) {
@@ -63,7 +61,7 @@
  				}
  				j++;
  			}
-@@ -1725,7 +1728,7 @@
+@@ -1744,7 +1747,7 @@
  						lastBlock.type === "tool_addition" ||
  						lastBlock.type === "tool_removal")
  				) {
@@ -72,7 +70,7 @@
  				}
  			} else if (typeof lastMessage.content === "string") {
  				lastMessage.content = [
-@@ -1734,7 +1737,7 @@
+@@ -1753,7 +1756,7 @@
  						text: lastMessage.content,
  						cache_control: cacheControl,
  					},

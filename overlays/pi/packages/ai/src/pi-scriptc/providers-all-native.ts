@@ -1,7 +1,7 @@
 /**
  * pi-scriptc native profile: stands in for providers/all.ts (`@earendil-works/pi-ai/providers/all`).
  *
- * Keep Pi's catalog signatures, but compile in only the two supported chat catalogs.
+ * Keep Pi's catalog signatures and the metadata for the two supported providers.
  * The original factories also import SDKs, OAuth flows and classifiers outside the
  * native worker. Reuse the registered streams and Pi's API-key resolver instead.
  */
@@ -65,6 +65,13 @@ function chatModels(provider: string): Model<Api>[] {
 	return [];
 }
 
+// A models.json replacement may inherit its API and URL from a built-in
+// classifier. Keep the metadata without registering a classifier implementation.
+function classifierModels(provider: string): ClassifierModel<"openai-decisions">[] {
+	if (provider === "openai") return Object.values(openai["openai-decisions"]) as ClassifierModel<"openai-decisions">[];
+	return [];
+}
+
 export function getBuiltinModel<TProvider extends BuiltinProvider, TModelId extends BuiltinChatModelId<TProvider>>(
 	provider: TProvider,
 	modelId: TModelId,
@@ -83,10 +90,12 @@ export function getBuiltinClassifierModel<
 	TProvider extends BuiltinProvider,
 	TModelId extends BuiltinClassifierModelId<TProvider>,
 >(
-	_provider: TProvider,
-	_modelId: TModelId,
+	provider: TProvider,
+	modelId: TModelId,
 ): ClassifierModel<CatalogApi<(typeof CLASSIFIER_MODELS)[TProvider][TModelId]>> {
-	return undefined as unknown as ClassifierModel<CatalogApi<(typeof CLASSIFIER_MODELS)[TProvider][TModelId]>>;
+	return classifierModels(provider).find((model) => model.id === modelId) as ClassifierModel<
+		CatalogApi<(typeof CLASSIFIER_MODELS)[TProvider][TModelId]>
+	>;
 }
 
 export function getBuiltinProviders(): BuiltinProvider[] {
@@ -111,13 +120,15 @@ export function getBuiltinImageModels<TProvider extends BuiltinProvider>(
 }
 
 export function getBuiltinClassifierModels<TProvider extends BuiltinProvider>(
-	_provider: TProvider,
+	provider: TProvider,
 ): ClassifierModel<CatalogApi<(typeof CLASSIFIER_MODELS)[TProvider][BuiltinClassifierModelId<TProvider>]>>[] {
-	return [];
+	return classifierModels(provider) as ClassifierModel<
+		CatalogApi<(typeof CLASSIFIER_MODELS)[TProvider][BuiltinClassifierModelId<TProvider>]>
+	>[];
 }
 
 export function getAllBuiltinModels<TProvider extends BuiltinProvider>(provider: TProvider): AnyModel[] {
-	return chatModels(provider);
+	return [...chatModels(provider), ...classifierModels(provider)];
 }
 
 function api(name: string): ProviderStreams {
@@ -163,7 +174,7 @@ export function builtinProviders(): Provider[] {
 			name: "OpenAI",
 			baseUrl: "https://api.openai.com/v1",
 			auth: { apiKey: envApiKeyAuth("OpenAI API key", ["OPENAI_API_KEY"]) },
-			models: chatModels("openai"),
+			models: getAllBuiltinModels("openai"),
 			api: api("openai-responses"),
 		}));
 	}

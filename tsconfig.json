@@ -87,26 +87,20 @@
 			"@earendil-works/chord/http": [
 				"./.stage/pi/packages/chord/src/node/http/index.ts"
 			],
+			"@earendil-works/chord/files": [
+				"./.stage/pi/packages/chord/src/node/files/index.ts"
+			],
 			"@earendil-works/chord/workers": [
 				"./.stage/pi/packages/chord/src/node/workers/index.ts"
 			],
 			"@earendil-works/chord/compression": [
 				"./.stage/pi/packages/chord/src/node/compression.ts"
 			],
-			"@earendil-works/chord/workers/child": [
-				"./.stage/pi/packages/chord/src/node/workers/child.ts"
-			],
 			"@earendil-works/chord/plugins": [
 				"./.stage/pi/packages/chord/src/node/plugins/index.ts"
 			],
 			"@earendil-works/chord/plugins/runtime": [
 				"./.stage/pi/packages/chord/src/node/plugins/runtime.ts"
-			],
-			"@earendil-works/chord/app": [
-				"./.stage/pi/packages/chord/src/node/app/index.ts"
-			],
-			"@earendil-works/chord/app/files": [
-				"./.stage/pi/packages/chord/src/node/app/files-entry.ts"
 			],
 			"@earendil-works/chord/web": [
 				"./.stage/pi/packages/chord/src/web/index.ts"
@@ -336,5 +330,8 @@
 		"test",
 		".stage/pi/packages/coding-agent/src/utils/highlight-js.d.ts",
 		".stage/pi/packages/coding-agent/src/bun/quickjs-wasm.d.ts"
+	],
+	"exclude": [
+		"src/plugin-host"
 	]
 }

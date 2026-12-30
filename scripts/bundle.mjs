@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // A bundle has its own entry and output, independent of extensions/registry.ts and out/native.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { resolveExtensions } from "./bundle-inputs.mjs";
+import { importPath, resolveExtensions } from "./bundle-inputs.mjs";
+import { manifestText, outputState, publish } from "./owned-dir.mjs";
 import { renderRegistry } from "./gen-static-registry.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -29,43 +29,17 @@ const help = [
 ].join("\n");
 
 function run(script, args = []) {
-	const result = spawnSync(process.execPath, [join(root, "scripts", script), ...args], { cwd: root, stdio: "inherit" });
+	const result = spawnSync(process.execPath, [join(root, "scripts", script), ...args], {
+		// As in plugin.mjs: this build's directory is gone afterwards, so no other build can use its type checker.
+		cwd: root, stdio: "inherit", env: { SCRIPTC_CHECKER_SERVER: "0", ...process.env },
+	});
 	if (result.error) throw result.error;
 	if (result.status !== 0) throw new Error(script + " failed, see diagnostics above");
 }
 
-function within(dir, path) {
-	const rel = relative(dir, path);
-	return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
-}
-
-// Use the checkout's tsconfig and installed Pi modules even for a loose external .ts file.
-// Preserve the enclosing package so relative imports between its subdirectories keep working.
-function importPath(work, file, links) {
-	let target = file;
-	if (!within(root, file)) {
-		let base = dirname(file);
-		for (let dir = base; dir !== dirname(dir); dir = dirname(dir)) {
-			if (fs.existsSync(join(dir, "package.json"))) {
-				base = dir;
-				break;
-			}
-		}
-		// Entries from one package must import shared modules through the same path.
-		if (!links.has(base)) {
-			const link = join(work, "plugin-" + links.size);
-			fs.symlinkSync(base, link, process.platform === "win32" ? "junction" : "dir");
-			links.set(base, link);
-		}
-		target = join(links.get(base), relative(base, file));
-	}
-	const specifier = relative(work, target).split(sep).join("/");
-	return specifier.startsWith("../") ? specifier : "./" + specifier;
-}
-
 function writeEntry(work, extensions) {
 	const links = new Map();
-	const imports = extensions.map(({ name, path }) => ({ name, path: importPath(work, path, links) }));
+	const imports = extensions.map(({ name, path }) => ({ name, path: importPath(root, work, path, links) }));
 	const entry = join(work, "entry.ts");
 	fs.writeFileSync(entry, [
 		'import "../../src/worker/package-dir.ts";',
@@ -78,58 +52,7 @@ function writeEntry(work, extensions) {
 	return entry;
 }
 
-// Only replace a previous distribution if it still contains exactly the files we wrote.
-function manifestText(dir, runtime, extensions) {
-	const info = { schema, runtime, extensions };
-	const hash = createHash("sha256").update(JSON.stringify(info));
-	function visit(path) {
-		const stat = fs.lstatSync(join(dir, path));
-		if (stat.isDirectory()) {
-			hash.update("dir\0" + path + "\0");
-			for (const item of fs.readdirSync(join(dir, path)).sort()) visit(join(path, item));
-		} else if (stat.isFile()) {
-			hash.update("file\0" + path + "\0" + stat.size + "\0").update(fs.readFileSync(join(dir, path)));
-		} else {
-			throw new Error("Unexpected file in bundle: " + path);
-		}
-	}
-	for (const path of fs.readdirSync(dir).sort()) if (path !== "bundle.json") visit(path);
-	return JSON.stringify({ ...info, sha256: hash.digest("hex") }, null, 2) + "\n";
-}
-
-function outputState(dir, cwd) {
-	if (dir === join(root, "out")) throw new Error("Use a subdirectory of out such as --out out/team");
-	const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
-	if (!stat) return null;
-	if (stat.isDirectory() && ![cwd, process.cwd()].some((p) => within(fs.realpathSync(dir), fs.realpathSync(p)))) {
-		if (!fs.readdirSync(dir).length) return "";
-		const marker = join(dir, "bundle.json");
-		if (fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
-			const text = fs.readFileSync(marker, "utf8");
-			try {
-				const previous = JSON.parse(text);
-				if (previous?.schema === schema && text === manifestText(dir, previous.runtime, previous.extensions)) return text;
-			} catch (error) {
-				if (!(error instanceof SyntaxError)) throw error;
-			}
-		}
-	}
-	throw new Error("Refusing to overwrite " + dir + ". Use --out with an empty directory or an unchanged pi-scriptc bundle.");
-}
-
-function publish(build, dist, out, cwd, initial) {
-	const old = join(build, "previous");
-	if (outputState(out, cwd) !== initial) throw new Error("Bundle output changed during the build: " + out);
-	const replace = initial !== null;
-	if (replace) fs.renameSync(out, old);
-	try {
-		fs.renameSync(dist, out);
-	} catch (error) {
-		if (replace) fs.renameSync(old, out);
-		throw error;
-	}
-	if (replace) fs.rmSync(old, { recursive: true });
-}
+const owned = { root, schema, marker: "bundle.json", what: "bundle" };
 
 function main() {
 	const { values, tokens } = parseArgs({
@@ -159,7 +82,7 @@ function main() {
 		for (const entry of extensions) console.log("  " + entry.name + " <- " + entry.path);
 	};
 	if (values["dry-run"]) return showPlan("Would build");
-	const initial = outputState(out, cwd);
+	const initial = outputState(owned, out, cwd);
 	if (!fs.existsSync(join(root, "upstream/pi/node_modules/esbuild"))) {
 		throw new Error("Install Pi dependencies with npm ci --prefix upstream/pi");
 	}
@@ -196,8 +119,8 @@ function main() {
 			fs.rmSync(join(dist, name), { force: true });
 		}
 		const names = extensions.map((e) => e.name);
-		fs.writeFileSync(join(dist, "bundle.json"), manifestText(dist, runtime, names));
-		publish(build, dist, out, cwd, initial);
+		fs.writeFileSync(join(dist, "bundle.json"), manifestText(owned, dist, { runtime, extensions: names }));
+		publish(owned, build, dist, out, cwd, initial);
 		console.log("Built " + join(out, executable) + " with " + names.join(", ") + " enabled");
 	} finally {
 		if (work) fs.rmSync(work, { recursive: true, force: true });

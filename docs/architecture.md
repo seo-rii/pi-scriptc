@@ -5,7 +5,7 @@ intact and applies **small patches and overlays** to a copy of a pinned revision
 a Node bundle with esbuild from the same sources, so the two workers can run side by side on identical inputs.
 
 ```text
-upstream/pi (submodule, 06e5d1f8)          patches/pi/*.patch      overlays/pi/**
+upstream/pi (submodule, 145f6b3a)          patches/pi/*.patch      overlays/pi/**
               \______________________________|_______________________/
                                              v
                           node scripts/stage.mjs  ->  .stage/pi  (+ stage-manifest.json, src/generated/build-info.ts)
@@ -22,7 +22,7 @@ upstream/pi (submodule, 06e5d1f8)          patches/pi/*.patch      overlays/pi/*
 
 | Component | Version | Source |
 | --- | --- | --- |
-| Pi | `06e5d1f818ccee0a4dbd10972918afecc68094eb` | `upstream/pi` submodule |
+| Pi | [1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0) (`145f6b3a1f9239e82e587ad60a17290227ae1b55`) | `upstream/pi` submodule |
 | scriptc | 0.5.2 | `toolchain/package.json`, `toolchain/package-lock.json` |
 | Node for scriptc | 24.24.0 | `toolchain` (scriptc 0.5.2 requires Node 24) |
 | Node for the reference worker and tests | 22.19 or later | System installation |
@@ -37,8 +37,8 @@ start a separate process on demand.
 
 1. Copy `src`, `examples`, `docs` and `package.json` from each package matching `upstream/pi/packages/*` into
    `.stage/pi.next`. Pi normally generates `packages/ai/src/providers/data` from online catalogs and leaves
-   it out of Git. The build uses a pinned copy in `vendor/pi-model-data` so every checkout gets the same
-   catalog. The script links the installed dependencies and applies two sets of small fixes to them.
+   it out of Git. The build uses the [catalog from the matching pi-ai package](../vendor/pi-model-data/README.md)
+   so every checkout gets the same data. The script links the installed dependencies and applies two sets of small fixes to them.
    `patches/deps/declarations.json` changes only `.d.mts` files. Its one fix affects the `'~unsafe'` field of
    TypeBox's `TUnsafe`. `patches/deps/javascript.json` rewrites single expressions without changing their
    result, for both the Node and native builds. Its one fix lets scriptc compile the function in `marked`
@@ -76,7 +76,7 @@ for the execution mode of each command.
 | Extension imports (jiti) | Node sidecar via `ext-sidecar.ts` | jiti and Babel compile TypeScript at runtime. |
 | Extension module resolution | `extension-resolution-sidecar.ts` (patch 0014) | Resolution needs `require.resolve` and the full table of virtual modules. |
 | API registration | `builtin-apis-native.ts` registers `openai-completions`, `openai-responses` and `anthropic-messages` (patch 0015). | Static registration avoids computing dynamic import paths at runtime. |
-| Built-in provider catalog | `providers-all-native.ts` supplies OpenAI and Anthropic chat models. | The pinned JSON lets API key requests run without loading OAuth modules. |
+| Built-in provider catalog | `providers-all-native.ts` supplies OpenAI and Anthropic chat models and OpenAI classifier metadata. | The pinned JSON lets API key requests run without loading OAuth modules. |
 | `compat.ts` re-exports (image generation and legacy aliases) | `compat-surface-native.ts` (patch 0016) | This keeps the full SDK's lazy loaders out of the native dependency tree. |
 | OpenRouter catalog personalization | `openrouter-native.ts` returns the catalog unchanged. | The profile omits the built-in OpenRouter provider. |
 
@@ -119,9 +119,16 @@ TypeBox references only in the copy used for compilation, so those checks appear
 
 The Node worker recursively freezes the parsed model configuration. scriptc cannot apply `Object.freeze`
 to nested objects with dynamic keys such as `modelOverrides`, so the native worker keeps the original
-private and returns a copy from `getProvider()`. When merging lists, it records the first position of each
-chat model in a `Map` and replaces matching IDs in place. If the model and provider settings already supply
-both the API and base URL, the worker can skip the search for defaults in existing models.
+private and returns a copy from `getProvider()`. The catalog indexes each model by its type and ID.
+A chat, image and classifier model can share an ID. A replacement keeps the position of the first
+matching entry. Only chat models can inherit a missing API or base URL from a different model.
+For example, an OpenAI classifier that replaces `gpt-6-luna` inherits `openai-decisions` even when
+the catalog also contains a chat model with that ID.
+
+Patch 0075 checks model types against Pi's built-in API names even when the worker omits the
+implementation. An extension can still supply its own implementation for another model type.
+The native worker streams chat responses. Registering an image or classifier model in the catalog
+does not add native generation or classification support.
 
 Without extensions, the worker reads the model file once at startup. With extensions, Pi checks registration
 conflicts against the initial list. After registration, it reads the file again to pick up extension edits and
@@ -146,16 +153,25 @@ messages. The OpenAI-compatible serializer reuses that merged history and the po
 for the request. Models that support mid-conversation system messages retain the timing of those changes.
 Valid strings pass through unchanged. A regular expression removes unpaired UTF-16 surrogates only when present.
 
-- When the CLI receives `--no-extensions` and no explicit static or dynamic extensions, it can use read-only
-  history. The worker checks which extensions are actually loaded on every request. Extension handlers and
-  ordinary SDK calls still get copies.
-- The agent loop registers `prepareRequest` and `finishTurn` with the function types it expects. This saves
-  scriptc 0.5.2 from converting the whole conversation to dynamic values on every call to adapt the async
+- The CLI sends the history to the model without copying it when nothing can change it: no loaded extension
+  handles `context`, `context_with_system` or `before_provider_request`, and no extension registered a provider
+  with its own `streamSimple`. The worker checks this on every request. Such handlers and ordinary SDK calls still
+  get copies.
+- The session installs its agent-loop hooks (`prepareRequest`, `finishTurn`, `beforeToolCall`, `afterToolCall`,
+  `prepareNextTurnWithContext` and `transformContext`) with the function types the loop expects. This saves
+  scriptc 0.5.2 from converting the whole conversation to dynamic values on every call to adapt the
   implementations' return types.
 - The compaction check can skip rebuilding history when the last successful response came from the same
   model, contains usage data and falls within the compaction threshold and context limit, provided the
   session has no edits or earlier compactions. Errors, length limits, missing usage, edits and previous
   compactions still trigger the full check.
+- `openai-lite` serializes the message list of a Chat Completions request separately from the other members.
+  The request type has an index signature for provider-specific fields, and scriptc 0.5.2 copies such a record,
+  with everything in it, into a dynamic object before it serializes the values. The request text is the same.
+  For 900 messages (77 KB), serialization takes 0.27 ms instead of 0.98 ms. In 500-turn RPC sessions on Linux x64
+  (6 per build), median latency fell from 5.77 to 4.79 ms with the standard worker and from 5.38 to 4.54 ms with
+  the PGO worker. For turns 401–500 it fell from 9.91 to 7.02 ms and from 8.94 to 6.39 ms. The two workers were
+  measured in separate runs, so these figures do not compare standard with PGO.
 
 The [history regression tests](../test/rpc-history.test.mjs) cover tool overrides, extension edits to messages,
 usage and compaction boundaries, and Unicode preservation. The [long-session benchmarks](benchmark.md#comparing-the-baseline-standard-and-pgo-builds)
@@ -174,14 +190,25 @@ pages the system needs to load on startup and during tool calls.
    settings directories. In print mode, the worker writes a file containing Korean text. In RPC mode, it
    resumes the same session, reads the file and edits it. Then it opens a 24-turn conversation in a
    pseudoterminal, once per renderer. The fullscreen session types, scrolls, opens a completion list and
-   streams a Markdown reply. The `regular` session also runs tools. Training uses separate inputs from the
-   benchmarks and disables automatic extension loading and project context files.
-   A build without a terminal skips the two terminal sessions.
-3. Verify the responses and file contents, merge the four processes' profiles and build the final executable
-   with `--profile-use`. Drawing the terminal adds up to about 45 times the counts of print and RPC, so their
-   profiles are merged 48 times each. The default build uses [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER`
-   to override the compiler driver. The choice of linker can affect memory measurements.
-4. Remove the temporary directory whether the build succeeds or fails. The distributed worker needs neither
+   streams a Markdown reply. The `regular` session also runs tools. A headless build skips both terminal
+   sessions. Training disables extension discovery and project context files.
+3. On full and headless builds, load [one explicit extension](../test/fixtures/extensions/route-label.ts)
+   via the freshly built Node host. The worker has an empty search path. The trainer supplies absolute
+   paths to Node and the host, checks the extension list and verifies the system prompt change, tool
+   result and final event. This exercises the native side of extension loading and communication.
+   Only the instrumented worker emits a profile. The two no-Node variants omit this step.
+   With `--pgo --pgo-native-plugin`, every variant also runs the same fixture as a separately compiled
+   plugin. The trainer gives it an empty search path and unavailable Node and host paths. It verifies the
+   native route in the run manifest, the tool result and the prompt hook. This adds one profile with weight
+   48, including on a no-Node build. The plugin is a regular uninstrumented build in the temporary directory.
+   The benchmark reserves `word-count` and `protected-paths` for evaluation.
+4. Check the number of profiles, merge them and build the final executable with `--profile-use`. By default the full
+   build collects five profiles, headless three, no-node four and headless-no-node two. Drawing the
+   terminal produces about 45 times the counts of print and RPC. Each terminal profile gets weight 1.
+   Print, RPC and the extension session each get weight 48. The default build uses
+   [Clang and LLD](../scripts/link-lld.sh). Set `SCRIPTC_LINKER` to override the compiler driver.
+   The choice of linker can affect memory measurements.
+5. Remove the temporary directory whether the build succeeds or fails. The distributed worker needs neither
    the profile nor the training server.
 
 Each patch's filename and contents explain the change. The [scriptc findings](scriptc-findings.md) document
@@ -191,7 +218,8 @@ the compiler and runtime behavior behind the patches.
 
 `src/worker/main.ts` implements the interactive, print, JSON and RPC paths of Pi's `main()`. It calls Pi's own session
 services, model resolver, resource loader, extension runner and output modes. If the first argument is
-`bundle`, `src/worker/bundle.ts` runs the build script before Pi parses the arguments. The worker also
+`bundle` or `plugin`, `src/worker/build-tools.ts` runs the build script before Pi parses the arguments.
+`src/worker/packages.ts` handles `install`, `remove` and `list` with Pi's package manager. The worker also
 accepts three extra flags.
 
 - `--static-extensions all|none|a,b` selects static extensions. Regular builds default to `none` and custom
@@ -310,7 +338,7 @@ Pull requests that change the release scripts run the same builds and tests with
 
 ## Extensions
 
-The [extension guide](plugins.md) covers both loading paths for the headless worker.
+The [extension guide](plugins.md) covers the first two loading paths, [native-plugins.md](native-plugins.md) the third.
 
 - **Static extensions (E1/E2).** A regular build generates `extensions/registry.ts` from `extensions/static.json`.
   With [`bundle`](plugins.md#build-a-worker-with-your-extensions), `scripts/bundle.mjs` resolves the requested
@@ -321,3 +349,11 @@ The [extension guide](plugins.md) covers both loading paths for the headless wor
   loader delegates module imports to a Node sidecar (`pi-ext-host.mjs`) running jiti. The sidecar registers
   the extension's handlers, tools and commands through the native `pi.*` API. Pi's runner controls ordering,
   blocking, result changes and `/reload`.
+- **Native plugins.** `plugin build` compiles extensions into a directory with an executable that speaks the sidecar's
+  protocol. The loader finds it in the same ways as a dynamic extension. `native-plugin.ts` reads the manifest beside
+  it, and the same `ext-sidecar.ts` registers what the manifest lists and starts the executable with the first call.
+
+Patch 0079 separates a session reload from reuse of a cached factory. When Pi clears the resource loader's
+extension cache, the worker replaces the host map, including the Node host. A session replacement creates
+a new loader, so the worker also resets the cache and hosts when creating the replacement runtime. See the
+[reload sequence](plugins.md#how-the-native-process-uses-it) for commands that invoke `ctx.reload()` themselves.

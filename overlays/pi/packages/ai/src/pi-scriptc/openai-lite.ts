@@ -316,6 +316,28 @@ class APIPromise<T> {
 	}
 }
 
+/**
+ * Serialize a native chat request. The params type has an index signature, and scriptc copies such a record, with
+ * everything in it, into a dynamic object before it serializes the values. The message list grows with the
+ * conversation, so it is serialized on its own and only the other members are copied.
+ */
+export function stringifyChatParams(params: RealCreateParamsStreaming): string {
+	const { messages, ...rest } = params;
+	// A payload hook can replace the request with one without a message list.
+	if (!Array.isArray(messages)) return stringifyDynamic(params);
+	const tail = stringifyDynamic(rest);
+	return `{"messages":${stringifyDynamic(messages)}${tail === "{}" ? "}" : `,${tail.slice(1)}`}`;
+}
+
+/**
+ * Serialize a value as `unknown`. The serializer that scriptc 0.5.2 generates for the declared type of the messages
+ * also covers every type that converts to a part of it anywhere in the program. In the worker these include tool
+ * definitions, whose optional functions it rejects (SC3001).
+ */
+function stringifyDynamic(value: unknown): string {
+	return JSON.stringify(value);
+}
+
 class Completions {
 	private readonly client: OpenAI;
 
@@ -328,7 +350,9 @@ class Completions {
 	}
 
 	private async post(params: RealCreateParamsStreaming, options?: RequestOptions): Promise<StreamWithResponse<ChatCompletionChunk>> {
-		const result = await this.client.postStream("/chat/completions", params, options);
+		// Node payload hooks can define toJSON on the request or depend on the "messages" property key.
+		const body = process.env.PI_SCRIPTC_NATIVE === "1" ? stringifyChatParams(params) : stringifyDynamic(params);
+		const result = await this.client.postStream("/chat/completions", body, options);
 		return { data: result.data.iterate() as AsyncGenerator<ChatCompletionChunk>, response: result.response };
 	}
 }
@@ -345,7 +369,7 @@ class Responses {
 	}
 
 	private async post(params: ResponseCreateParamsStreaming, options?: RequestOptions): Promise<StreamWithResponse<ResponseStreamEvent>> {
-		const result = await this.client.postStream("/responses", params, options);
+		const result = await this.client.postStream("/responses", stringifyDynamic(params), options);
 		return { data: result.data.iterate() as AsyncGenerator<ResponseStreamEvent>, response: result.response };
 	}
 }
@@ -402,7 +426,7 @@ class OpenAI {
 		return `${base}${path}`;
 	}
 
-	async postStream(path: string, body: unknown, options?: RequestOptions): Promise<{ data: ChunkStream; response: Response }> {
+	async postStream(path: string, body: string, options?: RequestOptions): Promise<{ data: ChunkStream; response: Response }> {
 		const signal = options?.signal;
 		if (signal?.aborted) throw new APIUserAbortError();
 		const controller = new AbortController();
@@ -423,7 +447,7 @@ class OpenAI {
 			response = await doFetch(this.buildUrl(path), {
 				method: "POST",
 				headers: this.buildHeaders(),
-				body: JSON.stringify(body),
+				body,
 				signal: controller.signal,
 			});
 		} catch (error) {

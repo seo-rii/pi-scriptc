@@ -31,9 +31,13 @@ export default function edge(pi) {
 	});
 
 	// Reports what the extension can see of the model catalog and the bus.
-	let signals = [];
-	pi.events.on("edge:signal", (data = { defaulted: true }) => {
-		signals.push(data);
+	const signals = [];
+	// This scenario emits once. An external host needs a round trip through the worker's bus.
+	const signalReceived = new Promise((resolve) => {
+		pi.events.on("edge:signal", (data = { defaulted: true }) => {
+			signals.push(data);
+			resolve();
+		});
 	});
 	pi.registerTool({
 		name: "edge_state",
@@ -42,7 +46,7 @@ export default function edge(pi) {
 		parameters: objectSchema({}),
 		async execute(_id, _params, _signal, _onUpdate, ctx) {
 			pi.events.emit("edge:signal", undefined);
-			await new Promise((resolve) => setTimeout(resolve, 50));
+			await signalReceived;
 			const found = ctx.modelRegistry.find("edge-provider", "edge-model");
 			const state = {
 				catalogHasEdgeModel: found?.id === "edge-model",

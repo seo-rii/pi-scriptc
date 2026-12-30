@@ -7,7 +7,9 @@ import math
 import os
 import platform
 import resource
+import runpy
 import shutil
+import signal
 import statistics
 import sys
 import tempfile
@@ -20,6 +22,7 @@ from pathlib import Path
 WORKER = Path("/native/pi-native")
 INPUTS = Path("/bench/worker-scenarios.json")
 REPORT = Path("/report/report.json")
+MEMORY_PROBE = Path("/bench/memory.py")
 RSS_INTERVAL_MS = 5
 RPC_PADDING_CHARS = 128
 
@@ -101,6 +104,17 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path != "/v1/chat/completions" or index > len(self.server.responses):
             self.send_error(400, "Unexpected fixture request")
             return
+        # Only the separate memory pass waits for a sample. A short-lived host can
+        # otherwise finish between polls, even when the worker used it successfully.
+        checkpoint = getattr(self.server, "checkpoint", None)
+        if checkpoint is not None:
+            checkpoint.touch(exist_ok=False)
+            deadline = time.monotonic() + 10
+            while checkpoint.exists():
+                if time.monotonic() >= deadline:
+                    self.send_error(500, "Memory probe did not acknowledge request")
+                    return
+                time.sleep(.001)
         body = self.server.responses[index - 1]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -148,6 +162,26 @@ async def monitor_rss(proc):
     return peak
 
 
+def plugin_probe_interval():
+    """Use the same probe as the Linux x64 plugin comparison when the kernel permits it."""
+    if platform.machine() != "x86_64" or not os.access("/proc/self/smaps_rollup", os.R_OK):
+        return None
+    probe = runpy.run_path(str(MEMORY_PROBE))
+    try:
+        if probe["shares_vm"](os.getpid(), os.getpid()):
+            return probe["INTERVAL_MS"]
+    except OSError:
+        pass  # Some containers deny kcmp. Label the fallback explicitly in the report.
+    return None
+
+
+def memory_summary(steps):
+    # Sequential session steps have independent peaks. Sum only CPU time and observation counts.
+    peaks = {key: max(s["peakKiB"][key] for s in steps) for key in steps[0]["peakKiB"]}
+    counts = {key: sum(s[key] for s in steps) for key in ("observations", "excluded", "duplicateVM", "cpuMs")}
+    return dict(peakKiB=peaks, **counts)
+
+
 async def exchange(proc, rpc):
     # For RPC, consume each turn before sending the next prompt. Never match a previous settled event.
     lines, turns = [], []
@@ -169,7 +203,7 @@ async def exchange(proc, rpc):
     return b"".join(lines).decode(), turns
 
 
-async def launch(work, args, rpc, worker):
+async def launch(work, args, rpc, worker, *, watch_rss=True, probe=None):
     # Use a fresh agent dir per scenario and an explicit nonexistent Node executable even inside bwrap.
     env = dict(PATH="/empty", HOME=str(work), LANG="C.UTF-8", PI_OFFLINE="1", NO_COLOR="1",
                PI_CODING_AGENT_DIR=str(work / "agent"), PI_SCRIPTC_NODE="/empty/node")
@@ -177,29 +211,38 @@ async def launch(work, args, rpc, worker):
     manifest.unlink(missing_ok=True)
     argv = [worker, "--no-extensions", "--run-manifest", manifest, "--provider", "fixture",
             "--model", "fixture-model", *args]
+    if probe:
+        argv = [sys.executable, "-ISB", MEMORY_PROBE, probe, *argv]
     with tempfile.TemporaryFile() as errors:
         start = time.perf_counter_ns()
         proc = await asyncio.create_subprocess_exec(
-            *argv, env=env, cwd=work / "cwd", stdin=asyncio.subprocess.PIPE,
+            *argv, env=env, cwd=work / "cwd", start_new_session=bool(probe), stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=errors)
-        monitor = asyncio.create_task(monitor_rss(proc))
+        monitor = asyncio.create_task(monitor_rss(proc)) if watch_rss and not probe else None
         try:
             stdout, rpc_ms = await asyncio.wait_for(exchange(proc, rpc), timeout=max(60, len(rpc)))
             wall_ms = elapsed(start)
         finally:
             if proc.returncode is None:
-                proc.kill()
+                if probe:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
                 await proc.wait()
-            peak = await monitor
+            peak = await monitor if monitor else 0
         if proc.returncode:
             errors.seek(0)
             raise ValueError(f"worker exit {proc.returncode}: {errors.read(800).decode(errors='replace')}")
-        check(peak > 0, "no worker RSS sample from /proc")
+        if monitor:
+            check(peak > 0, "no worker RSS sample from /proc")
     info = json.loads(manifest.read_text())
     check(info["runtime"] == "native" and info["nodeVersion"] is None and info["nodeIslands"] == [],
           "unexpected worker runtime")
     ext = info["extensions"]
-    check(ext["dynamic"] == [] and ext["dynamicHost"] is None, "dynamic extension requested")
+    if "-e" in args:
+        check(ext["dynamic"] == ["/plugin"], "expected the native plugin")
+    else:
+        check(ext["dynamic"] == [] and ext["dynamicHost"] is None, "dynamic extension requested")
     check(ext["static"] == (["word-count"] if "--static-extensions" in args else []), "wrong static extensions")
     build = {key: info["build"][key] for key in ("stageDigest", "scriptcVersion", "upstreamSha")}
     return stdout, wall_ms, rpc_ms, peak, dict(build, piVersion=info["piVersion"])
@@ -224,7 +267,7 @@ def validate(name, case, outputs, requests, work):
     tools = [e for e in records if e["type"] == "tool_execution_end"]
     expected = [tool["name"] for turn in case["turns"] for tool in turn.get("toolCalls", [])]
     check([(e["toolName"], e["isError"]) for e in tools] == [(t, False) for t in expected], "tool failure")
-    if name == "basic-static-tool":
+    if name in ("basic-static-tool", "basic-native-plugin"):
         check("prefer it to estimating" in json.dumps(requests[0]), "word-count hook missing")
         check([e["result"]["content"][0]["text"] for e in tools]
               == ["4 words, 2 lines, 18 characters", "hello from the fixture\n"], "wrong tool results")
@@ -256,7 +299,7 @@ def fixture_models(count):
             for i in range(count)]
 
 
-async def sample(server, name, case, worker=WORKER, catalog_size=1):
+async def sample(server, name, case, worker=WORKER, catalog_size=1, *, watch_rss=True, memory_steps=None):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / "cwd").mkdir()
@@ -269,9 +312,21 @@ async def sample(server, name, case, worker=WORKER, catalog_size=1):
         server.requests = []
         outputs, times, identity = [], [], None
         peak = 0
-        for step in case.get("steps", [case]):
+        for index, step in enumerate(case.get("steps", [case])):
             args = [arg.replace("{sessionDir}", str(work / "sessions")) for arg in step["args"]]
-            stdout, wall, rpc_ms, step_peak, build = await launch(work, args, step.get("rpc", []), worker)
+            probe = work / f"memory-{index}.json" if memory_steps is not None else None
+            before = len(server.requests)
+            server.checkpoint = Path(str(probe) + ".request") if probe else None
+            try:
+                stdout, wall, rpc_ms, step_peak, build = await launch(
+                    work, args, step.get("rpc", []), worker, watch_rss=watch_rss, probe=probe)
+            finally:
+                server.checkpoint = None
+            if probe:
+                data = json.loads(probe.read_bytes())
+                check(len(data["requestsKiB"]) == len(server.requests) - before, "missing model request sample")
+                memory_steps.append(data)
+                step_peak = data["peakKiB"]["Rss"]
             # Session steps run sequentially. RPC has a single lifetime peak including the first prompt.
             peak = max(peak, step_peak)
             check(identity is None or identity == build, "worker changed across steps")
@@ -326,7 +381,7 @@ def compare_builds(row):
             stats[key] = sum(a > b for a, b in zip(before[metric]["samples"], stats[metric]["samples"], strict=True))
 
 
-async def measure_case(server, name, case, args, workers, order):
+async def measure_case(server, name, case, args, workers, order, plugin_exe=None):
     server.history = case.get("history")
     server.responses = [sse(t, i) for i, t in enumerate(case["turns"], 1)]
     samples = {label: [] for label in workers}
@@ -337,7 +392,7 @@ async def measure_case(server, name, case, args, workers, order):
             path = Path("/", label, "pi-native")
             try:
                 start_cpu = worker_cpu_ms() if args.compare_builds else 0
-                times, peak, build = await sample(server, name, case, path, args.catalog_size)
+                times, peak, build = await sample(server, name, case, path, args.catalog_size, watch_rss=not plugin_exe)
                 if args.compare_builds and i >= 0:
                     cpu_ms[label].append(worker_cpu_ms() - start_cpu)
                 check(workers[label].setdefault("build", build) == build, "worker build changed")
@@ -346,7 +401,8 @@ async def measure_case(server, name, case, args, workers, order):
                 raise ValueError(f"{name} {label} {phase}: {error}") from error
             if i >= 0:
                 samples[label].extend(times)
-                peaks[label].append(peak)
+                if not plugin_exe:
+                    peaks[label].append(peak)
         if args.compare_builds and i == -args.warmup:
             for key in ("upstreamSha", "scriptcVersion", "piVersion"):
                 check(len({w["build"][key] for w in workers.values()}) == 1, f"different {key}")
@@ -354,14 +410,34 @@ async def measure_case(server, name, case, args, workers, order):
     row = dict(name=name, metric="rpc-turn" if name == "rpc-warm" else "worker-wall")
     for label in workers:
         stats = row[label] = summarize(samples[label])
+        if plugin_exe:
+            # Use the same measurement method for all controls in a --plugin report.
+            expected = [plugin_exe] if name == "basic-native-plugin" else []
+            stats["memorySamples"] = []
+            for i in range(args.runs):
+                steps = []
+                try:
+                    _, peak, build = await sample(server, name, case, WORKER, args.catalog_size, memory_steps=steps)
+                    check(build == workers[label]["build"], "worker build changed")
+                    for step in steps:
+                        check(step["hosts"] == expected, f"unexpected plugin processes: {step['hosts']}")
+                except Exception as error:
+                    raise ValueError(f"{name} memory run {i + 1}: {error}") from error
+                stats["memorySamples"].append(memory_summary(steps))
+                peaks[label].append(peak)
+            stats["peakPssKiB"] = distribution([s["peakKiB"]["Pss"] for s in stats["memorySamples"]])
+            stats["peakRawRssKiB"] = distribution([s["peakKiB"]["RawRss"] for s in stats["memorySamples"]])
         rss = stats["peakRssKiB"] = distribution(peaks[label])
         if args.compare_builds:
             cost = stats["sampleCpuMs"] = distribution(cpu_ms[label])
             print(f"{name:<21} {label:<8} {stats['medianMs']:>7.2f} / {stats['p95Ms']:<8.2f}"
                   f"  {rss['median'] / 1024:>13.2f}  {cost['median']:>8.2f}", flush=True)
         else:
+            extra = ""
+            if plugin_exe:
+                extra = f"  {stats['peakPssKiB']['median'] / 1024:>10.2f}  {stats['peakRawRssKiB']['median'] / 1024:>14.2f}"
             print(f"{name:<21} {len(samples[label]):>7}  {stats['medianMs']:>9.2f} / {stats['p95Ms']:<10.2f}"
-                  f"  {rss['median'] / 1024:>9.2f} / {rss['p95'] / 1024:.2f}", flush=True)
+                  f"  {rss['median'] / 1024:>9.2f} / {rss['p95'] / 1024:.2f}{extra}", flush=True)
     if args.compare_builds:
         compare_builds(row)
     return row
@@ -377,6 +453,21 @@ async def bench(server, args, cases):
                   memory=dict(source="linux-procfs", intervalMs=RSS_INTERVAL_MS, scope="worker-process-tree"),
                   isolation=dict(nodeOnPath=False, extensionHost=False, autoExtensions=False, network="loopback"),
                   fixturesSha256=digest(INPUTS), catalogSize=args.catalog_size)
+    plugin_exe = None
+    if args.plugin:
+        plugin = Path("/plugin")
+        manifest = json.loads((plugin / "pi-plugin.json").read_text())
+        report["plugin"] = dict(bytes=sum(p.stat().st_size for p in plugin.rglob("*") if p.is_file()),
+                                sha256=digest(plugin / manifest["executable"]), names=[Path(p["entry"]).stem for p in manifest["plugins"]])
+        interval = plugin_probe_interval()
+        if interval:
+            plugin_exe = str((plugin / manifest["executable"]).resolve())
+            report["memory"].update(source="smaps_rollup", intervalMs=interval, separatePass=True,
+                                    deduplication="KCMP_VM", probeSha256=digest(MEMORY_PROBE))
+        else:
+            report["memory"].update(separatePass=False, deduplication=None)
+            print("Warning: detailed memory probe unavailable. Reporting raw RSS, which can count a shared address space twice.",
+                  file=sys.stderr)
     if args.rpc_turns is not None:
         report.update(rpcTurns=args.rpc_turns, rpcPaddingChars=RPC_PADDING_CHARS)
     labels = ["before", "regular", "pgo"] if args.compare_builds else ["native"]
@@ -399,9 +490,10 @@ async def bench(server, args, cases):
                                scope="all workers per sample, including first RPC prompt and shutdown"))
         print("Scenario              Build     Median / p95 (ms)  Peak RSS (MiB)  CPU (ms)")
     else:
-        print("Scenario              Samples  Native median / p95 (ms)  Peak RSS median / p95 (MiB)")
+        extra = "  Median peak PSS / raw RSS (MiB)" if plugin_exe else ""
+        print("Scenario              Samples  Native median / p95 (ms)  Peak RSS median / p95 (MiB)" + extra)
     for name in dict.fromkeys(args.scenario or cases):
-        row = await measure_case(server, name, cases[name], args, workers, order)
+        row = await measure_case(server, name, cases[name], args, workers, order, plugin_exe)
         report["scenarios"].append(row)
     if not args.compare_builds:
         report["worker"] = workers["native"]
@@ -411,8 +503,15 @@ async def bench(server, args, cases):
     return report
 
 
+def with_plugin(cases):
+    """The static tool's workload, with the same extension as a separately compiled plugin."""
+    static = cases["basic-static-tool"]
+    at = static["args"].index("--static-extensions")
+    return {**cases, "basic-native-plugin": dict(static, args=static["args"][:at] + ["-e", "/plugin"] + static["args"][at + 2:])}
+
+
 def main():
-    cases = json.loads(INPUTS.read_text())
+    cases = with_plugin(json.loads(INPUTS.read_text()))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=20)
     parser.add_argument("--warmup", type=int, default=2)
@@ -421,10 +520,18 @@ def main():
     parser.add_argument("--rpc-turns", type=int, help="Run rpc-warm with N prompts per session, including the first.")
     parser.add_argument("--compare-builds", action="store_true",
                         help="Pass --compare-builds BEFORE REGULAR PGO first to the shell script (three output dirs).")
+    parser.add_argument("--plugin", action="store_true",
+                        help="Pass --plugin DIR first to the shell script, a word-count plugin. Runs basic-native-plugin.")
     args = parser.parse_args()
+    if not args.plugin:
+        del cases["basic-native-plugin"]
+        if "basic-native-plugin" in (args.scenario or []):
+            parser.error("basic-native-plugin needs --plugin")
+    elif args.compare_builds:
+        parser.error("--plugin does not compare builds")
     if args.runs < 1 or args.warmup < 0:
         parser.error("--runs must be positive and --warmup nonnegative")
-    output = REPORT.with_name("comparison.json") if args.compare_builds else REPORT
+    output = REPORT.with_name("comparison.json" if args.compare_builds else "plugin.json" if args.plugin else REPORT.name)
     if args.catalog_size < 1:
         parser.error("--catalog-size must be positive")
     if args.catalog_size != 1:

@@ -172,6 +172,22 @@ This review covered reachable code. Extensions that introduce the same pattern a
 the issue again. In small reproductions the warning points to the exact line, so a temporary `zz-*.ts`
 entry point can check a suspected site in a few seconds.
 
+### 1.7 A callback stored through a wider function type converts its arguments on every call
+
+Pi's session assigns closures to the agent's hooks, for example
+`this.agent.beforeToolCall = (context) => this._beforeToolCall(context)`. The closure returns a promise, while the field
+also allows a plain value. In the full program, scriptc 0.5.2 stores such a closure behind an adapter that takes dynamic
+values. **Each call then converts all arguments, here the whole transcript, to dynamic values and back.** Results are correct,
+but with a small plugin a tool call took 0.7 ms at the start of a session and 4.1 ms after 150 requests.
+
+- `perf` attributed 23% of the time in the second half of such a session to the adapters of `beforeToolCall` and
+  `afterToolCall`.
+- Patches 0042 and 0078 pass every such closure through `asLoopHook<T>(hook: T): T` with the field's type as `T`. The
+  compiled code then calls it directly. After patch 0078 a tool call took 0.9 ms after 150 requests, and the whole
+  request fell from 20.6 to 13.7 ms.
+- A small program with the same agent loop and 3,000 messages calls the hooks directly with and without the helper
+  (0.01 ms per call). As in section 1.3, the outcome depends on the whole program, so check new hooks with a profile.
+
 ## 2. Observable runtime differences
 
 | ID | Observation | Impact | Handling |
@@ -204,6 +220,9 @@ different form of the same API can change the diagnostic or compile successfully
 | `in Object.prototype` | Build error | Schema compiler | Patch 0003 uses a list of names. |
 | Aliasing a wide record through assignment | SC2021 | Cost calculation tiers | Patch 0005 copies the required values. |
 | Union conversions | SC2003 | Cache control and ls stat | Check for null and use a wrapper. |
+| `JSON.stringify` of a declared type, when a part of it has the shape of a type that other values are narrowed to | SC3001 (`jsonStringify:func`), only in the full worker | Messages of a Chat Completions request | The generated serializer also covers the wider source types, here tool definitions with an optional function. `openai-lite` passes the value as `unknown`. |
+| Conditional spread of a partial classifier record | SC2002 | Pi 1.12 `nonChatModelFromJson` | Patch 0072 builds the classifier first and adds `compat` only if the provider or model supplies it. Model fields take precedence. |
+| Collecting the chat, image and classifier override maps in one array | SC2003 | Pi 1.12 `applyModelsJson` | Patch 0072 tests each map for keys separately, preserving the check for an empty provider. |
 | `readline.createInterface` on child stdout | Requires an island | grep and find | Patch 0011 and `line-reader.ts`. |
 | CommonJS `require` and `createRequire` | SC8005 (requires an island) | provider-env and the extension loader | Patches 0010 and 0014. |
 | `worker_threads` | Requires an island | Image resize worker | The [image-resize.ts overlay](../overlays/pi/packages/coding-agent/src/utils/image-resize.ts) checks images in process and starts a Node helper only for resizing or conversion. |
@@ -230,6 +249,8 @@ different form of the same API can change the diagnostic or compile successfully
 | --- | --- | --- |
 | `undefined is not representable in a Theme slot` | The global theme before initialization | Patch 0008. |
 | `undefined is not representable in the target union` | The `ctx` argument in `tool-definition-wrapper.ts` | Patch 0008 casts to a signature with an optional `ctx`. |
+| `undefined is not representable in the target union` | Converting a `models.json` image entry to the image or classifier union reads the classifier's required `contextWindow`. | Patch 0073 keeps the validated value as `unknown` until the type check, then casts it to the narrowed type. |
+| Process exit during `structuredClone` in a release build | `ModelConfig.getProvider` copies a typed provider containing `imageModelOverrides` or `classifierModelOverrides`. An empty map is sufficient. | Patch 0074 keeps the validated JSON untyped until after the copy. The schema checker still runs before storing any provider. [The RPC tests](../test/native-catalog.test.mjs) exercise the compiled worker with empty and populated maps. |
 | `expected object at $.~unsafe, got null` (at startup, in `Type.Optional(ThinkingLevelMapSchema)` in `model-config.ts`) | TypeBox declares `'~unsafe': T` in `TUnsafe<T>`, but `Unsafe()` stores `null`. The native runtime checks the declared field type. | `patches/deps/declarations.json` changes only the installed TypeBox declaration to `T \| null`, leaving the JavaScript intact. The `scriptc types patch` selector syntax cannot express a member name containing `~` (`'TUnsafe.~unsafe' is not a selector`). |
 
 ### 4.1 JSON values and checked casts in the sidecar
@@ -285,7 +306,8 @@ with a reviewed list, and [cli-host.test.mjs](../test/cli-host.test.mjs) renders
 Reopening a long session in `regular` mode was slow in the native terminal. The output writer appended each
 line to one string and read its `length` to keep chunks below 1 MiB, which is quadratic here (D11). Patch 0068
 counts the pieces instead. It also reads the previous frame's fields once per frame, because every line of the
-transcript passes through those loops. Patch 0069 builds a container's line array only after a child changed.
+transcript passes through those loops. Pi 1.12.0 reuses unchanged child output and joins nested containers
+on demand, replacing patch 0069.
 [tui-render.test.mjs](../test/tui-render.test.mjs) checks the bytes written for large, changed and unchanged frames.
 
 ### 4.3 Handing the terminal back to the editor
@@ -456,3 +478,78 @@ Earlier `windows-latest` CI runs, before the overlay, verified the bundled Node 
 build of `ignore-lite`. The Windows matrix job still checks that building the native worker on a Windows
 host fails only with the known errors listed above. If a toolchain update makes the build succeed or
 introduces a new error, the step fails to flag that change.
+
+## 8. Compiling extensions separately
+
+[native-plugins.md](native-plugins.md) describes the result: a separate executable per plugin directory. This section has
+the evidence for that choice and for what scriptc would need to offer more. It was checked against scriptc 0.5.2, which
+this repository pins, the published 0.6.0, and the source of 0.6.1 and of the canary at `38f957a` (2026-12-28).
+
+### 8.1 Which parts exist upstream?
+
+**No version loads a separately compiled TypeScript module at run time.** `import()` needs a finite set of modules that
+the build knows. A path from `process.argv` gives `SC1090` in 0.5.2 and in 0.6.0
+([computed-import.ts](../test/scriptc-repros/computed-import.ts)). Choosing between two literal paths works, also after
+the source files are gone, but a new candidate requires another build.
+
+| Upstream work | Kind | Use for plugins |
+| --- | --- | --- |
+| [Compilation units](https://github.com/vercel-labs/scriptc/pull/4251), [merged shard output](https://github.com/vercel-labs/scriptc/pull/4954), [reused lowered IR](https://github.com/vercel-labs/scriptc/pull/5426) | build time | Faster rebuilds of one program whose modules are all known. No unit can be loaded or exchanged later. |
+| [Host-driven event loop](https://github.com/vercel-labs/scriptc/pull/5133) for libraries | run time, canary only | A library may export async functions and call async host operations. It refuses child processes, sockets and streams with `SC4005`, so `pi.exec` and most tools do not compile. |
+| [Runtime `require` backed by Node](https://github.com/vercel-labs/scriptc/pull/2629), [module RFC](https://github.com/vercel-labs/scriptc/pull/5044) | proposals, open | Would need Node or a stable module format. |
+| [Node-API addons](https://github.com/vercel-labs/scriptc/pull/5315) with `process.dlopen` | run time, 0.6.1 | Loads C addons into a compiled program. It does not make scriptc output such an addon. |
+
+So the plugin builder uses only released features: one more executable, pipes and JSON. It duplicates none of the above
+and can switch to a library when the restrictions of the host-driven loop fall away.
+
+### 8.2 Can the worker stay compiled?
+
+Two small Linux experiments used a synchronous function taking a UTF-8 string and returning a number.
+The two implementations counted words and lines. These were ABI tests with toy hosts.
+
+- **At installation time**, compile the host with `--ffi` and `--print=native-link-info` and the plugin
+  with `--lib --profile`. Relinking the same host object with either archive worked. Each
+  [program object](https://github.com/vercel-labs/scriptc/blob/v0.5.2/docs/content/docs/native-objects.mdx)
+  defines `main`, so use library mode for the second entry. An installer would need a matching
+  target toolchain, runtime pack and link recipe.
+- **At process startup**, a small C bridge loaded either shared library via `dlopen` and looked up
+  the declared entry points. The same host binary ran each implementation without Node or TypeScript
+  sources. A third library advertised an incompatible ABI and was rejected before calling the
+  plugin's initialization function. Native code runs with the host's privileges. A version check
+  provides compatibility information only. Use trusted inputs.
+
+With [`abi.localize_runtime`](https://github.com/vercel-labs/scriptc/blob/v0.5.2/packages/compiler/src/library/library-profile.ts#L99-L126),
+each library owns its allocator and runtime state. A single process can still contain multiple runtimes. A shared
+library by itself provides no guarantee of a lower memory footprint.
+
+Compiling the original [word-count extension](../extensions/static/word-count.ts) into a library failed with `SC4005` at
+its async `execute` method. The pinned compiler enforces an
+[async-free library graph](https://github.com/vercel-labs/scriptc/blob/v0.5.2/packages/compiler/src/library/ir-policy.ts#L5-L14).
+Every Pi tool has an async `execute`.
+
+### 8.3 What belongs to scriptc, and what to Pi?
+
+A loader for compiled plugins has a part that any scriptc program could use. **scriptc** could own target and ABI checks,
+module identity, typed entry points, ownership and lifetimes of buffers, operation ids, cancellation and shutdown.
+**Pi** keeps the meaning: event order, permissions, session state, which context fields a call needs, and what a tool
+result is. This repository now has the Pi part in a form that does not depend on the transport:
+[core.ts](../src/ext-host/core.ts) serves the same requests in the Node host and in a native plugin. A library with a
+host-driven loop could be a third entry point, with the messages passed as buffers instead of lines on a pipe.
+
+### 8.4 What would let more extensions compile?
+
+These came up while compiling Pi's 78 examples. Each has a reproduction that behaves the same in 0.5.2 and 0.6.0.
+
+| Gap | Seen in | Handled by |
+| --- | --- | --- |
+| Cast from a recursive JSON union to a record, `SC2003` ([repro](../test/scriptc-repros/json-union-cast.ts)) | extensions that read `details` or session entries | the builder inserts a conversion to `unknown` |
+| `import.meta.url` is the source path on the build machine ([repro](../test/scriptc-repros/import-meta-moved.ts)) | extensions that read their own files | the builder replaces it. `--asset` copies the files |
+| `execFile` without a callback, `SC1090` ([repro](../test/scriptc-repros/execfile-no-callback.ts)) | `notify` | — |
+| `data.toString().split()` on an `any` listener parameter, `SC1090` ([repro](../test/scriptc-repros/pop-any-lines.ts)) | `subagent` | — |
+| `module.createRequire`, `SC2020` ([repro](../test/scriptc-repros/create-require.ts)) | `doom-overlay` | — |
+| Conversion to a union without a common discriminant takes the first member that fits (section 1.3c) | `ToolCallEvent`, `ToolResultEvent` | [plugin-types.mjs](../scripts/plugin-types.mjs) generates a `switch` over the tool name |
+| A barrel import compiles and initializes every module behind it | every extension | the builder imports each function from the module that declares it |
+
+Also useful would be a way to end the type checker that a build leaves running. It holds 0.5 to 1.6 GiB for ten minutes,
+for the next build in the same directory. The plugin and bundle builders turn it off with `SCRIPTC_CHECKER_SERVER=0`,
+because each of their builds has a directory of its own.

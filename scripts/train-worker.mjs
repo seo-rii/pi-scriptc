@@ -1,9 +1,9 @@
-// Used by build-worker --pgo. Run an offline print session, continue it over RPC, then use both terminal renderers.
-// The arguments select the parts to run. A build without a terminal trains print and RPC only.
-// Keep this workload independent of the timed benchmarks. No user extensions or shell commands.
+// Used by build-worker --pgo. Train only the parts included in the selected build.
+// Run offline with fixed inputs separate from the benchmarks. Never discover user extensions.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { outDir, runScenario } from "../test/conformance/harness.mjs";
+import { outDir, root, runScenario } from "../test/conformance/harness.mjs";
 
 assert.ok(process.env.PI_SCRIPTC_OUT && process.env.LLVM_PROFILE_FILE, "Run via build-worker.mjs --pgo");
 const parts = process.argv.slice(2);
@@ -145,6 +145,14 @@ const terminal = {
 async function train(scenario) {
 	const LLVM_PROFILE_FILE = process.env.LLVM_PROFILE_FILE.replace("%p", `${scenario.name}-%p`);
 	const env = { ...process.env, LLVM_PROFILE_FILE, PATH: join(outDir, "empty") };
+	if (scenario.name === "plugin") {
+		assert.ok(env.PI_SCRIPTC_EXT_HOST, "Plugin training needs the built extension host");
+		env.PI_SCRIPTC_NODE = process.execPath;
+	} else if (scenario.name === "native-plugin") {
+		// Even the full build must fail training if it falls back to the JavaScript entry.
+		env.PI_SCRIPTC_NODE = join(outDir, "empty", "node");
+		env.PI_SCRIPTC_EXT_HOST = join(outDir, "empty", "pi-ext-host.mjs");
+	}
 	const result = await runScenario("native", scenario, join(outDir, "training"), undefined, { env });
 	for (const run of result.runs) assert.equal(run.exitCode, 0, run.stderr);
 	assert.equal(result.requests.length, scenario.turns.length);
@@ -167,5 +175,37 @@ if (parts.includes("terminal")) {
 	assert.equal(files["greeting.txt"], "좋은 아침입니다.\n");
 	assert.match(JSON.stringify(requests[0].body.messages.at(-1)), /부산에서 갈 곳을 more detail로 알려 줘\?/);
 	assert.match(JSON.stringify(requests[3].body.messages), /Fullscreen reply ends\..*Greeting 파일을 고쳐 줘/);
+}
+for (const name of ["plugin", "native-plugin"]) {
+	if (!parts.includes(name)) continue;
+	const native = name === "native-plugin";
+	const pluginPath = native ? join(outDir, "route-label") : join(root, "test/fixtures/extensions/route-label.ts");
+	if (native) {
+		const manifest = JSON.parse(readFileSync(join(pluginPath, "pi-plugin.json"), "utf8"));
+		assert.equal(manifest.executable, "pi-plugin");
+		assert.equal(manifest.target, `${process.platform}-${process.arch}`);
+		assert.deepEqual(manifest.plugins.map((item) => item.entry), ["route-label.js"]);
+	}
+	const { runs: [run], requests } = await train({
+		name,
+		args: [...flags, "--mode", "json", "--no-session", "--static-extensions", "none",
+			"-e", pluginPath, "Prepare the departure board for the afternoon train."],
+		turns: [
+			{ toolCalls: [{ id: "board", name: "route_label", arguments: { destination: "대전", platform: 5 } }] },
+			{ text: ["Board updated."] },
+		],
+	});
+	assert.equal(run.manifest.runtime, "native");
+	assert.deepEqual(run.manifest.extensions.static, []);
+	assert.deepEqual(run.manifest.extensions.dynamic, [pluginPath]);
+	assert.equal(run.manifest.extensions.dynamicHost, native ? "native-plugin" : "node-sidecar");
+	for (const { body } of requests) {
+		assert.equal(body.tools.filter((tool) => tool.function.name === "route_label").length, 1);
+		assert.equal(body.messages[0].content.split("Use route_label for the departure board.").length, 2);
+	}
+	const tools = run.records.filter((event) => event.type === "tool_execution_end");
+	assert.deepEqual(tools.map((event) => [event.toolName, event.isError]), [["route_label", false]]);
+	assert.deepEqual(requests[1].body.messages.at(-1), { role: "tool", tool_call_id: "board", content: "대전 · Platform 5" });
+	assert.equal(run.records.at(-1).type, "agent_settled");
 }
 console.log("Collected the training profiles");

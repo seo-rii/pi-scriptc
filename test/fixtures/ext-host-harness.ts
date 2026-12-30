@@ -13,7 +13,10 @@ export { wrapRegisteredTool } from "pi-src/coding-agent/src/core/extensions/wrap
 export { SessionManager } from "pi-src/coding-agent/src/core/session-manager.ts";
 export { AuthStorage } from "pi-src/coding-agent/src/core/auth-storage.ts";
 export { ModelRegistry } from "pi-src/coding-agent/src/core/model-registry.ts";
+export { configureNativeCatalog } from "pi-src/ai/src/pi-scriptc/providers-all-native.ts";
 export { ModelRuntime } from "pi-src/coding-agent/src/core/model-runtime.ts";
+export { normalizeBuildSystemPromptOptions } from "pi-src/coding-agent/src/core/system-prompt.ts";
+export { initTheme, theme } from "pi-src/coding-agent/src/modes/interactive/theme/theme.ts";
 export {
 	isExtensionSidecarRunning,
 	setExtensionSidecarStderr,

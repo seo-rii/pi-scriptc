@@ -14,36 +14,54 @@ diff -u a/packages/coding-agent/src/core/model-config.ts b/packages/coding-agent
  import { stripJsonComments } from "../utils/json.ts";
  import { normalizePath } from "../utils/paths.ts";
  import { stripBom } from "../utils/text.ts";
-@@ -46,6 +47,10 @@
- 	maxTokens: "Maximum output tokens.",
- } as const;
+@@ -81,6 +82,10 @@
+ 	}),
+ );
  
-+// The same read-only compatibility rules apply to models, overrides and providers.
-+// TypeBox clones the entire schema each time Optional is called.
++// TypeBox clones the schema on every Optional call. Reuse the same read-only compatibility rules.
 +const OptionalCompatSchema = Type.Optional(ProviderCompatSchema);
++const OptionalSystemOneCompatSchema = Type.Optional(SystemOneCompatSchema);
 +
- const ModelDefinitionSchema = Type.Object({
- 	id: Type.String({ minLength: 1, description: "Model ID sent to the API." }),
- 	name: Type.Optional(Type.String({ minLength: 1, description: ModelFieldDescriptions.name })),
-@@ -66,7 +71,7 @@
+ const ChatModelDefinitionSchema = Type.Object({
+ 	type: Type.Optional(Type.Literal("chat", { default: "chat", description: "A chat model." })),
+ 	...ModelIdentityFields,
+@@ -97,7 +102,7 @@
+ 	),
  	samplingParams: Type.Optional(SamplingParamsFieldSchema),
  	samplingParamsByThinkingLevel: Type.Optional(SamplingParamsByThinkingLevelSchema),
- 	headers: Type.Optional(HeadersSchema),
 -	compat: Type.Optional(ProviderCompatSchema),
 +	compat: OptionalCompatSchema,
  });
  
- const ModelOverrideSchema = Type.Object({
-@@ -84,7 +89,7 @@
+ const ImageModelDefinitionSchema = Type.Object({
+@@ -114,7 +119,7 @@
+ 	api: NonChatApiSchema,
+ 	...ModelDefinitionFields,
+ 	contextWindow: Type.Number({ exclusiveMinimum: 0, description: ModelFieldDescriptions.contextWindow }),
+-	compat: Type.Optional(SystemOneCompatSchema),
++	compat: OptionalSystemOneCompatSchema,
+ });
+ 
+ const ModelDefinitionSchema = Type.Union([
+@@ -147,7 +152,7 @@
  	samplingParams: Type.Optional(SamplingParamsFieldSchema),
  	samplingParamsByThinkingLevel: Type.Optional(SamplingParamsByThinkingLevelSchema),
- 	headers: Type.Optional(HeadersSchema),
+ 	headers: ModelOverrideFields.headers,
 -	compat: Type.Optional(ProviderCompatSchema),
 +	compat: OptionalCompatSchema,
  });
  
- const ProviderConfigSchema = Type.Object({
-@@ -107,16 +112,17 @@
+ const ImageModelOverrideSchema = Type.Object({
+@@ -160,7 +165,7 @@
+ 	contextWindow: Type.Optional(
+ 		Type.Number({ exclusiveMinimum: 0, description: ModelFieldDescriptions.contextWindow }),
+ 	),
+-	compat: Type.Optional(SystemOneCompatSchema),
++	compat: OptionalSystemOneCompatSchema,
+ });
+ 
+ /** Provider fields besides its models and model override maps. */
+@@ -184,7 +189,7 @@
  	),
  	oauth: Type.Optional(Type.Literal("radius", { description: "OAuth login flow. Requires baseUrl." })),
  	headers: Type.Optional(HeadersSchema),
@@ -52,20 +70,27 @@ diff -u a/packages/coding-agent/src/core/model-config.ts b/packages/coding-agent
  	authHeader: Type.Optional(
  		Type.Boolean({ default: false, description: "Whether to send the resolved API key as Authorization: Bearer." }),
  	),
+@@ -193,13 +198,14 @@
+ const ProviderConfigSchema = Type.Object({
+ 	...ProviderFields,
  	models: Type.Optional(Type.Array(ModelDefinitionSchema)),
 -	modelOverrides: Type.Optional(Type.Record(Type.String(), ModelOverrideSchema)),
+-	imageModelOverrides: Type.Optional(Type.Record(Type.String(), ImageModelOverrideSchema)),
+-	classifierModelOverrides: Type.Optional(Type.Record(Type.String(), ClassifierModelOverrideSchema)),
 +	modelOverrides: Type.Optional(RecordFromPattern(StringKey, ModelOverrideSchema)),
++	imageModelOverrides: Type.Optional(RecordFromPattern(StringKey, ImageModelOverrideSchema)),
++	classifierModelOverrides: Type.Optional(RecordFromPattern(StringKey, ClassifierModelOverrideSchema)),
  });
  
  const ModelsConfigProperties = {
 -	providers: Type.Record(Type.String(), ProviderConfigSchema),
-+	// RecordFromPattern uses the same unconstrained string keys without cloning every nested schema.
++	// The same string keys, without cloning every nested schema.
 +	providers: RecordFromPattern(StringKey, ProviderConfigSchema),
  };
  
  export const ModelsConfigSchema = Type.Object({
-@@ -131,7 +137,10 @@
- 	modelOverride: ModelOverrideSchema,
+@@ -220,7 +226,10 @@
+ 	classifierModelOverride: ClassifierModelOverrideSchema,
  };
  
 -const validateModelsConfig = Compile(ModelsConfigSchema);
@@ -74,23 +99,58 @@ diff -u a/packages/coding-agent/src/core/model-config.ts b/packages/coding-agent
 +	return Check(value);
 +}
  
- export type ModelsJsonModel = Static<typeof ModelDefinitionSchema>;
- export type ModelsJsonModelOverride = Static<typeof ModelOverrideSchema>;
-@@ -190,10 +199,10 @@
+ /**
+  * models.json with its models entries left open. Each entry matches one of three schemas; errors are
+@@ -228,14 +237,14 @@
+  */
+ const ModelsConfigShapeSchema = Type.Object({
+ 	$schema: Type.Optional(Type.String()),
+-	providers: Type.Record(
+-		Type.String(),
++	providers: RecordFromPattern(
++		StringKey,
+ 		Type.Object({
+ 			...ProviderFields,
+ 			models: Type.Optional(Type.Array(Type.Unknown())),
+-			modelOverrides: Type.Optional(Type.Record(Type.String(), ModelOverrideSchema)),
+-			imageModelOverrides: Type.Optional(Type.Record(Type.String(), ImageModelOverrideSchema)),
+-			classifierModelOverrides: Type.Optional(Type.Record(Type.String(), ClassifierModelOverrideSchema)),
++			modelOverrides: Type.Optional(RecordFromPattern(StringKey, ModelOverrideSchema)),
++			imageModelOverrides: Type.Optional(RecordFromPattern(StringKey, ImageModelOverrideSchema)),
++			classifierModelOverrides: Type.Optional(RecordFromPattern(StringKey, ClassifierModelOverrideSchema)),
+ 		}),
+ 	),
+ });
+@@ -267,8 +276,7 @@
+ 
+ /** The schema errors of a models.json value, one line each. Runs only for a file that failed validation. */
+ function modelsConfigErrors(value: unknown): string[] {
+-	// Compiled here, not at startup: they serve only a file that failed validation.
+-	const lines = [...Compile(ModelsConfigShapeSchema).Errors(value)].map(formatValidationError);
++	const lines = Errors(ModelsConfigShapeSchema, value)[1].map(formatValidationError);
+ 	// The value failed validation, so any part of it may be malformed: walk only what is there.
+ 	const providers = isRecord(value) && isRecord(value.providers) ? value.providers : {};
+ 	for (const [providerId, provider] of Object.entries(providers)) {
+@@ -294,8 +302,7 @@
+ 	if (selected !== "chat" && selected !== "image" && selected !== "classifier") {
+ 		return [`  - ${path.slice(1).replaceAll("/", ".")}.type: must be "chat", "image" or "classifier"`];
+ 	}
+-	const validator = Compile(modelDefinitionSchemas[selected]);
+-	return [...validator.Errors(entry)].map((error) =>
++	return Errors(modelDefinitionSchemas[selected], entry)[1].map((error) =>
+ 		formatValidationError({ ...error, instancePath: `${path}${error.instancePath}` }),
+ 	);
+ }
+@@ -340,14 +347,16 @@
  			);
  		}
  
 -		if (!validateModelsConfig.Check(parsed)) {
 +		// Use the standalone checker for the common case. Build diagnostics only on failure.
 +		if (!checkModelsConfig(parsed)) {
- 			const errors =
--				validateModelsConfig
--					.Errors(parsed)
-+				Errors(ModelsConfigSchema, parsed)[1]
- 					.map((error) => `  - ${formatValidationPath(error)}: ${error.message}`)
- 					.join("\n") || "Unknown schema error";
+ 			const errors = modelsConfigErrors(parsed).join("\n") || "Unknown schema error";
  			return new ModelConfig(new Map(), `Invalid models.json schema:\n${errors}\n\nFile: ${path}`);
-@@ -201,7 +210,8 @@
+ 		}
  
  		const providers = new Map<string, ModelsJsonProvider>();
  		for (const [providerId, provider] of Object.entries(parsed.providers)) {

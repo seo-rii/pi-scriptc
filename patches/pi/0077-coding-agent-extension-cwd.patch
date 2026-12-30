@@ -1,0 +1,30 @@
+diff -u a/packages/coding-agent/src/core/extensions/loader.ts b/packages/coding-agent/src/core/extensions/loader.ts
+--- a/packages/coding-agent/src/core/extensions/loader.ts
++++ b/packages/coding-agent/src/core/extensions/loader.ts
+@@ -552,7 +552,7 @@
+ 	);
+ }
+ 
+-async function loadExtensionModule(extensionPath: string, cacheToken?: ExtensionCacheToken) {
++async function loadExtensionModule(extensionPath: string, cwd: string, cacheToken?: ExtensionCacheToken) {
+ 	if (isCurrentCacheToken(cacheToken)) {
+ 		const cachedFactory = extensionCache.get(extensionPath);
+ 		if (cachedFactory) {
+@@ -568,6 +568,8 @@
+ 	const jiti = createJitiImpl(import.meta.url, {
+ 		moduleCache: false,
+ 		...resolutionOptions,
++		// pi-scriptc: for an importer that runs the factory in another process. jiti ignores it.
++		extensionCwd: cwd,
+ 	});
+ 
+ 	const module = await jiti.import(canonicalizePath(extensionPath), { default: true });
+@@ -633,7 +635,7 @@
+ 	const resolvedPath = resolvePath(extensionPath, cwd);
+ 
+ 	try {
+-		const factory = await loadExtensionModule(resolvedPath, cacheToken);
++		const factory = await loadExtensionModule(resolvedPath, cwd, cacheToken);
+ 		time(`${extensionPath} module import`, "extensions");
+ 		if (!factory) {
+ 			return { extension: null, error: `Extension does not export a valid factory function: ${extensionPath}` };

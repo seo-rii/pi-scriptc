@@ -4,11 +4,15 @@ Run the [Pi coding agent](https://github.com/earendil-works/pi) as a native exec
 **Open the interactive terminal, resume conversations and chat with an API key without installing Node.**
 Run `pi-native` for the terminal UI, or add `-p` for a single answer. JSON and RPC also run natively.
 
-This project compiles Pi's original TypeScript with [scriptc](https://www.npmjs.com/package/scriptc) 0.5.2.
+This checkout compiles [Pi 1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0) with
+[scriptc](https://www.npmjs.com/package/scriptc) 0.5.2.
 It pins an upstream commit and applies a small set of patches and overlays. A Node bundle built from the
 same sources provides a reference for testing behavior, latency and memory use.
 
 ## Download and run
+
+The published v0.2.0 archives bundle Pi 1.10.0. To run Pi 1.12.0 from this checkout, follow the
+[build instructions](#build).
 
 Download [v0.2.0](https://github.com/seo-rii/pi-scriptc/releases/tag/v0.2.0) for
 [Windows x64](https://github.com/seo-rii/pi-scriptc/releases/download/v0.2.0/pi-native-v0.2.0-windows-x64.zip)
@@ -47,9 +51,10 @@ Releases after v0.2.0 come in four variants for each platform. If you are not su
 | `-no-node` | Yes | No |
 | `-headless-no-node` | No | No |
 
-The features that use Node are extensions loaded from files or packages, `--node-tui`, `auth`, OAuth accounts,
-`--list-models` and image conversion. All variants run print, JSON and RPC modes, sessions, HTML export and
-compiled extensions natively. A command that needs a missing part ends with a message that says so.
+The features that use Node are extensions loaded from source, `--node-tui`, `auth`, OAuth accounts,
+`--list-models` and image conversion. All variants run print, JSON and RPC modes, sessions, HTML export,
+compiled extensions and [native plugins](#native-plugins) natively. A command that needs a missing part ends with a
+message that says so.
 
 ### First steps
 
@@ -138,10 +143,13 @@ following command.
 node scripts/build-worker.mjs --pgo
 ```
 
-The first compilation instruments the worker. It writes a file using a local mock server, resumes the session
-over RPC, then reads and edits the file. It also reopens a conversation in both terminal modes to type,
-scroll, stream replies and run tools. The second compilation uses that profile to lay out frequently
-executed code together. Training runs offline. See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
+The first compilation instruments the worker. Offline training exercises file tools, session resumption
+over RPC and, when available, both terminal renderers. The full and headless builds also load a fixed
+extension through the dynamic host, run its hook and call its tool. The benchmark uses different
+extensions. The second compilation uses the measured profile to guide inlining and code layout.
+For an experiment with a separately compiled plugin, add `--pgo-native-plugin` to `--pgo`. It runs one
+additional offline session in every variant, including `no-node`. The build discards the training plugin.
+See [Profile-guided optimization](docs/architecture.md#profile-guided-optimization).
 
 ## Bundle your own extensions
 
@@ -169,10 +177,27 @@ out/native/pi-native bundle ./my-extension.ts -e team=./plugins/team --out out/t
 - `npm run bundle -- ~/.pi/agent/extensions --dry-run` previews the names and paths in your personal extension
   directory. Remove `--dry-run` once you trust the extensions and have checked that they can compile natively.
 - Add `--node-only` for a quick preview using `pi-worker.mjs`.
-- `bundle -e` includes an extension at build time. Passing `-e` at runtime loads it dynamically via Node.
+- `bundle -e` includes an extension at build time. Passing the source to `-e` at runtime loads it dynamically via Node.
 
 To enable just the compiled extensions and disable automatic discovery, pass
 `--no-extensions --static-extensions all`. See [Inputs, outputs and limitations](docs/plugins.md#build-a-worker-with-your-extensions).
+
+## Native plugins
+
+You can also compile extensions on their own and add them to a `pi-native` that is already installed. The worker is not
+rebuilt. Neither the plugin nor the worker needs Node to run.
+
+```bash
+npm run plugin -- build ./my-tools/index.ts -o ./dist/my-tools
+pi-native -e ./dist/my-tools            # for one run
+pi-native install ./dist/my-tools       # from now on. `list` and `remove` work as in Pi
+```
+
+A small plugin compiles in about 40 seconds and runs in a process of its own, which starts with the first call that
+needs it. Building takes the checkout. Running takes only the output directory, which you can copy to another machine
+with the same platform and Pi version. 69 of Pi's 78 example extensions compile without changes. The rest, and
+extensions in plain JavaScript, still run in the Node host. See [Separately compiled plugins](docs/native-plugins.md) for
+the supported API and the limits.
 
 ## Usage
 
@@ -279,7 +304,10 @@ out/native/pi-native -p "Count the words in the README" --model local/my-model -
 - `--run-manifest <file>` records the build, runtime and extensions as JSON. When the worker delegates to
   the Pi CLI, `runtime` is `node-cli`. API key arguments appear as `<redacted>` and `auth` commands are
   excluded. **Ordinary prompts passed on the command line are recorded.**
-- Dynamic extensions (`-e`) use `PI_SCRIPTC_EXT_HOST`, which defaults to `pi-ext-host.mjs` beside the
+- In the worker, `extensions.dynamic` lists explicit `-e` paths. `extensions.dynamicHost` records the startup
+  routes after discovery, including installed packages and lazy registrations. The value is `native-plugin`,
+  `node-sidecar`, `mixed` or `null` (no external host). A lazy plugin can be registered without starting a process.
+- Source extensions use `PI_SCRIPTC_EXT_HOST`, which defaults to `pi-ext-host.mjs` beside the
   executable, and `PI_SCRIPTC_NODE`, which defaults to `node`. The worker starts Node once when it loads
   the first dynamic extension, then reuses that process across extensions and RPC requests.
   Registration runs before the first model request because extensions can add tools or change the prompt.
@@ -293,6 +321,14 @@ After staging Pi, check the bundle inputs and the Node preview locally.
 
 ```bash
 node --test test/bundle-inputs.test.mjs test/bundle.test.mjs
+```
+
+The plugin tests compile a few extensions, which takes about two minutes. The last one runs them in the workers
+that are built.
+
+```bash
+node --test test/plugin-build.test.mjs test/native-plugin.test.mjs
+node --test test/native-plugin-cli.test.mjs
 ```
 
 After building both workers, run the startup, model, adapter and conformance tests.
@@ -325,12 +361,45 @@ node scripts/run-probes.mjs
 
 ## Benchmarks
 
-The benchmarks use local mock servers. They require no API key or external model call. On Linux the
-harness measures memory for the worker and its child processes. **The figures below predate the TUI
-and native provider additions.** The plugin comparison includes the dynamic host startup improvements.
-The no-Node and PGO measurements below it predate the `bundle` command and the automatic compaction fix.
+The benchmarks use local mock servers. They require no API key or external model call.
+
+### Separately compiled plugins on Pi 1.12.0
+
+For a fresh process with one `word_count` call, the current Linux x64 PGO worker and a
+separately compiled plugin used **54.3 MiB** of peak RSS and **52.6 ms** of CPU time.
+The same extension loaded from TypeScript in the Node host used 118.8 MiB and 250.8 ms.
+Building it into the worker used 44.3 MiB and 43.4 ms. These medians include each host.
+
+In [150-prompt RPC sessions](docs/benchmark.md#150-prompts-with-a-plugin), the native plugin
+process stayed at 7.9 MiB of RSS at prompts 1, 20 and 150. The worker grew from 44.9 to 62.1 MiB.
+See the [paired measurements](docs/benchmark.md#training-with-a-native-plugin) for elapsed
+time, peak PSS and the effects of `--pgo-native-plugin`. The
+[sandbox run](docs/benchmark.md#plugin-memory-without-node) checks the plugin with Node absent
+and shows why summing RSS by process ID can overstate memory use during startup.
+
+### Pi 1.12.0 with extension training
+
+In the earlier 2026-12-27 experiment on Linux x64, adding a dynamic extension to PGO reduced median
+peak RSS by **13–15 MiB** for the two external hosts across five workloads. The following
+medians cover one `word_count` call in a fresh process with warm caches. Times include startup
+and shutdown. Memory includes the host. Each row uses 40 timing runs and 20 separate memory runs.
+
+| Execution mode | Time (ms) | Peak RSS (MiB) | Peak PSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Stock Pi on Node | 1760.17 | 114.82 | 80.44 |
+| Native worker with dynamic Node host | 510.61 | 117.07 | 86.31 |
+| Native worker with built-in extension | 130.39 | 45.11 | 43.11 |
+| Native worker with separate native host (experiment) | 139.65 | 48.09 | 44.74 |
+
+With the previous training workload, the external native host and worker used 62.43 MiB
+combined. The timing differences between training workloads varied on this busy machine.
+The separate executable recognizes two precompiled fixtures. Ordinary `-e` extensions still
+use Node. See the [paired results, TUI fix and reproduction steps](docs/benchmark.md#training-pgo-with-an-extension).
 
 ### Plugin execution modes
+
+The remaining figures predate the TUI and native provider additions. The older no-Node and
+PGO measurements also predate the `bundle` command and the automatic compaction fix.
 
 Each run used the same `word-count` extension and called `word_count` once. On Linux x64 on 2026-12-22,
 each mode ran in 30 fresh processes after cache warmup. The timer ran through the final answer and

@@ -1,0 +1,45 @@
+diff -u a/packages/ai/src/api/builtin-apis.ts b/packages/ai/src/api/builtin-apis.ts
+--- a/packages/ai/src/api/builtin-apis.ts
++++ b/packages/ai/src/api/builtin-apis.ts
+@@ -2,7 +2,7 @@
+  * The API implementations registered by compat.ts's registerBuiltInApiProviders(). Moved out of compat.ts by
+  * pi-scriptc so a build profile can replace the list (see compat.ts).
+  */
+-import type { Api, ProviderStreams } from "../types.ts";
++import type { Api, ModelType, ProviderStreams } from "../types.ts";
+ import { anthropicMessagesApi } from "./anthropic-messages.lazy.ts";
+ import { azureOpenAIResponsesApi } from "./azure-openai-responses.lazy.ts";
+ import { bedrockConverseStreamApi } from "./bedrock-converse-stream.lazy.ts";
+@@ -28,3 +28,8 @@
+ 	["bedrock-converse-stream", bedrockConverseStreamApi()],
+ 	["pi-messages", piMessagesApi()],
+ ];
++
++// The full SDK registers every built-in API. Only the native profile omits implementations.
++export function omittedApiType(_api: string): ModelType | undefined {
++	return undefined;
++}
+diff -u a/packages/coding-agent/src/core/provider-composer.ts b/packages/coding-agent/src/core/provider-composer.ts
+--- a/packages/coding-agent/src/core/provider-composer.ts
++++ b/packages/coding-agent/src/core/provider-composer.ts
+@@ -30,6 +30,7 @@
+ } from "@earendil-works/pi-ai";
+ import { getApiProvider, getClassifierApiProvider, getImagesApiProvider } from "@earendil-works/pi-ai/compat";
+ import { classifierErrorResult, imageErrorResult } from "@earendil-works/pi-ai/utils/model-operations";
++import { omittedApiType } from "pi-scriptc-builtin-apis";
+ import type {
+ 	ModelConfig,
+ 	ModelsJsonClassifierModelOverride,
+@@ -424,9 +425,10 @@
+ 			: candidate === "image"
+ 				? getImagesApiProvider(api) !== undefined || extension?.images?.[api] !== undefined
+ 				: getClassifierApiProvider(api) !== undefined || extension?.classifiers?.[api] !== undefined;
+-	if (implementsFor(type)) return;
++	const omitted = omittedApiType(api);
++	if (implementsFor(type) || omitted === type) return;
+ 	const otherType = (["chat", "image", "classifier"] as const).find(
+-		(candidate) => candidate !== type && implementsFor(candidate),
++		(candidate) => candidate !== type && (candidate === omitted || implementsFor(candidate)),
+ 	);
+ 	if (!otherType) return;
+ 	throw new Error(

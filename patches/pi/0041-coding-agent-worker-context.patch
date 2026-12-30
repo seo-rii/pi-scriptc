@@ -20,22 +20,34 @@ diff -u a/packages/coding-agent/src/core/agent-session-services.ts b/packages/co
 diff -u a/packages/coding-agent/src/core/sdk.ts b/packages/coding-agent/src/core/sdk.ts
 --- a/packages/coding-agent/src/core/sdk.ts
 +++ b/packages/coding-agent/src/core/sdk.ts
-@@ -46,6 +46,8 @@
+@@ -46,6 +46,11 @@
  setDefaultStreamFn(streamSimple);
  
  export interface CreateAgentSessionOptions {
-+	/** pi-scriptc CLI only. The extension-free worker consumes projected messages read-only. */
++	/**
++	 * pi-scriptc CLI only. The worker's own providers consume projected messages read-only, so they are copied only
++	 * for extension code that can edit them.
++	 */
 +	readOnlyWorkerContext?: boolean;
  	/** Working directory for project-local discovery. Default: process.cwd() */
  	cwd?: string;
  	/** Global config directory. Default: ~/.pi/agent */
-@@ -428,6 +430,9 @@
+@@ -428,6 +433,18 @@
  		transformContext: async (messages) => {
  			const runner = extensionRunnerRef.current;
  			if (!runner) return messages;
-+			// With no extensions the worker's built-in provider reads the projected history
-+			// without editing it. Check the live runner on every request so reloads take effect.
-+			if (options.readOnlyWorkerContext && runner.getExtensionPaths().length === 0) return messages;
++			// Without an extension that receives the messages, or a payload that refers to them, only the worker's
++			// built-in provider reads the projected history, without editing it. Ask the live runner on every request
++			// so reloads and late registrations take effect.
++			if (
++				options.readOnlyWorkerContext &&
++				!runner.hasHandlers("context") &&
++				!runner.hasHandlers("context_with_system") &&
++				!runner.hasHandlers("before_provider_request") &&
++				!modelRuntime.getRegisteredProviderIds().some((id) => modelRuntime.getRegisteredProviderConfig(id)?.streamSimple)
++			) {
++				return messages;
++			}
  			return runner.emitContext(messages);
  		},
  		steeringMode: settingsManager.getSteeringMode(),

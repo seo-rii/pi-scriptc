@@ -10,12 +10,11 @@ import { renderRegistry } from "../scripts/gen-static-registry.mjs";
 import { binaries, root, runTerminal, startServer } from "./conformance/harness.mjs";
 
 async function fixture(t, answers) {
-	const cwd = mkdtempSync(join(tmpdir(), "pi cli-"));
-	t.after(() => rmSync(cwd, { recursive: true, force: true }));
-	const server = await startServer(answers.map((answer) => ({ text: [answer] })), cwd);
+	const cwd = sandbox(t);
+	const turns = answers.map((answer) => typeof answer === "string" ? { text: [answer] } : answer);
+	const server = await startServer(turns, cwd);
 	t.after(() => server.stop());
 	const agent = join(cwd, "agent");
-	mkdirSync(agent);
 	const provider = {
 		baseUrl: server.baseUrl, api: "openai-completions", apiKey: "fixture", models: [{ id: "fixture-model" }],
 	};
@@ -111,9 +110,10 @@ function sandbox(t) {
 }
 
 // Use fixed commands only. runTerminal also checks that normal exit restores the terminal settings.
-function terminal(runtime, home, args, steps, nodeHost = false) {
+function terminal(runtime, home, args, steps, { nodeHost = false, timeoutMs } = {}) {
 	return runTerminal([runtime === "node" ? '"$NODE"' : "", '"$WORKER"', args].join(" "), steps, {
 		cwd: home,
+		timeoutMs,
 		env: {
 			HOME: home, TMPDIR: home, PATH: nodeHost ? process.env.PATH : join(home, "empty"), LANG: "C.UTF-8", NO_COLOR: "1",
 			WORKER: binaries[runtime], NODE: process.execPath, PI_CODING_AGENT_DIR: join(home, "agent"),
@@ -123,6 +123,8 @@ function terminal(runtime, home, args, steps, nodeHost = false) {
 	});
 }
 
+const call = (name, args) => ({ id: `call-${name}`, name, arguments: args });
+
 for (const runtime of ["node", "native"]) {
 	const required = runtime === "native" && process.env.PI_SCRIPTC_REQUIRE_NATIVE === "1";
 	const skip = !hasPty || (!required && !existsSync(binaries[runtime]));
@@ -131,7 +133,7 @@ for (const runtime of ["node", "native"]) {
 		const { env, server } = await fixture(t, ["node-ui-answer"]);
 		await terminal(runtime, env.HOME, args + ' --node-tui --run-manifest "$HOME/manifest.json" hello', [
 			["node-ui-answer", "\x04"],
-		], true);
+		], { nodeHost: true });
 		const manifest = JSON.parse(readFileSync(join(env.HOME, "manifest.json"), "utf8"));
 		assert.equal(manifest.runtime, "node-cli");
 		assert.equal(manifest.mode, "interactive");
@@ -145,8 +147,13 @@ for (const runtime of ["node", "native"]) {
 		const second = await terminal(runtime, env.HOME, args + " --resume -p question-two", [["question-one", "\r"]]);
 		assert.match(second, /Resume Session/);
 		assert.match(second, /answer-two/);
-		const cancel = await terminal(runtime, env.HOME, args + " --resume", [["question-one", "\x1b"]]);
+		const manifest = join(env.HOME, "cancel.json");
+		writeFileSync(manifest, JSON.stringify({ extensions: { dynamicHost: "previous-run" } }));
+		const cancel = await terminal(runtime, env.HOME, args + ' --resume --run-manifest "$HOME/cancel.json"', [["question-one", "\x1b"]]);
 		assert.match(cancel, /No session selected/);
+		const cancelled = JSON.parse(readFileSync(manifest, "utf8"));
+		assert.equal(cancelled.runtime, runtime);
+		assert.equal(cancelled.extensions.dynamicHost, null);
 		const requests = await server.requests();
 		assert.equal(requests.length, 2);
 		for (const { body } of requests) assert.ok(body.tools.some((tool) => tool.function.name === "word_count"));
@@ -169,11 +176,26 @@ for (const runtime of ["node", "native"]) {
 		assert.match(display, /Full output:/);
 	});
 
+	for (const mode of ["regular", "fullscreen"]) test(`${runtime} runs the precompiled word_count extension tool in ${mode} mode`, { skip }, async (t) => {
+		const { cwd, server } = await fixture(t, [
+			{ toolCalls: [call("word_count", { text: "한글 테스트\none 😀" })] },
+			"count-finished",
+		]);
+		await terminal(runtime, cwd, `${args} --tui-mode ${mode}`, [
+			["clear/exit", "count words\r"],
+			["count-finished", "\x04"],
+		]);
+		const requests = await server.requests();
+		assert.equal(requests.length, 2);
+		assert.deepEqual(requests[1].body.messages.at(-1), {
+			role: "tool", tool_call_id: "call-word_count", content: "4 words, 2 lines, 13 characters",
+		});
+	});
+
 	for (const mode of ["regular", "fullscreen"]) test(`${runtime} shows tool calls, their updates and results in ${mode} mode`, {
 		skip: skip || !existsSync("/bin/bash"),
 	}, async (t) => {
 		const home = sandbox(t);
-		const call = (name, args) => ({ id: `call-${name}`, name, arguments: args });
 		const server = await startServer([
 			{ text: ["Reading the note."], toolCalls: [call("read", { path: "note.txt" })] },
 			{
@@ -235,17 +257,19 @@ for (const runtime of ["node", "native"]) {
 	test(`${runtime} renders links and images in new answers, resumed sessions and the changelog`, { skip }, async (t) => {
 		// marked builds both in one function that scriptc once compiled to a throw. It ended the terminal.
 		const { env, server } = await fixture(t, [
-			'See [the guide](https://example.com/guide), [titled](https://example.com/titled "Title") and ![diagram](https://example.com/a.png). first-end',
+			'See [the guide](https://example.com/guide), [titled](https://example.com/titled "Title") and ![diagram](https://example.com/a.png).\n\n[Local memo](./memo.md) first-end',
 			"second-end",
 		]);
+		writeFileSync(join(env.HOME, "agent", "settings.json"), JSON.stringify({ markdown: { showLinkUrls: true } }));
 		const first = await terminal(runtime, env.HOME, args + " --tui-mode regular question-one", [["first-end", "\x04"]]);
-		for (const text of ["the guide", "titled", "diagram"]) assert.ok(first.includes(text), text);
+		for (const text of ["the guide", "titled", "diagram", "Local memo", "./memo.md"]) assert.ok(first.includes(text), text);
 		const resumed = await terminal(runtime, env.HOME, args + " --tui-mode regular --continue", [
 			["first-end", "question-two\r"],
 			["second-end", "/changelog\r"],
 			["What's New", "\x04"],
-		]);
+		], { timeoutMs: 60_000 }); // Pi renders the entire bundled changelog in one update.
 		assert.ok(resumed.includes("the guide"));
+		assert.ok(resumed.includes("./memo.md"));
 		assert.equal((await server.requests()).length, 2);
 	});
 
