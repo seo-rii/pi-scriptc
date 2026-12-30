@@ -370,8 +370,10 @@ separately compiled plugin used **54.3 MiB** of peak RSS and **52.6 ms** of CPU 
 The same extension loaded from TypeScript in the Node host used 118.8 MiB and 250.8 ms.
 Building it into the worker used 44.3 MiB and 43.4 ms. These medians include each host.
 
+In [150-prompt RPC sessions](docs/benchmark.md#150-prompts-with-a-plugin), the native plugin
+process stayed at 7.9 MiB of RSS at prompts 1, 20 and 150. The worker grew from 44.9 to 62.1 MiB.
 See the [paired measurements](docs/benchmark.md#training-with-a-native-plugin) for elapsed
-time, peak PSS, RPC sessions and the effects of `--pgo-native-plugin`. The
+time, peak PSS and the effects of `--pgo-native-plugin`. The
 [sandbox run](docs/benchmark.md#plugin-memory-without-node) checks the plugin with Node absent
 and shows why summing RSS by process ID can overstate memory use during startup.
 

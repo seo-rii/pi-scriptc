@@ -349,6 +349,36 @@ relative to the Node host in the median paired run. Against the built-in extensi
 case was +42.3 ms with a 95% interval of −8.2 to +72.4 ms. For RPC follow-ups the separate plugin
 was 17.2 ms faster than the Node host and 28.2 ms slower than the built-in extension.
 
+### 150 prompts with a plugin
+
+Each [150-prompt session](benchmarks/2026-12-30-linux-x64-native-plugin-training-rpc-150.json)
+kept one worker alive for 150 tool calls and 300 model requests. We ran `rpc-long` alone using
+the [nine configurations](#paired-native-plugin-runs), with ten timed sessions and six separate
+memory sessions per setup. Each row pools 1,490 follow-ups. The two window columns give
+median latency near the start and end. CPU time and peak memory cover the entire session,
+including startup and the first prompt. The one-minute load average fell from 76.32 to 29.29.
+
+| Execution mode | Follow-up ms / p95 | Prompts 2–20 ms | Prompts 131–150 ms | CPU s | Peak RSS MiB | Peak PSS MiB | Host RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock Pi | 272.1 / 505.9 | 222.3 | 349.4 | 6.68 | 280.9 | 277.1 | 0 |
+| Node host | 315.2 / 615.3 | 162.1 | 467.2 | 4.32 | 124.1 | 118.6 | 72.8 |
+| Built-in | 238.0 / 479.6 | 116.1 | 368.5 | 3.89 | 54.6 | 52.5 | 0 |
+| Native plugin | 229.5 / 462.9 | 115.4 | 346.9 | 3.80 | 70.0 | 66.6 | 7.9 |
+| Node host with extra training | 296.7 / 643.4 | 158.8 | 452.7 | 4.44 | 120.9 | 115.4 | 73.8 |
+| Built-in with extra training | 230.0 / 460.1 | 113.1 | 364.6 | 3.74 | 51.3 | 49.2 | 0 |
+| Native plugin with extra training | 248.9 / 505.5 | 116.9 | 381.0 | 3.63 | 65.1 | 61.7 | 7.9 |
+
+With standard PGO the separate plugin saved 93.4 ms per follow-up in the median paired
+round against the Node host (95% interval 74.6 to 114.6 ms). Its latency differences from
+stock Pi and the built-in extension were inconclusive. It used 15.6 MiB more peak RSS than
+the built-in extension in the median paired run. The two additional controls in the raw
+samples check the missing-tool error and are excluded from this table.
+
+**Most of the memory growth was in the worker.** After the tool returned at prompts 1, 20
+and 150, median worker RSS was 44.9, 46.2 and 62.1 MiB. The plugin process stayed at 7.9 MiB
+at all three checkpoints. With extra training the same worker measurements were 40.0, 41.5
+and 57.2 MiB, again with 7.9 MiB in the plugin. Both builds slowed down as history grew.
+
 ### Effect of the extra training session
 
 These differences compare the same separately compiled plugin on the two workers. A negative
@@ -361,12 +391,14 @@ can differ from the difference between the two column medians above.
 | Hook only | +11.5 [−66.6, +53.5] | −2.2 [−2.4, −1.7] | −2.2 [−2.5, −1.7] |
 | One tool call | −2.9 [−47.7, +18.6] | −1.0 [−1.8, +0.2] | −1.1 [−1.8, +0.1] |
 | RPC, 20 prompts | −0.4 [−12.6, +9.8] | −2.9 [−3.6, −1.6] | −2.8 [−3.6, −1.7] |
+| RPC, 150 prompts | +28.8 [−6.2, +53.9] | −4.8 [−5.9, −4.5] | −4.9 [−6.1, −4.4] |
 
 The hook runs at `before_agent_start`, so even the hook-only case starts the plugin. The two
-controls omit the extension. In the RPC case each tool call then returns a verified missing-tool
-error. Their paired peak RSS also fell by 1.8 MiB. Some of the savings therefore extend to the
-worker itself. For the built-in extension, extra training increased median paired RPC latency
-by 12.6 ms [4.0, 16.8]. These results support keeping `--pgo-native-plugin` optional.
+controls omit the extension. In the RPC cases each tool call then returns a verified missing-tool
+error. Their paired peak RSS fell by 1.8 MiB at 20 prompts and 3.0 MiB at 150 prompts. Some of
+the savings therefore extend to the worker itself. For the built-in extension, extra training
+increased median paired latency by 12.6 ms [4.0, 16.8] in the 20-prompt case. These results
+support keeping `--pgo-native-plugin` optional.
 
 ### Build inputs and samples
 
