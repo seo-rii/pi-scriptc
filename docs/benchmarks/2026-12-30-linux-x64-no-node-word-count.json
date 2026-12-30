@@ -1,0 +1,2429 @@
+{
+  "schema": "pi-scriptc/benchmark-no-node@2",
+  "startedAt": "2026-12-30T02:48:41.290993+00:00",
+  "host": {
+    "platform": "linux",
+    "arch": "x86_64",
+    "python": "3.11.2",
+    "logicalCpus": 8,
+    "loadAvgStart": [
+      15.5986328125,
+      5.01611328125,
+      1.85009765625
+    ],
+    "cpu": "AMD EPYC 7B12",
+    "loadAvgEnd": [
+      24.74462890625,
+      10.82666015625,
+      4.208984375
+    ]
+  },
+  "runs": 40,
+  "warmup": 2,
+  "scenarios": [
+    {
+      "name": "print",
+      "metric": "worker-wall",
+      "native": {
+        "medianMs": 219.94938100000002,
+        "p95Ms": 357.983336,
+        "samplesMs": [
+          125.067382,
+          126.625392,
+          131.279821,
+          155.73294,
+          140.134811,
+          136.392941,
+          207.431656,
+          220.471736,
+          142.275481,
+          195.722417,
+          220.735767,
+          261.623603,
+          179.608899,
+          122.960572,
+          184.426308,
+          198.341837,
+          156.12714,
+          201.754967,
+          196.605697,
+          219.427026,
+          247.239415,
+          249.930544,
+          315.152419,
+          243.505824,
+          268.762653,
+          223.874956,
+          337.270918,
+          341.122069,
+          237.793415,
+          200.766936,
+          213.701096,
+          239.991035,
+          285.526051,
+          204.853647,
+          357.983336,
+          347.624937,
+          351.528887,
+          318.207939,
+          473.447759,
+          642.837389
+        ],
+        "memorySamples": [
+          {
+            "peakKiB": {
+              "Rss": 45276,
+              "Pss": 43052,
+              "Pss_Anon": 7844,
+              "Pss_File": 35208,
+              "WorkerRss": 45276,
+              "HostRss": 0,
+              "RawRss": 45276
+            },
+            "observations": 35,
+            "excluded": 3,
+            "duplicateVM": 0,
+            "cpuMs": 55.803999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 43872,
+              "Pss": 41749,
+              "Pss_Anon": 6088,
+              "Pss_File": 35661,
+              "WorkerRss": 43872,
+              "HostRss": 0,
+              "RawRss": 43872
+            },
+            "observations": 23,
+            "excluded": 6,
+            "duplicateVM": 0,
+            "cpuMs": 54.588
+          },
+          {
+            "peakKiB": {
+              "Rss": 43940,
+              "Pss": 41808,
+              "Pss_Anon": 6092,
+              "Pss_File": 35716,
+              "WorkerRss": 43940,
+              "HostRss": 0,
+              "RawRss": 43940
+            },
+            "observations": 41,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 64.419
+          },
+          {
+            "peakKiB": {
+              "Rss": 45656,
+              "Pss": 43593,
+              "Pss_Anon": 7824,
+              "Pss_File": 35769,
+              "WorkerRss": 45656,
+              "HostRss": 0,
+              "RawRss": 45656
+            },
+            "observations": 26,
+            "excluded": 3,
+            "duplicateVM": 0,
+            "cpuMs": 55.215
+          },
+          {
+            "peakKiB": {
+              "Rss": 43396,
+              "Pss": 41285,
+              "Pss_Anon": 6088,
+              "Pss_File": 35197,
+              "WorkerRss": 43396,
+              "HostRss": 0,
+              "RawRss": 43396
+            },
+            "observations": 23,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 56.065
+          },
+          {
+            "peakKiB": {
+              "Rss": 43436,
+              "Pss": 41314,
+              "Pss_Anon": 6088,
+              "Pss_File": 35226,
+              "WorkerRss": 43436,
+              "HostRss": 0,
+              "RawRss": 43436
+            },
+            "observations": 17,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 49.004
+          },
+          {
+            "peakKiB": {
+              "Rss": 43632,
+              "Pss": 41517,
+              "Pss_Anon": 6092,
+              "Pss_File": 35425,
+              "WorkerRss": 43632,
+              "HostRss": 0,
+              "RawRss": 43632
+            },
+            "observations": 53,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 68.464
+          },
+          {
+            "peakKiB": {
+              "Rss": 44100,
+              "Pss": 41859,
+              "Pss_Anon": 6084,
+              "Pss_File": 35775,
+              "WorkerRss": 44100,
+              "HostRss": 0,
+              "RawRss": 44100
+            },
+            "observations": 36,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 58.592
+          },
+          {
+            "peakKiB": {
+              "Rss": 45732,
+              "Pss": 43654,
+              "Pss_Anon": 7884,
+              "Pss_File": 35770,
+              "WorkerRss": 45732,
+              "HostRss": 0,
+              "RawRss": 45732
+            },
+            "observations": 25,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 54.080999999999996
+          },
+          {
+            "peakKiB": {
+              "Rss": 43636,
+              "Pss": 41483,
+              "Pss_Anon": 6084,
+              "Pss_File": 35399,
+              "WorkerRss": 43636,
+              "HostRss": 0,
+              "RawRss": 43636
+            },
+            "observations": 14,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 45.903
+          },
+          {
+            "peakKiB": {
+              "Rss": 43572,
+              "Pss": 41482,
+              "Pss_Anon": 6088,
+              "Pss_File": 35394,
+              "WorkerRss": 43572,
+              "HostRss": 0,
+              "RawRss": 43572
+            },
+            "observations": 25,
+            "excluded": 4,
+            "duplicateVM": 0,
+            "cpuMs": 55.326
+          },
+          {
+            "peakKiB": {
+              "Rss": 45304,
+              "Pss": 43200,
+              "Pss_Anon": 7824,
+              "Pss_File": 35376,
+              "WorkerRss": 45304,
+              "HostRss": 0,
+              "RawRss": 45304
+            },
+            "observations": 29,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 52.024
+          },
+          {
+            "peakKiB": {
+              "Rss": 43672,
+              "Pss": 41549,
+              "Pss_Anon": 6072,
+              "Pss_File": 35477,
+              "WorkerRss": 43672,
+              "HostRss": 0,
+              "RawRss": 43672
+            },
+            "observations": 25,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 55.699
+          },
+          {
+            "peakKiB": {
+              "Rss": 44092,
+              "Pss": 42002,
+              "Pss_Anon": 6076,
+              "Pss_File": 35926,
+              "WorkerRss": 44092,
+              "HostRss": 0,
+              "RawRss": 44092
+            },
+            "observations": 19,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 57.035999999999994
+          },
+          {
+            "peakKiB": {
+              "Rss": 43748,
+              "Pss": 41635,
+              "Pss_Anon": 6096,
+              "Pss_File": 35539,
+              "WorkerRss": 43748,
+              "HostRss": 0,
+              "RawRss": 43748
+            },
+            "observations": 25,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 59.547
+          },
+          {
+            "peakKiB": {
+              "Rss": 45388,
+              "Pss": 43317,
+              "Pss_Anon": 7800,
+              "Pss_File": 35517,
+              "WorkerRss": 45388,
+              "HostRss": 0,
+              "RawRss": 45388
+            },
+            "observations": 30,
+            "excluded": 6,
+            "duplicateVM": 0,
+            "cpuMs": 55.60999999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 44032,
+              "Pss": 41910,
+              "Pss_Anon": 6092,
+              "Pss_File": 35818,
+              "WorkerRss": 44032,
+              "HostRss": 0,
+              "RawRss": 44032
+            },
+            "observations": 34,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 54.511
+          },
+          {
+            "peakKiB": {
+              "Rss": 45508,
+              "Pss": 43336,
+              "Pss_Anon": 7816,
+              "Pss_File": 35520,
+              "WorkerRss": 45508,
+              "HostRss": 0,
+              "RawRss": 45508
+            },
+            "observations": 31,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 54.16599999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 43820,
+              "Pss": 41636,
+              "Pss_Anon": 6092,
+              "Pss_File": 35544,
+              "WorkerRss": 43820,
+              "HostRss": 0,
+              "RawRss": 43820
+            },
+            "observations": 15,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 46.459
+          },
+          {
+            "peakKiB": {
+              "Rss": 43756,
+              "Pss": 41615,
+              "Pss_Anon": 6096,
+              "Pss_File": 35519,
+              "WorkerRss": 43756,
+              "HostRss": 0,
+              "RawRss": 43756
+            },
+            "observations": 25,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 51.97599999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 43412,
+              "Pss": 41298,
+              "Pss_Anon": 6072,
+              "Pss_File": 35226,
+              "WorkerRss": 43412,
+              "HostRss": 0,
+              "RawRss": 43412
+            },
+            "observations": 38,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 63.27199999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 44204,
+              "Pss": 42141,
+              "Pss_Anon": 6092,
+              "Pss_File": 36049,
+              "WorkerRss": 44204,
+              "HostRss": 0,
+              "RawRss": 44204
+            },
+            "observations": 25,
+            "excluded": 3,
+            "duplicateVM": 0,
+            "cpuMs": 54.11
+          },
+          {
+            "peakKiB": {
+              "Rss": 43724,
+              "Pss": 41612,
+              "Pss_Anon": 6092,
+              "Pss_File": 35520,
+              "WorkerRss": 43724,
+              "HostRss": 0,
+              "RawRss": 43724
+            },
+            "observations": 22,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 54.38399999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 44316,
+              "Pss": 42144,
+              "Pss_Anon": 6092,
+              "Pss_File": 36052,
+              "WorkerRss": 44316,
+              "HostRss": 0,
+              "RawRss": 44316
+            },
+            "observations": 27,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 55.068999999999996
+          },
+          {
+            "peakKiB": {
+              "Rss": 43728,
+              "Pss": 41487,
+              "Pss_Anon": 6088,
+              "Pss_File": 35399,
+              "WorkerRss": 43728,
+              "HostRss": 0,
+              "RawRss": 43728
+            },
+            "observations": 31,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 52.736999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 45608,
+              "Pss": 43530,
+              "Pss_Anon": 7812,
+              "Pss_File": 35718,
+              "WorkerRss": 45608,
+              "HostRss": 0,
+              "RawRss": 45608
+            },
+            "observations": 30,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 58.412
+          },
+          {
+            "peakKiB": {
+              "Rss": 44480,
+              "Pss": 42295,
+              "Pss_Anon": 6208,
+              "Pss_File": 36087,
+              "WorkerRss": 44480,
+              "HostRss": 0,
+              "RawRss": 44480
+            },
+            "observations": 35,
+            "excluded": 7,
+            "duplicateVM": 0,
+            "cpuMs": 57.617999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 45636,
+              "Pss": 43573,
+              "Pss_Anon": 7804,
+              "Pss_File": 35769,
+              "WorkerRss": 45636,
+              "HostRss": 0,
+              "RawRss": 45636
+            },
+            "observations": 23,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 55.96999999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 45428,
+              "Pss": 43317,
+              "Pss_Anon": 7840,
+              "Pss_File": 35477,
+              "WorkerRss": 45428,
+              "HostRss": 0,
+              "RawRss": 45428
+            },
+            "observations": 26,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 58.199
+          },
+          {
+            "peakKiB": {
+              "Rss": 43396,
+              "Pss": 41274,
+              "Pss_Anon": 6076,
+              "Pss_File": 35198,
+              "WorkerRss": 43396,
+              "HostRss": 0,
+              "RawRss": 43396
+            },
+            "observations": 46,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 60.477
+          },
+          {
+            "peakKiB": {
+              "Rss": 45816,
+              "Pss": 43703,
+              "Pss_Anon": 7884,
+              "Pss_File": 35819,
+              "WorkerRss": 45816,
+              "HostRss": 0,
+              "RawRss": 45816
+            },
+            "observations": 30,
+            "excluded": 3,
+            "duplicateVM": 0,
+            "cpuMs": 56.903
+          },
+          {
+            "peakKiB": {
+              "Rss": 43816,
+              "Pss": 41631,
+              "Pss_Anon": 6088,
+              "Pss_File": 35543,
+              "WorkerRss": 43816,
+              "HostRss": 0,
+              "RawRss": 43816
+            },
+            "observations": 30,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 54.871
+          },
+          {
+            "peakKiB": {
+              "Rss": 45860,
+              "Pss": 43771,
+              "Pss_Anon": 7844,
+              "Pss_File": 35927,
+              "WorkerRss": 45860,
+              "HostRss": 0,
+              "RawRss": 45860
+            },
+            "observations": 26,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 52.631
+          },
+          {
+            "peakKiB": {
+              "Rss": 45472,
+              "Pss": 43394,
+              "Pss_Anon": 7876,
+              "Pss_File": 35518,
+              "WorkerRss": 45472,
+              "HostRss": 0,
+              "RawRss": 45472
+            },
+            "observations": 26,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 55.69499999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 46956,
+              "Pss": 44794,
+              "Pss_Anon": 7992,
+              "Pss_File": 36802,
+              "WorkerRss": 46956,
+              "HostRss": 0,
+              "RawRss": 46956
+            },
+            "observations": 30,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 58.393
+          },
+          {
+            "peakKiB": {
+              "Rss": 43956,
+              "Pss": 41867,
+              "Pss_Anon": 6096,
+              "Pss_File": 35771,
+              "WorkerRss": 43956,
+              "HostRss": 0,
+              "RawRss": 43956
+            },
+            "observations": 29,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 63.6
+          },
+          {
+            "peakKiB": {
+              "Rss": 43648,
+              "Pss": 41495,
+              "Pss_Anon": 6096,
+              "Pss_File": 35399,
+              "WorkerRss": 43648,
+              "HostRss": 0,
+              "RawRss": 43648
+            },
+            "observations": 27,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 59.024
+          },
+          {
+            "peakKiB": {
+              "Rss": 46112,
+              "Pss": 44008,
+              "Pss_Anon": 7912,
+              "Pss_File": 36096,
+              "WorkerRss": 46112,
+              "HostRss": 0,
+              "RawRss": 46112
+            },
+            "observations": 25,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 57.356
+          },
+          {
+            "peakKiB": {
+              "Rss": 44272,
+              "Pss": 42130,
+              "Pss_Anon": 6080,
+              "Pss_File": 36050,
+              "WorkerRss": 44272,
+              "HostRss": 0,
+              "RawRss": 44272
+            },
+            "observations": 29,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 48.684
+          },
+          {
+            "peakKiB": {
+              "Rss": 45304,
+              "Pss": 43240,
+              "Pss_Anon": 7848,
+              "Pss_File": 35392,
+              "WorkerRss": 45304,
+              "HostRss": 0,
+              "RawRss": 45304
+            },
+            "observations": 22,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 48.85399999999999
+          }
+        ],
+        "peakPssKiB": {
+          "median": 41956.0,
+          "p95": 43771,
+          "samples": [
+            43052,
+            41749,
+            41808,
+            43593,
+            41285,
+            41314,
+            41517,
+            41859,
+            43654,
+            41483,
+            41482,
+            43200,
+            41549,
+            42002,
+            41635,
+            43317,
+            41910,
+            43336,
+            41636,
+            41615,
+            41298,
+            42141,
+            41612,
+            42144,
+            41487,
+            43530,
+            42295,
+            43573,
+            43317,
+            41274,
+            43703,
+            41631,
+            43771,
+            43394,
+            44794,
+            41867,
+            41495,
+            44008,
+            42130,
+            43240
+          ]
+        },
+        "peakRawRssKiB": {
+          "median": 44096.0,
+          "p95": 45860,
+          "samples": [
+            45276,
+            43872,
+            43940,
+            45656,
+            43396,
+            43436,
+            43632,
+            44100,
+            45732,
+            43636,
+            43572,
+            45304,
+            43672,
+            44092,
+            43748,
+            45388,
+            44032,
+            45508,
+            43820,
+            43756,
+            43412,
+            44204,
+            43724,
+            44316,
+            43728,
+            45608,
+            44480,
+            45636,
+            45428,
+            43396,
+            45816,
+            43816,
+            45860,
+            45472,
+            46956,
+            43956,
+            43648,
+            46112,
+            44272,
+            45304
+          ]
+        },
+        "peakRssKiB": {
+          "median": 44096.0,
+          "p95": 45860,
+          "samples": [
+            45276,
+            43872,
+            43940,
+            45656,
+            43396,
+            43436,
+            43632,
+            44100,
+            45732,
+            43636,
+            43572,
+            45304,
+            43672,
+            44092,
+            43748,
+            45388,
+            44032,
+            45508,
+            43820,
+            43756,
+            43412,
+            44204,
+            43724,
+            44316,
+            43728,
+            45608,
+            44480,
+            45636,
+            45428,
+            43396,
+            45816,
+            43816,
+            45860,
+            45472,
+            46956,
+            43956,
+            43648,
+            46112,
+            44272,
+            45304
+          ]
+        }
+      }
+    },
+    {
+      "name": "basic-static-tool",
+      "metric": "worker-wall",
+      "native": {
+        "medianMs": 304.28603499999997,
+        "p95Ms": 509.591897,
+        "samplesMs": [
+          263.348614,
+          244.329145,
+          280.665342,
+          227.597495,
+          346.857608,
+          258.535854,
+          302.28826,
+          306.28381,
+          297.19698,
+          347.943398,
+          353.364208,
+          285.138942,
+          428.402913,
+          451.618501,
+          300.913081,
+          344.044798,
+          386.291764,
+          258.680344,
+          469.59109,
+          509.591897,
+          512.767558,
+          262.775724,
+          523.548326,
+          457.625501,
+          381.089256,
+          383.201065,
+          469.346889,
+          345.005958,
+          437.105701,
+          367.639227,
+          297.743251,
+          254.139674,
+          96.530824,
+          99.115653,
+          96.153544,
+          92.958425,
+          99.339953,
+          298.011911,
+          283.735232,
+          337.401488
+        ],
+        "memorySamples": [
+          {
+            "peakKiB": {
+              "Rss": 49632,
+              "Pss": 47549,
+              "Pss_Anon": 8172,
+              "Pss_File": 39377,
+              "WorkerRss": 49632,
+              "HostRss": 0,
+              "RawRss": 49632
+            },
+            "observations": 39,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 71.015
+          },
+          {
+            "peakKiB": {
+              "Rss": 49468,
+              "Pss": 47346,
+              "Pss_Anon": 8160,
+              "Pss_File": 39186,
+              "WorkerRss": 49468,
+              "HostRss": 0,
+              "RawRss": 49468
+            },
+            "observations": 47,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 79.733
+          },
+          {
+            "peakKiB": {
+              "Rss": 47904,
+              "Pss": 45829,
+              "Pss_Anon": 6408,
+              "Pss_File": 39421,
+              "WorkerRss": 47904,
+              "HostRss": 0,
+              "RawRss": 47904
+            },
+            "observations": 45,
+            "excluded": 5,
+            "duplicateVM": 0,
+            "cpuMs": 72.021
+          },
+          {
+            "peakKiB": {
+              "Rss": 49624,
+              "Pss": 47502,
+              "Pss_Anon": 8120,
+              "Pss_File": 39382,
+              "WorkerRss": 49624,
+              "HostRss": 0,
+              "RawRss": 49624
+            },
+            "observations": 34,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 54.38999999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 47520,
+              "Pss": 45377,
+              "Pss_Anon": 6408,
+              "Pss_File": 38969,
+              "WorkerRss": 47520,
+              "HostRss": 0,
+              "RawRss": 47520
+            },
+            "observations": 25,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 52.852
+          },
+          {
+            "peakKiB": {
+              "Rss": 49652,
+              "Pss": 47498,
+              "Pss_Anon": 8184,
+              "Pss_File": 39314,
+              "WorkerRss": 49652,
+              "HostRss": 0,
+              "RawRss": 49652
+            },
+            "observations": 41,
+            "excluded": 5,
+            "duplicateVM": 0,
+            "cpuMs": 64.591
+          },
+          {
+            "peakKiB": {
+              "Rss": 49500,
+              "Pss": 47397,
+              "Pss_Anon": 8088,
+              "Pss_File": 39309,
+              "WorkerRss": 49500,
+              "HostRss": 0,
+              "RawRss": 49500
+            },
+            "observations": 35,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 55.614999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 48040,
+              "Pss": 45957,
+              "Pss_Anon": 6432,
+              "Pss_File": 39525,
+              "WorkerRss": 48040,
+              "HostRss": 0,
+              "RawRss": 48040
+            },
+            "observations": 32,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 55.855000000000004
+          },
+          {
+            "peakKiB": {
+              "Rss": 49640,
+              "Pss": 47557,
+              "Pss_Anon": 8096,
+              "Pss_File": 39461,
+              "WorkerRss": 49640,
+              "HostRss": 0,
+              "RawRss": 49640
+            },
+            "observations": 32,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 54.9
+          },
+          {
+            "peakKiB": {
+              "Rss": 47756,
+              "Pss": 45584,
+              "Pss_Anon": 6420,
+              "Pss_File": 39164,
+              "WorkerRss": 47756,
+              "HostRss": 0,
+              "RawRss": 47756
+            },
+            "observations": 34,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 53.485
+          },
+          {
+            "peakKiB": {
+              "Rss": 47740,
+              "Pss": 45627,
+              "Pss_Anon": 6408,
+              "Pss_File": 39219,
+              "WorkerRss": 47740,
+              "HostRss": 0,
+              "RawRss": 47740
+            },
+            "observations": 24,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 54.114999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 47988,
+              "Pss": 45834,
+              "Pss_Anon": 6408,
+              "Pss_File": 39426,
+              "WorkerRss": 47988,
+              "HostRss": 0,
+              "RawRss": 47988
+            },
+            "observations": 26,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 46.757999999999996
+          },
+          {
+            "peakKiB": {
+              "Rss": 47576,
+              "Pss": 45444,
+              "Pss_Anon": 6404,
+              "Pss_File": 39040,
+              "WorkerRss": 47576,
+              "HostRss": 0,
+              "RawRss": 47576
+            },
+            "observations": 38,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 55.497
+          },
+          {
+            "peakKiB": {
+              "Rss": 49840,
+              "Pss": 47686,
+              "Pss_Anon": 8116,
+              "Pss_File": 39570,
+              "WorkerRss": 49840,
+              "HostRss": 0,
+              "RawRss": 49840
+            },
+            "observations": 32,
+            "excluded": 5,
+            "duplicateVM": 0,
+            "cpuMs": 54.50099999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 47964,
+              "Pss": 45830,
+              "Pss_Anon": 6408,
+              "Pss_File": 39422,
+              "WorkerRss": 47964,
+              "HostRss": 0,
+              "RawRss": 47964
+            },
+            "observations": 45,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 69.14899999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 49868,
+              "Pss": 47695,
+              "Pss_Anon": 8200,
+              "Pss_File": 39496,
+              "WorkerRss": 49868,
+              "HostRss": 0,
+              "RawRss": 49868
+            },
+            "observations": 33,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 52.326
+          },
+          {
+            "peakKiB": {
+              "Rss": 49720,
+              "Pss": 47609,
+              "Pss_Anon": 8116,
+              "Pss_File": 39493,
+              "WorkerRss": 49720,
+              "HostRss": 0,
+              "RawRss": 49720
+            },
+            "observations": 20,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 49.893
+          },
+          {
+            "peakKiB": {
+              "Rss": 49700,
+              "Pss": 47545,
+              "Pss_Anon": 8196,
+              "Pss_File": 39349,
+              "WorkerRss": 49700,
+              "HostRss": 0,
+              "RawRss": 49700
+            },
+            "observations": 27,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 50.789
+          },
+          {
+            "peakKiB": {
+              "Rss": 49056,
+              "Pss": 46943,
+              "Pss_Anon": 8096,
+              "Pss_File": 38847,
+              "WorkerRss": 49056,
+              "HostRss": 0,
+              "RawRss": 49056
+            },
+            "observations": 25,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 53.678999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 49544,
+              "Pss": 47371,
+              "Pss_Anon": 8136,
+              "Pss_File": 39235,
+              "WorkerRss": 49544,
+              "HostRss": 0,
+              "RawRss": 49544
+            },
+            "observations": 39,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 57.344
+          },
+          {
+            "peakKiB": {
+              "Rss": 47932,
+              "Pss": 45748,
+              "Pss_Anon": 6412,
+              "Pss_File": 39336,
+              "WorkerRss": 47932,
+              "HostRss": 0,
+              "RawRss": 47932
+            },
+            "observations": 27,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 53.577
+          },
+          {
+            "peakKiB": {
+              "Rss": 47912,
+              "Pss": 45757,
+              "Pss_Anon": 6408,
+              "Pss_File": 39349,
+              "WorkerRss": 47912,
+              "HostRss": 0,
+              "RawRss": 47912
+            },
+            "observations": 30,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 52.62599999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 49168,
+              "Pss": 46989,
+              "Pss_Anon": 8136,
+              "Pss_File": 38853,
+              "WorkerRss": 49168,
+              "HostRss": 0,
+              "RawRss": 49168
+            },
+            "observations": 28,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 51.068999999999996
+          },
+          {
+            "peakKiB": {
+              "Rss": 48100,
+              "Pss": 45966,
+              "Pss_Anon": 6420,
+              "Pss_File": 39546,
+              "WorkerRss": 48100,
+              "HostRss": 0,
+              "RawRss": 48100
+            },
+            "observations": 34,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 56.836999999999996
+          },
+          {
+            "peakKiB": {
+              "Rss": 47712,
+              "Pss": 45571,
+              "Pss_Anon": 6408,
+              "Pss_File": 39163,
+              "WorkerRss": 47712,
+              "HostRss": 0,
+              "RawRss": 47712
+            },
+            "observations": 40,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 53.150999999999996
+          },
+          {
+            "peakKiB": {
+              "Rss": 47556,
+              "Pss": 45443,
+              "Pss_Anon": 6400,
+              "Pss_File": 39043,
+              "WorkerRss": 47556,
+              "HostRss": 0,
+              "RawRss": 47556
+            },
+            "observations": 19,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 50.19
+          },
+          {
+            "peakKiB": {
+              "Rss": 47596,
+              "Pss": 45453,
+              "Pss_Anon": 6408,
+              "Pss_File": 39045,
+              "WorkerRss": 47596,
+              "HostRss": 0,
+              "RawRss": 47596
+            },
+            "observations": 21,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 45.153
+          },
+          {
+            "peakKiB": {
+              "Rss": 49660,
+              "Pss": 47528,
+              "Pss_Anon": 8200,
+              "Pss_File": 39328,
+              "WorkerRss": 49660,
+              "HostRss": 0,
+              "RawRss": 49660
+            },
+            "observations": 29,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 51.376
+          },
+          {
+            "peakKiB": {
+              "Rss": 49500,
+              "Pss": 47346,
+              "Pss_Anon": 8124,
+              "Pss_File": 39222,
+              "WorkerRss": 49500,
+              "HostRss": 0,
+              "RawRss": 49500
+            },
+            "observations": 33,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 58.712
+          },
+          {
+            "peakKiB": {
+              "Rss": 49612,
+              "Pss": 47530,
+              "Pss_Anon": 8108,
+              "Pss_File": 39422,
+              "WorkerRss": 49612,
+              "HostRss": 0,
+              "RawRss": 49612
+            },
+            "observations": 27,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 48.620999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 48196,
+              "Pss": 46041,
+              "Pss_Anon": 6424,
+              "Pss_File": 39617,
+              "WorkerRss": 48196,
+              "HostRss": 0,
+              "RawRss": 48196
+            },
+            "observations": 29,
+            "excluded": 6,
+            "duplicateVM": 0,
+            "cpuMs": 52.394
+          },
+          {
+            "peakKiB": {
+              "Rss": 47796,
+              "Pss": 45625,
+              "Pss_Anon": 6404,
+              "Pss_File": 39221,
+              "WorkerRss": 47796,
+              "HostRss": 0,
+              "RawRss": 47796
+            },
+            "observations": 30,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 50.08899999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 49252,
+              "Pss": 47138,
+              "Pss_Anon": 8172,
+              "Pss_File": 38966,
+              "WorkerRss": 49252,
+              "HostRss": 0,
+              "RawRss": 49252
+            },
+            "observations": 44,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 56.273
+          },
+          {
+            "peakKiB": {
+              "Rss": 49716,
+              "Pss": 47642,
+              "Pss_Anon": 8176,
+              "Pss_File": 39466,
+              "WorkerRss": 49716,
+              "HostRss": 0,
+              "RawRss": 49716
+            },
+            "observations": 40,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 53.309
+          },
+          {
+            "peakKiB": {
+              "Rss": 47756,
+              "Pss": 45641,
+              "Pss_Anon": 6408,
+              "Pss_File": 39233,
+              "WorkerRss": 47756,
+              "HostRss": 0,
+              "RawRss": 47756
+            },
+            "observations": 33,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 50.51199999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 47960,
+              "Pss": 45897,
+              "Pss_Anon": 6404,
+              "Pss_File": 39493,
+              "WorkerRss": 47960,
+              "HostRss": 0,
+              "RawRss": 47960
+            },
+            "observations": 29,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 52.08299999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 49600,
+              "Pss": 47459,
+              "Pss_Anon": 8140,
+              "Pss_File": 39319,
+              "WorkerRss": 49600,
+              "HostRss": 0,
+              "RawRss": 49600
+            },
+            "observations": 32,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 50.242999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 49232,
+              "Pss": 47169,
+              "Pss_Anon": 8128,
+              "Pss_File": 39041,
+              "WorkerRss": 49232,
+              "HostRss": 0,
+              "RawRss": 49232
+            },
+            "observations": 27,
+            "excluded": 3,
+            "duplicateVM": 0,
+            "cpuMs": 49.281
+          },
+          {
+            "peakKiB": {
+              "Rss": 48084,
+              "Pss": 45971,
+              "Pss_Anon": 6424,
+              "Pss_File": 39547,
+              "WorkerRss": 48084,
+              "HostRss": 0,
+              "RawRss": 48084
+            },
+            "observations": 43,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 54.212999999999994
+          },
+          {
+            "peakKiB": {
+              "Rss": 49552,
+              "Pss": 47418,
+              "Pss_Anon": 8144,
+              "Pss_File": 39274,
+              "WorkerRss": 49552,
+              "HostRss": 0,
+              "RawRss": 49552
+            },
+            "observations": 28,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 45.403
+          }
+        ],
+        "peakPssKiB": {
+          "median": 46966.0,
+          "p95": 47642,
+          "samples": [
+            47549,
+            47346,
+            45829,
+            47502,
+            45377,
+            47498,
+            47397,
+            45957,
+            47557,
+            45584,
+            45627,
+            45834,
+            45444,
+            47686,
+            45830,
+            47695,
+            47609,
+            47545,
+            46943,
+            47371,
+            45748,
+            45757,
+            46989,
+            45966,
+            45571,
+            45443,
+            45453,
+            47528,
+            47346,
+            47530,
+            46041,
+            45625,
+            47138,
+            47642,
+            45641,
+            45897,
+            47459,
+            47169,
+            45971,
+            47418
+          ]
+        },
+        "peakRawRssKiB": {
+          "median": 49112.0,
+          "p95": 49720,
+          "samples": [
+            49632,
+            49468,
+            47904,
+            49624,
+            47520,
+            49652,
+            49500,
+            48040,
+            49640,
+            47756,
+            47740,
+            47988,
+            47576,
+            49840,
+            47964,
+            49868,
+            49720,
+            49700,
+            49056,
+            49544,
+            47932,
+            47912,
+            49168,
+            48100,
+            47712,
+            47556,
+            47596,
+            49660,
+            49500,
+            49612,
+            48196,
+            47796,
+            49252,
+            49716,
+            47756,
+            47960,
+            49600,
+            49232,
+            48084,
+            49552
+          ]
+        },
+        "peakRssKiB": {
+          "median": 49112.0,
+          "p95": 49720,
+          "samples": [
+            49632,
+            49468,
+            47904,
+            49624,
+            47520,
+            49652,
+            49500,
+            48040,
+            49640,
+            47756,
+            47740,
+            47988,
+            47576,
+            49840,
+            47964,
+            49868,
+            49720,
+            49700,
+            49056,
+            49544,
+            47932,
+            47912,
+            49168,
+            48100,
+            47712,
+            47556,
+            47596,
+            49660,
+            49500,
+            49612,
+            48196,
+            47796,
+            49252,
+            49716,
+            47756,
+            47960,
+            49600,
+            49232,
+            48084,
+            49552
+          ]
+        }
+      }
+    },
+    {
+      "name": "basic-native-plugin",
+      "metric": "worker-wall",
+      "native": {
+        "medianMs": 197.474072,
+        "p95Ms": 269.438462,
+        "samplesMs": [
+          260.379883,
+          264.876694,
+          269.438462,
+          152.33514,
+          97.474064,
+          201.286677,
+          173.382289,
+          196.318747,
+          174.920379,
+          173.097929,
+          259.242074,
+          251.503184,
+          167.68761,
+          145.056361,
+          198.037797,
+          224.317816,
+          239.577666,
+          173.800339,
+          155.099109,
+          230.386806,
+          197.558817,
+          207.703896,
+          229.305285,
+          197.389327,
+          207.221738,
+          242.957785,
+          183.739078,
+          220.115466,
+          314.48263,
+          166.797239,
+          301.181291,
+          164.83577,
+          168.066989,
+          147.713821,
+          165.42606,
+          181.829118,
+          174.455139,
+          177.703548,
+          218.028006,
+          197.888287
+        ],
+        "memorySamples": [
+          {
+            "peakKiB": {
+              "Rss": 59776,
+              "Pss": 56135,
+              "Pss_Anon": 9284,
+              "Pss_File": 46851,
+              "WorkerRss": 51556,
+              "HostRss": 8220,
+              "RawRss": 91064
+            },
+            "observations": 23,
+            "excluded": 0,
+            "duplicateVM": 1,
+            "cpuMs": 61.108
+          },
+          {
+            "peakKiB": {
+              "Rss": 58384,
+              "Pss": 54781,
+              "Pss_Anon": 7600,
+              "Pss_File": 47181,
+              "WorkerRss": 50168,
+              "HostRss": 8216,
+              "RawRss": 88512
+            },
+            "observations": 38,
+            "excluded": 5,
+            "duplicateVM": 2,
+            "cpuMs": 59.602000000000004
+          },
+          {
+            "peakKiB": {
+              "Rss": 58924,
+              "Pss": 55231,
+              "Pss_Anon": 7592,
+              "Pss_File": 47639,
+              "WorkerRss": 50724,
+              "HostRss": 8200,
+              "RawRss": 88880
+            },
+            "observations": 24,
+            "excluded": 1,
+            "duplicateVM": 2,
+            "cpuMs": 54.891
+          },
+          {
+            "peakKiB": {
+              "Rss": 58752,
+              "Pss": 55110,
+              "Pss_Anon": 7588,
+              "Pss_File": 47522,
+              "WorkerRss": 50388,
+              "HostRss": 8364,
+              "RawRss": 89232
+            },
+            "observations": 34,
+            "excluded": 1,
+            "duplicateVM": 3,
+            "cpuMs": 58.157000000000004
+          },
+          {
+            "peakKiB": {
+              "Rss": 60388,
+              "Pss": 56865,
+              "Pss_Anon": 9364,
+              "Pss_File": 47501,
+              "WorkerRss": 52168,
+              "HostRss": 8220,
+              "RawRss": 60388
+            },
+            "observations": 31,
+            "excluded": 4,
+            "duplicateVM": 1,
+            "cpuMs": 64.206
+          },
+          {
+            "peakKiB": {
+              "Rss": 58756,
+              "Pss": 55196,
+              "Pss_Anon": 7576,
+              "Pss_File": 47620,
+              "WorkerRss": 50480,
+              "HostRss": 8276,
+              "RawRss": 88768
+            },
+            "observations": 28,
+            "excluded": 1,
+            "duplicateVM": 2,
+            "cpuMs": 54.809
+          },
+          {
+            "peakKiB": {
+              "Rss": 59700,
+              "Pss": 56103,
+              "Pss_Anon": 9304,
+              "Pss_File": 46799,
+              "WorkerRss": 51564,
+              "HostRss": 8136,
+              "RawRss": 91088
+            },
+            "observations": 33,
+            "excluded": 2,
+            "duplicateVM": 2,
+            "cpuMs": 63.096
+          },
+          {
+            "peakKiB": {
+              "Rss": 59056,
+              "Pss": 55502,
+              "Pss_Anon": 7592,
+              "Pss_File": 47910,
+              "WorkerRss": 50808,
+              "HostRss": 8248,
+              "RawRss": 88536
+            },
+            "observations": 33,
+            "excluded": 2,
+            "duplicateVM": 3,
+            "cpuMs": 59.375
+          },
+          {
+            "peakKiB": {
+              "Rss": 58364,
+              "Pss": 54863,
+              "Pss_Anon": 7568,
+              "Pss_File": 47295,
+              "WorkerRss": 50220,
+              "HostRss": 8144,
+              "RawRss": 88008
+            },
+            "observations": 42,
+            "excluded": 3,
+            "duplicateVM": 3,
+            "cpuMs": 60.572
+          },
+          {
+            "peakKiB": {
+              "Rss": 60484,
+              "Pss": 56895,
+              "Pss_Anon": 9312,
+              "Pss_File": 47583,
+              "WorkerRss": 52604,
+              "HostRss": 8216,
+              "RawRss": 92424
+            },
+            "observations": 28,
+            "excluded": 1,
+            "duplicateVM": 3,
+            "cpuMs": 58.86999999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 57800,
+              "Pss": 54172,
+              "Pss_Anon": 7588,
+              "Pss_File": 46584,
+              "WorkerRss": 49504,
+              "HostRss": 8296,
+              "RawRss": 87728
+            },
+            "observations": 30,
+            "excluded": 0,
+            "duplicateVM": 2,
+            "cpuMs": 62.68499999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 59808,
+              "Pss": 56208,
+              "Pss_Anon": 9280,
+              "Pss_File": 46928,
+              "WorkerRss": 51652,
+              "HostRss": 8156,
+              "RawRss": 91560
+            },
+            "observations": 41,
+            "excluded": 2,
+            "duplicateVM": 3,
+            "cpuMs": 67.717
+          },
+          {
+            "peakKiB": {
+              "Rss": 59360,
+              "Pss": 55852,
+              "Pss_Anon": 9276,
+              "Pss_File": 46576,
+              "WorkerRss": 51160,
+              "HostRss": 8200,
+              "RawRss": 91096
+            },
+            "observations": 34,
+            "excluded": 1,
+            "duplicateVM": 3,
+            "cpuMs": 58.105999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 58096,
+              "Pss": 54547,
+              "Pss_Anon": 7580,
+              "Pss_File": 46967,
+              "WorkerRss": 49924,
+              "HostRss": 8172,
+              "RawRss": 88048
+            },
+            "observations": 24,
+            "excluded": 0,
+            "duplicateVM": 1,
+            "cpuMs": 58.273999999999994
+          },
+          {
+            "peakKiB": {
+              "Rss": 60236,
+              "Pss": 56697,
+              "Pss_Anon": 9272,
+              "Pss_File": 47425,
+              "WorkerRss": 52064,
+              "HostRss": 8172,
+              "RawRss": 91872
+            },
+            "observations": 33,
+            "excluded": 2,
+            "duplicateVM": 1,
+            "cpuMs": 62.067
+          },
+          {
+            "peakKiB": {
+              "Rss": 59748,
+              "Pss": 56160,
+              "Pss_Anon": 9328,
+              "Pss_File": 46832,
+              "WorkerRss": 51476,
+              "HostRss": 8272,
+              "RawRss": 90904
+            },
+            "observations": 35,
+            "excluded": 0,
+            "duplicateVM": 3,
+            "cpuMs": 67.895
+          },
+          {
+            "peakKiB": {
+              "Rss": 58000,
+              "Pss": 54441,
+              "Pss_Anon": 7588,
+              "Pss_File": 46853,
+              "WorkerRss": 50232,
+              "HostRss": 8168,
+              "RawRss": 87560
+            },
+            "observations": 37,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 62.07399999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 60036,
+              "Pss": 56463,
+              "Pss_Anon": 9332,
+              "Pss_File": 47131,
+              "WorkerRss": 51916,
+              "HostRss": 8120,
+              "RawRss": 92096
+            },
+            "observations": 33,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 58.763
+          },
+          {
+            "peakKiB": {
+              "Rss": 58572,
+              "Pss": 55043,
+              "Pss_Anon": 7576,
+              "Pss_File": 47467,
+              "WorkerRss": 50340,
+              "HostRss": 8232,
+              "RawRss": 89144
+            },
+            "observations": 34,
+            "excluded": 1,
+            "duplicateVM": 2,
+            "cpuMs": 58.465999999999994
+          },
+          {
+            "peakKiB": {
+              "Rss": 60444,
+              "Pss": 56947,
+              "Pss_Anon": 9276,
+              "Pss_File": 47671,
+              "WorkerRss": 52312,
+              "HostRss": 8132,
+              "RawRss": 60444
+            },
+            "observations": 35,
+            "excluded": 0,
+            "duplicateVM": 0,
+            "cpuMs": 68.151
+          },
+          {
+            "peakKiB": {
+              "Rss": 58344,
+              "Pss": 54756,
+              "Pss_Anon": 7576,
+              "Pss_File": 47180,
+              "WorkerRss": 50648,
+              "HostRss": 8224,
+              "RawRss": 88424
+            },
+            "observations": 37,
+            "excluded": 1,
+            "duplicateVM": 2,
+            "cpuMs": 70.98599999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 58892,
+              "Pss": 55293,
+              "Pss_Anon": 7596,
+              "Pss_File": 47697,
+              "WorkerRss": 50544,
+              "HostRss": 8364,
+              "RawRss": 58892
+            },
+            "observations": 18,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 60.627
+          },
+          {
+            "peakKiB": {
+              "Rss": 58164,
+              "Pss": 54564,
+              "Pss_Anon": 7588,
+              "Pss_File": 46976,
+              "WorkerRss": 49968,
+              "HostRss": 8196,
+              "RawRss": 58164
+            },
+            "observations": 34,
+            "excluded": 2,
+            "duplicateVM": 0,
+            "cpuMs": 62.43299999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 58648,
+              "Pss": 55211,
+              "Pss_Anon": 7584,
+              "Pss_File": 47627,
+              "WorkerRss": 50468,
+              "HostRss": 8180,
+              "RawRss": 88760
+            },
+            "observations": 25,
+            "excluded": 0,
+            "duplicateVM": 1,
+            "cpuMs": 62.57599999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 60644,
+              "Pss": 56988,
+              "Pss_Anon": 9272,
+              "Pss_File": 47716,
+              "WorkerRss": 52468,
+              "HostRss": 8176,
+              "RawRss": 92296
+            },
+            "observations": 26,
+            "excluded": 0,
+            "duplicateVM": 5,
+            "cpuMs": 59.95199999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 60052,
+              "Pss": 56514,
+              "Pss_Anon": 9336,
+              "Pss_File": 47178,
+              "WorkerRss": 51912,
+              "HostRss": 8140,
+              "RawRss": 60052
+            },
+            "observations": 29,
+            "excluded": 1,
+            "duplicateVM": 0,
+            "cpuMs": 66.77
+          },
+          {
+            "peakKiB": {
+              "Rss": 58892,
+              "Pss": 55357,
+              "Pss_Anon": 7588,
+              "Pss_File": 47769,
+              "WorkerRss": 50580,
+              "HostRss": 8312,
+              "RawRss": 88592
+            },
+            "observations": 31,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 60.806
+          },
+          {
+            "peakKiB": {
+              "Rss": 60632,
+              "Pss": 57035,
+              "Pss_Anon": 9304,
+              "Pss_File": 47731,
+              "WorkerRss": 52376,
+              "HostRss": 8256,
+              "RawRss": 93024
+            },
+            "observations": 26,
+            "excluded": 0,
+            "duplicateVM": 1,
+            "cpuMs": 59.67
+          },
+          {
+            "peakKiB": {
+              "Rss": 60312,
+              "Pss": 56755,
+              "Pss_Anon": 9264,
+              "Pss_File": 47491,
+              "WorkerRss": 52080,
+              "HostRss": 8232,
+              "RawRss": 91920
+            },
+            "observations": 28,
+            "excluded": 0,
+            "duplicateVM": 2,
+            "cpuMs": 62.992999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 58276,
+              "Pss": 54679,
+              "Pss_Anon": 7568,
+              "Pss_File": 47111,
+              "WorkerRss": 49872,
+              "HostRss": 8404,
+              "RawRss": 87952
+            },
+            "observations": 27,
+            "excluded": 0,
+            "duplicateVM": 2,
+            "cpuMs": 72.618
+          },
+          {
+            "peakKiB": {
+              "Rss": 58452,
+              "Pss": 54886,
+              "Pss_Anon": 7576,
+              "Pss_File": 47310,
+              "WorkerRss": 50248,
+              "HostRss": 8204,
+              "RawRss": 88440
+            },
+            "observations": 43,
+            "excluded": 2,
+            "duplicateVM": 1,
+            "cpuMs": 77.607
+          },
+          {
+            "peakKiB": {
+              "Rss": 60428,
+              "Pss": 56862,
+              "Pss_Anon": 9276,
+              "Pss_File": 47586,
+              "WorkerRss": 52208,
+              "HostRss": 8220,
+              "RawRss": 92296
+            },
+            "observations": 26,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 61.382
+          },
+          {
+            "peakKiB": {
+              "Rss": 58032,
+              "Pss": 54434,
+              "Pss_Anon": 7588,
+              "Pss_File": 46846,
+              "WorkerRss": 49804,
+              "HostRss": 8228,
+              "RawRss": 87488
+            },
+            "observations": 30,
+            "excluded": 0,
+            "duplicateVM": 2,
+            "cpuMs": 62.654
+          },
+          {
+            "peakKiB": {
+              "Rss": 60132,
+              "Pss": 56529,
+              "Pss_Anon": 9312,
+              "Pss_File": 47217,
+              "WorkerRss": 51936,
+              "HostRss": 8196,
+              "RawRss": 91056
+            },
+            "observations": 24,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 56.294999999999995
+          },
+          {
+            "peakKiB": {
+              "Rss": 57888,
+              "Pss": 54399,
+              "Pss_Anon": 7580,
+              "Pss_File": 46819,
+              "WorkerRss": 49728,
+              "HostRss": 8160,
+              "RawRss": 87352
+            },
+            "observations": 21,
+            "excluded": 3,
+            "duplicateVM": 1,
+            "cpuMs": 61.918
+          },
+          {
+            "peakKiB": {
+              "Rss": 58740,
+              "Pss": 55224,
+              "Pss_Anon": 7588,
+              "Pss_File": 47636,
+              "WorkerRss": 50420,
+              "HostRss": 8320,
+              "RawRss": 89432
+            },
+            "observations": 32,
+            "excluded": 3,
+            "duplicateVM": 1,
+            "cpuMs": 72.23599999999999
+          },
+          {
+            "peakKiB": {
+              "Rss": 59580,
+              "Pss": 56021,
+              "Pss_Anon": 9328,
+              "Pss_File": 46693,
+              "WorkerRss": 51648,
+              "HostRss": 8332,
+              "RawRss": 91272
+            },
+            "observations": 26,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 67.146
+          },
+          {
+            "peakKiB": {
+              "Rss": 57768,
+              "Pss": 54156,
+              "Pss_Anon": 7588,
+              "Pss_File": 46568,
+              "WorkerRss": 49532,
+              "HostRss": 8236,
+              "RawRss": 87776
+            },
+            "observations": 30,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 65.859
+          },
+          {
+            "peakKiB": {
+              "Rss": 60828,
+              "Pss": 57230,
+              "Pss_Anon": 9320,
+              "Pss_File": 47910,
+              "WorkerRss": 52520,
+              "HostRss": 8308,
+              "RawRss": 92928
+            },
+            "observations": 23,
+            "excluded": 2,
+            "duplicateVM": 2,
+            "cpuMs": 61.968999999999994
+          },
+          {
+            "peakKiB": {
+              "Rss": 57640,
+              "Pss": 54157,
+              "Pss_Anon": 7588,
+              "Pss_File": 46569,
+              "WorkerRss": 49912,
+              "HostRss": 8128,
+              "RawRss": 87728
+            },
+            "observations": 30,
+            "excluded": 1,
+            "duplicateVM": 1,
+            "cpuMs": 61.946
+          }
+        ],
+        "peakPssKiB": {
+          "median": 55325.0,
+          "p95": 56988,
+          "samples": [
+            56135,
+            54781,
+            55231,
+            55110,
+            56865,
+            55196,
+            56103,
+            55502,
+            54863,
+            56895,
+            54172,
+            56208,
+            55852,
+            54547,
+            56697,
+            56160,
+            54441,
+            56463,
+            55043,
+            56947,
+            54756,
+            55293,
+            54564,
+            55211,
+            56988,
+            56514,
+            55357,
+            57035,
+            56755,
+            54679,
+            54886,
+            56862,
+            54434,
+            56529,
+            54399,
+            55224,
+            56021,
+            54156,
+            57230,
+            54157
+          ]
+        },
+        "peakRawRssKiB": {
+          "median": 88764.0,
+          "p95": 92424,
+          "samples": [
+            91064,
+            88512,
+            88880,
+            89232,
+            60388,
+            88768,
+            91088,
+            88536,
+            88008,
+            92424,
+            87728,
+            91560,
+            91096,
+            88048,
+            91872,
+            90904,
+            87560,
+            92096,
+            89144,
+            60444,
+            88424,
+            58892,
+            58164,
+            88760,
+            92296,
+            60052,
+            88592,
+            93024,
+            91920,
+            87952,
+            88440,
+            92296,
+            87488,
+            91056,
+            87352,
+            89432,
+            91272,
+            87776,
+            92928,
+            87728
+          ]
+        },
+        "peakRssKiB": {
+          "median": 58908.0,
+          "p95": 60632,
+          "samples": [
+            59776,
+            58384,
+            58924,
+            58752,
+            60388,
+            58756,
+            59700,
+            59056,
+            58364,
+            60484,
+            57800,
+            59808,
+            59360,
+            58096,
+            60236,
+            59748,
+            58000,
+            60036,
+            58572,
+            60444,
+            58344,
+            58892,
+            58164,
+            58648,
+            60644,
+            60052,
+            58892,
+            60632,
+            60312,
+            58276,
+            58452,
+            60428,
+            58032,
+            60132,
+            57888,
+            58740,
+            59580,
+            57768,
+            60828,
+            57640
+          ]
+        }
+      }
+    }
+  ],
+  "memory": {
+    "source": "smaps_rollup",
+    "intervalMs": 3,
+    "scope": "worker-process-tree",
+    "separatePass": true,
+    "deduplication": "KCMP_VM",
+    "probeSha256": "4ad03079f0e772c3a18a716e5debf30bd08927ce243110bb5fc04b52505aa61a"
+  },
+  "isolation": {
+    "nodeOnPath": false,
+    "extensionHost": false,
+    "autoExtensions": false,
+    "network": "loopback"
+  },
+  "fixturesSha256": "472967838fd6c91d5625ff7e1ba10c8076df14e0dcf02a621c4d1b0bd1b2f019",
+  "catalogSize": 1,
+  "plugin": {
+    "bytes": 6761499,
+    "sha256": "c18f347eec4fc8ca2a13d34fe6a847843d2d4624539adeab267b2c59c7d84902",
+    "names": [
+      "word-count"
+    ]
+  },
+  "worker": {
+    "bytes": 117972592,
+    "sha256": "e838945dbb8d7bdbe8cf7c38ac8a63834854def70e6c0c49d13f75218fe22e09"
+  },
+  "build": {
+    "stageDigest": "963b1db3175458fb94a53c4a0b8765f3e6178304c794e860f274ac353a592b60",
+    "scriptcVersion": "0.5.2",
+    "upstreamSha": "145f6b3a1f9239e82e587ad60a17290227ae1b55",
+    "piVersion": "1.12.0"
+  },
+  "finishedAt": "2026-12-30T02:50:10.517838+00:00"
+}

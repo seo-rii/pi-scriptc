@@ -129,7 +129,7 @@ start with the worker. The build prints the decision and the line that led to it
 ```text
   word-count <- extensions/static/word-count.ts
     start: with the first call
-    context: hasUI
+    context: none
 ```
 
 - `--lazy` starts it lazily anyway. `--eager` starts it with the worker.
@@ -221,6 +221,8 @@ We compared five ways to add compiled code to a worker that already exists. Sect
 
 A process per plugin and one process for several plugins are the same mechanism here. You choose by what you pass to one
 `plugin build` command. [The benchmark](benchmark.md#separately-compiled-plugins) shows what each costs.
+In a [Linux run without Node](benchmark.md#plugin-memory-without-node), the separate `word-count`
+host used 8.03 MiB of peak RSS. The worker and plugin together peaked at 57.53 MiB.
 
 ## How it works
 

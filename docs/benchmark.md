@@ -1,7 +1,7 @@
 # Pi worker latency and memory use
 
-For Pi 1.12.0, see [separately compiled plugins](#separately-compiled-plugins) and
-[training PGO with an extension](#training-pgo-with-an-extension).
+For Pi 1.12.0, see [plugin memory without Node](#plugin-memory-without-node),
+[separately compiled plugins](#separately-compiled-plugins) and [training PGO with an extension](#training-pgo-with-an-extension).
 The following baseline results are from 2026-12-21.
 
 For a single request, median elapsed time fell from **149.83 to 83.28 ms**, and median peak
@@ -311,6 +311,32 @@ For long sessions the report also separates the worker's RSS from the plugin hos
 model request, after the tool has returned. The latency next to it covers the first prompt alone,
 then prompts 2–20 and the last 20 prompts up to each later sample. These snapshots and the session
 peaks answer different questions. The worker and host can reach their peaks at different times.
+
+## Plugin memory without Node
+
+The separately compiled `word-count` plugin used **8.03 MiB** of peak RSS in its own process.
+The worker and plugin together peaked at **57.53 MiB**, compared with **47.96 MiB** for the
+same tool built into the worker. Both tool cases also read a file and check the final answer.
+
+| Workload | Median / p95 ms | CPU ms | Worker RSS MiB | Host RSS MiB | Peak RSS MiB | Peak PSS MiB | Raw peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `print` | 219.95 / 357.98 | 55.65 | 43.06 | 0 | 43.06 | 40.97 | 43.06 |
+| `basic-static-tool` | 304.29 / 509.59 | 53.40 | 47.96 | 0 | 47.96 | 45.87 | 47.96 |
+| `basic-native-plugin` | 197.47 / 269.44 | 61.96 | 49.50 | 8.03 | 57.53 | 54.03 | 86.68 |
+
+In 36 of 40 memory runs the worker and child briefly shared one address space during launch.
+Summing RSS by PID inflated the peak in 35 runs. Counting each address space once with
+[`KCMP_VM`](#how-memory-is-measured) explains the gap between 86.68 and 57.53 MiB. The probe
+verified that the only additional executable was the plugin. Component peaks can occur at
+different times, so the total uses the highest simultaneous sample.
+
+These [2026-12-30 samples](benchmarks/2026-12-30-linux-x64-no-node-word-count.json) used the
+regular full PGO build on Linux x64, in a [sandbox](#benchmarking-without-node) with disk-backed
+temporary directories, loopback networking, no Node and no JavaScript host. Each row has two
+warmups, 40 timing runs and 40 separate memory runs. CPU time and peak memory are medians
+from the memory pass. The sandbox ran workloads in blocks on a shared eight-vCPU AMD EPYC 7B12.
+The one-minute load average rose from 15.60 to 24.74. Use the [paired runs](#paired-native-plugin-runs)
+to compare elapsed times across modes.
 
 ## Plugin execution modes
 
