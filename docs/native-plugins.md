@@ -112,7 +112,8 @@ another platform.
 The manifest `pi-plugin.json` records the protocol, the Pi version, the platform and the executable. Pi's extension
 types can change between versions, so a plugin must be rebuilt for each. If the manifest does not fit the worker, or
 the executable is missing, the worker prints the reason once and runs the JavaScript in the Node host. A build without
-Node support reports an error for that extension and goes on with the others.
+Node support reports the load error and exits at startup. Rebuild the plugin for this worker
+or remove it from the list of extensions before starting again.
 
 ## When the process starts
 
@@ -124,7 +125,8 @@ list all the same.
 This is only correct if running the factory later makes no difference. The builder reads the source and starts a
 plugin lazily when its modules and factory only declare things and register them. A factory that reads a file, the
 environment or the clock, awaits something, starts a timer, or calls anything the builder does not know makes it
-start with the worker. The build prints the decision and the line that led to it.
+start with the worker. A factory without an API parameter also runs at startup, since it can do work without
+registering any handlers. The build prints the decision and the line that led to it.
 
 ```text
   word-count <- extensions/static/word-count.ts
