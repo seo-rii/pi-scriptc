@@ -363,9 +363,21 @@ node scripts/run-probes.mjs
 
 The benchmarks use local mock servers. They require no API key or external model call.
 
+### Separately compiled plugins on Pi 1.12.0
+
+For a fresh process with one `word_count` call, the current Linux x64 PGO worker and a
+separately compiled plugin used **54.3 MiB** of peak RSS and **52.6 ms** of CPU time.
+The same extension loaded from TypeScript in the Node host used 118.8 MiB and 250.8 ms.
+Building it into the worker used 44.3 MiB and 43.4 ms. These medians include each host.
+
+See the [paired measurements](docs/benchmark.md#training-with-a-native-plugin) for elapsed
+time, peak PSS, RPC sessions and the effects of `--pgo-native-plugin`. The
+[sandbox run](docs/benchmark.md#plugin-memory-without-node) checks the plugin with Node absent
+and shows why summing RSS by process ID can overstate memory use during startup.
+
 ### Pi 1.12.0 with extension training
 
-On Linux x64, adding a dynamic extension to profile-guided optimization (PGO) reduced median
+In the earlier 2026-12-27 experiment on Linux x64, adding a dynamic extension to PGO reduced median
 peak RSS by **13–15 MiB** for the two external hosts across five workloads. The following
 medians cover one `word_count` call in a fresh process with warm caches. Times include startup
 and shutdown. Memory includes the host. Each row uses 40 timing runs and 20 separate memory runs.

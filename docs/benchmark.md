@@ -1,7 +1,8 @@
 # Pi worker latency and memory use
 
-For Pi 1.12.0, see [plugin memory without Node](#plugin-memory-without-node),
-[separately compiled plugins](#separately-compiled-plugins) and [training PGO with an extension](#training-pgo-with-an-extension).
+For Pi 1.12.0, see [training with a native plugin](#training-with-a-native-plugin),
+[plugin memory without Node](#plugin-memory-without-node), [separately compiled plugins](#separately-compiled-plugins)
+and [training PGO with an extension](#training-pgo-with-an-extension).
 The following baseline results are from 2026-12-21.
 
 For a single request, median elapsed time fell from **149.83 to 83.28 ms**, and median peak
@@ -311,6 +312,84 @@ For long sessions the report also separates the worker's RSS from the plugin hos
 model request, after the tool has returned. The latency next to it covers the first prompt alone,
 then prompts 2–20 and the last 20 prompts up to each later sample. These snapshots and the session
 peaks answer different questions. The worker and host can reach their peaks at different times.
+
+## Training with a native plugin
+
+For one tool call with the standard PGO build, a **separate native plugin used 54.3 MiB of
+peak RSS**, compared with **118.8 MiB for the Node host** and **44.3 MiB for the built-in
+extension**. It used 52.6 ms of CPU time, including its host. Adding a native plugin to PGO
+training reduced memory use in some workloads. We found no consistent speedup.
+
+### One tool call and a short conversation
+
+On 2026-12-30 we ran Pi 1.12.0 on a shared Linux x64 machine with eight logical CPUs
+(AMD EPYC 7B12). The one-minute load average rose from 31.43 to 69.22 during these tests.
+Compare execution modes within the same experiment. The [quieter host](#separately-compiled-plugins)
+gives a better indication of elapsed time without contention.
+
+Each fresh process ran the `word-count` hook, called `word_count` and printed the final answer.
+Elapsed time includes startup and shutdown. The last two columns show a separate 20-prompt RPC
+test with one tool call per prompt. RPC latency pools prompts 2–20, and peak RSS covers the
+whole session. Memory and CPU time include the worker and its children. They exclude the driver
+and the fixture server. All entries except p95 are medians.
+
+| Execution mode | One call ms / p95 | CPU ms | Peak RSS MiB | Peak PSS MiB | Host RSS MiB | RPC ms / p95 | RPC peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock Pi | 6017.2 / 8214.9 | 1107.4 | 117.5 | 114.9 | 0 | 186.6 / 305.4 | 138.7 |
+| Node host | 1504.0 / 2233.5 | 250.8 | 118.8 | 113.3 | 73.5 | 141.1 / 241.5 | 119.5 |
+| Built-in | 347.9 / 598.2 | 43.4 | 44.3 | 42.3 | 0 | 104.3 / 163.7 | 46.0 |
+| Native plugin | 384.0 / 616.4 | 52.6 | 54.3 | 50.9 | 8.0 | 124.7 / 209.5 | 55.4 |
+| Node host with extra training | 1420.1 / 2071.1 | 248.4 | 116.9 | 111.4 | 71.6 | 140.1 / 210.6 | 118.1 |
+| Built-in with extra training | 349.3 / 525.3 | 43.2 | 44.6 | 42.7 | 0 | 112.9 / 188.7 | 43.6 |
+| Native plugin with extra training | 383.0 / 536.2 | 52.6 | 53.1 | 49.7 | 8.0 | 124.8 / 201.2 | 52.1 |
+
+With standard PGO, the separate plugin saved 196.2 ms of CPU time and 64.2 MiB of peak RSS
+relative to the Node host in the median paired run. Against the built-in extension it cost
+11.2 ms of CPU time and 9.9 MiB of RSS. The paired elapsed-time difference from the built-in
+case was +42.3 ms with a 95% interval of −8.2 to +72.4 ms. For RPC follow-ups the separate plugin
+was 17.2 ms faster than the Node host and 28.2 ms slower than the built-in extension.
+
+### Effect of the extra training session
+
+These differences compare the same separately compiled plugin on the two workers. A negative
+value favors the extra training. Each cell shows the median difference within rounds and its
+95% bootstrap interval. Each RPC round contributes one median follow-up time. The paired median
+can differ from the difference between the two column medians above.
+
+| Workload | Change in elapsed ms | Change in peak RSS MiB | Change in peak PSS MiB |
+| --- | ---: | ---: | ---: |
+| Hook only | +11.5 [−66.6, +53.5] | −2.2 [−2.4, −1.7] | −2.2 [−2.5, −1.7] |
+| One tool call | −2.9 [−47.7, +18.6] | −1.0 [−1.8, +0.2] | −1.1 [−1.8, +0.1] |
+| RPC, 20 prompts | −0.4 [−12.6, +9.8] | −2.9 [−3.6, −1.6] | −2.8 [−3.6, −1.7] |
+
+The hook runs at `before_agent_start`, so even the hook-only case starts the plugin. The two
+controls omit the extension. In the RPC case each tool call then returns a verified missing-tool
+error. Their paired peak RSS also fell by 1.8 MiB. Some of the savings therefore extend to the
+worker itself. For the built-in extension, extra training increased median paired RPC latency
+by 12.6 ms [4.0, 16.8]. These results support keeping `--pgo-native-plugin` optional.
+
+### Build inputs and samples
+
+[The two full workers](https://github.com/seo-rii/pi-scriptc/tree/85ee24f35c75cdf140f11f6e9027e849617a7c8b)
+used scriptc 0.5.2 and Node 24.24.0. Standard `--pgo` already exercises a TypeScript extension
+in the Node host. [`--pgo-native-plugin`](architecture.md#profile-guided-optimization) adds one
+session with `route-label` in a native host, with a profile weight of 48. Evaluation used
+[word-count](../extensions/static/word-count.ts). Both workers loaded the same 6.45 MiB
+plugin executable, whose SHA-256 starts with `c18f347eec4f`.
+
+The two builds used identical LLVM input, package files, ICU data, Node worker and Node host.
+After host restarts we reused the saved merged profiles for the final compiler passes. Each
+profile applied to 83,754 functions with zero mismatches and 15 functions without records.
+The native executable grew from 117,972,592 to 117,988,272 bytes.
+
+The [short runs](benchmarks/2026-12-30-linux-x64-native-plugin-training.json) include the raw
+samples, file hashes and order. Each workload ran 20 timed rounds after two warmups, 12 memory
+rounds after one warmup, a correctness check and a traffic pass. To reproduce them, follow
+[paired native plugin runs](#paired-native-plugin-runs). Select `hook`, `tool` and `rpc` as scenarios.
+Add `--setup js-plugin --setup native-full` to both preparation and measurement.
+The full setup order is in each workload's `order.check[0]` array. The two extra setups use the
+worker with extra training. The JS package starts Node on first use. The eager native plugin
+starts at load time and requests all context fields.
 
 ## Plugin memory without Node
 
