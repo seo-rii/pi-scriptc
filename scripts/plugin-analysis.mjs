@@ -428,8 +428,13 @@ class Analysis {
 		if (!factory) throw new Unclear("no default-exported factory function");
 		for (const file of this.files.values()) for (const statement of file.statements) this.checkStatement(statement, undefined);
 		const api = factory.parameters[0]?.name;
-		if (!api) return;
+		// A factory without an API can still do work at startup. It has no registration to start it later.
+		if (!api) throw new Unclear(`${this.where(factory)}: factory has no extension API parameter`);
 		if (!ts.isIdentifier(api)) throw new Unclear(`${this.where(api)}: destructured extension API`);
+		for (const parameter of factory.parameters.slice(1)) {
+			if (!ts.isIdentifier(parameter.name)) throw new Unclear(`${this.where(parameter)}: destructured factory parameter`);
+			if (parameter.initializer) this.checkPure(parameter.initializer);
+		}
 		if (!factory.body) throw new Unclear("no factory body");
 		if (!ts.isBlock(factory.body)) return this.checkRegistration(factory.body, api.text);
 		for (const statement of factory.body.statements) this.checkStatement(statement, api.text);
@@ -459,7 +464,7 @@ class Analysis {
 			}
 		}
 		return node.members.some((member) => {
-			if (decorated(member) || ts.isClassStaticBlockDeclaration(member)) return true;
+			if (decorated(member) || ts.isClassStaticBlockDeclaration(member) || (member.name && ts.isComputedPropertyName(member.name))) return true;
 			return ts.isPropertyDeclaration(member) && member.initializer && member.modifiers?.some((item) => item.kind === SyntaxKind.StaticKeyword);
 		});
 	}
@@ -523,6 +528,7 @@ class Analysis {
 		if (ts.isArrayLiteralExpression(node)) return node.elements.forEach((item) => this.checkPure(ts.isSpreadElement(item) ? item.expression : item));
 		if (ts.isObjectLiteralExpression(node)) {
 			for (const property of node.properties) {
+				if (property.name && ts.isComputedPropertyName(property.name)) this.checkPure(property.name.expression);
 				if (ts.isPropertyAssignment(property)) this.checkPure(property.initializer);
 				else if (ts.isSpreadAssignment(property)) this.checkPure(property.expression);
 			}

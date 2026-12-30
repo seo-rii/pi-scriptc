@@ -85,6 +85,10 @@ test("the source decides when a plugin starts and which context fields its calls
 		reading: [extension('	pi.on("agent_end", () => { void text; });', 'import { readFileSync } from "node:fs";\nconst text = readFileSync("/etc/hostname", "utf8");\n'), false, []],
 		environment: [extension('	if (process.env.HOME) pi.on("agent_end", () => {});'), false, []],
 		timer: [extension("	setInterval(() => {}, 1000).unref();"), false, []],
+		"no-api": ["export default function () { setInterval(() => {}, 1000).unref(); }", false, []],
+		"default-arg": [`${imports}export default function (pi: ExtensionAPI, value = Date.now()) { pi.on("agent_end", () => { void value; }); }`, false, []],
+		"computed-key": [extension('	const values = { [Date.now()]: 1 }; pi.on("agent_end", () => { void values; });'), false, []],
+		"class-key": [extension('	class Example { [Date.now()]() {} } pi.on("agent_end", () => { void Example; });'), false, []],
 		waits: [`${imports}export default async function (pi: ExtensionAPI) {\n	await Promise.resolve();\n	pi.on("agent_end", () => {});\n}\n`, false, []],
 		emits: [extension('	pi.events.emit("hello", {});'), false, []],
 	};
