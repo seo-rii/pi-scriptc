@@ -49,9 +49,9 @@ function run(args, { error, extraEnv, cwd = work } = {}) {
 
 const imports = 'import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";\n';
 const extension = (body, head = "") => `${imports}${head}export default function (pi: ExtensionAPI) {\n${body}\n}\n`;
-const tool = (name, execute, more = "") => `	pi.registerTool({
-		name: "${name}", label: "T", description: "T", parameters: Type.Object({ value: Type.String() }), ${more}
-		async execute(_id, params, _signal, _onUpdate, ctx) { ${execute} },
+const tool = (name, execute, context = "ctx") => `	pi.registerTool({
+		name: "${name}", label: "T", description: "T", parameters: Type.Object({ value: Type.String() }),
+		async execute(_id, params, _signal, _onUpdate, ${context}) { ${execute} },
 	});`;
 const typebox = 'import { Type } from "typebox";\n';
 const answer = 'return { content: [{ type: "text", text: params.value }], details: {} };';
@@ -73,6 +73,10 @@ test("the source decides when a plugin starts and which context fields its calls
 		catalog: [extension(tool("catalog", `void ctx.modelRegistry.getAll().length; ${answer}`), typebox), true, ["models"]],
 		lookup: [extension(tool("lookup", `void ctx.modelRegistry.find("openai", params.value); ${answer}`), typebox), true, ["model", "models", "scopedModels"]],
 		colors: [extension('	pi.on("agent_end", (_event, { ui }) => { ui.setStatus("x", ui.theme.fg("accent", "done")); });'), true, ["theme"]],
+		callback: [extension('	pi.on("agent_end", (_event, { cwd: dir, isIdle }) => { if (isIdle()) void dir; });'), true, ["cwd", "isIdle"]],
+		nested: [extension('	pi.on("agent_end", (_event, ctx) => { const { ui: { theme }, modelRegistry: { getAll } } = ctx; void theme; void getAll; });'), true, ["models", "theme"]],
+		method: [extension(tool("method", `void hasUI; ${answer}`, "{ hasUI }"), typebox), true, ["hasUI"]],
+		rest: [extension('	pi.on("agent_end", (_event, { cwd, ...other }) => { if (other.hasUI) void cwd; });'), true, undefined],
 		trust: [extension('	pi.on("project_trust", (_event, ctx) => { if (ctx.hasUI) ctx.ui.notify(ctx.cwd); return { trusted: "undecided" }; });'), true, ["cwd", "hasUI"]],
 		methods: [extension('	pi.on("agent_end", () => { if (pi.getActiveTools().length > 0) pi.setSessionName(String(pi.getThinkingLevel())); });'), true, ["activeTools", "thinkingLevel"]],
 		helper: [extension('	pi.on("agent_end", (_event, ctx) => show(ctx));', 'import type { ExtensionContext } from "@earendil-works/pi-coding-agent";\nfunction show(ctx: ExtensionContext) { if (ctx.isIdle()) ctx.ui.notify("idle"); }\n'), true, ["isIdle"]],

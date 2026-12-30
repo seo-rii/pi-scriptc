@@ -305,13 +305,16 @@ class Analysis {
 			walk(file, (node) => {
 				if (this.unused.has(node)) return false;
 				if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isInterfaceDeclaration(node)) return false;
-				if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node) || ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node) || ts.isAwaitExpression(node)) nodes.push(node);
+				if (ts.isObjectBindingPattern(node) || ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node) || ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node) || ts.isAwaitExpression(node)) nodes.push(node);
 				if (ts.isFunctionLikeDeclaration(node)) this.checkCallback(node);
 			});
 			const types = this.checker.getTypeAtLocation(nodes);
 			for (let i = 0; i < nodes.length; i++) {
 				const kind = this.hostType(types[i]);
-				if (kind) this.checkUse(nodes[i], kind);
+				if (!kind) continue;
+				// Parameters and nested bindings such as { ui: { theme } } have no separate ctx expression.
+				if (ts.isObjectBindingPattern(nodes[i])) this.readPattern(nodes[i], kind);
+				else this.checkUse(nodes[i], kind);
 			}
 		}
 	}
